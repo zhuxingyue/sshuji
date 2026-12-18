@@ -1,0 +1,27 @@
+# ===== 迭代三：Agent 独立服务镜像（构建上下文为 采集平台/platform） =====
+# Node 24 LTS；当前零第三方依赖（模型接缝仅使用内置 fetch）。
+# 接入官方 DeepSeek Harness Cordis 插件包后：
+#   - package.json 精确锁版本（禁用 ^/~），提交 package-lock.json；
+#   - 改为 COPY agent-service/package*.json ./ && npm ci --omit=dev；
+#   - 基础镜像按 digest 锁定并走 golden set 回归后再升级。
+FROM node:24-alpine
+
+LABEL org.opencontainers.image.title="sdp-agent-service" \
+      org.opencontainers.image.description="数据采集平台 Agent 独立服务（迭代三：编排者 + 专职 Agent）"
+
+ENV TZ=Asia/Shanghai \
+    NODE_ENV=production \
+    AGENT_PORT=3080 \
+    SDP_PLATFORM_BASE_URL=http://sdp-back:8080
+
+WORKDIR /app
+COPY agent-service/package.json ./
+COPY agent-service/src ./src
+
+USER node
+EXPOSE 3080
+
+HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=5 \
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.AGENT_PORT || 3080) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "src/server.mjs"]

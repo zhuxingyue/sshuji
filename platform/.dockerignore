@@ -1,0 +1,18 @@
+# 构建上下文裁剪（platform/ 目录）
+**/.git
+**/.idea
+**/.vscode
+**/.DS_Store
+**/node_modules
+**/dist
+**/target
+**/*.log
+**/.tmp
+**/*.tsbuildinfo
+**/data
+**/*.tar
+**/*.tar.gz
+# 本地环境文件（含真实地址/密钥）一律不进入构建上下文；模板文件 .env.example 仍可保留
+**/.env
+**/.env.local
+**/.env.production

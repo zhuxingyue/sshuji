@@ -1,0 +1,177 @@
+name: sdp
+
+# 数据采集平台 V1.3 —— 应用层编排
+# 中间件（MySQL 5.7 / Redis / RabbitMQ / MinIO）与采集执行服务为外部已有实例，不在本文件内启动。
+# 构建上下文为上层 platform 目录，故所有 docker compose 命令需在 deploy 目录执行。
+# 使用前请先 `cp .env.production.example .env`（或 .env.example 用于联调）并替换全部 CHANGE_ME；
+# 下方 `${VAR:?提示}` 为必填校验，缺失时 compose 会直接报错，避免误用不安全的默认凭据启动。
+
+services:
+  sdp-back:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: sdp/sdp-back:${APP_VERSION:-1.0.0}
+    container_name: sdp-back
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      TZ: Asia/Shanghai
+      SERVER_PORT: 8080
+      # ---- MySQL 5.7（双库：sdp_biz / sdp_result，首次启动自动建库建表）----
+      MYSQL_HOST: ${MYSQL_HOST:?请在 .env 中配置 MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_USER: ${MYSQL_USER:?请在 .env 中配置 MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中配置 MYSQL_PASSWORD}
+      MYSQL_DB: ${MYSQL_DB:-sdp_biz}
+      MYSQL_RESULT_DB: ${MYSQL_RESULT_DB:-sdp_result}
+      # ---- Redis（分布式锁/幂等；不可达时可置 false 降级为进程内实现）----
+      REDIS_HOST: ${REDIS_HOST:?请在 .env 中配置 REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      # Redis 6+ ACL 用户名/密码；无认证实例留空
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      SDP_REDIS_ENABLED: ${SDP_REDIS_ENABLED:-true}
+      # ---- RabbitMQ（true 走 MQ 投递，false 走进程内异步执行；队列/交换机启动时自动声明）----
+      MQ_HOST: ${MQ_HOST:?请在 .env 中配置 MQ_HOST}
+      MQ_PORT: ${MQ_PORT:-5672}
+      MQ_USER: ${MQ_USER:-}
+      MQ_PASSWORD: ${MQ_PASSWORD:-}
+      MQ_VHOST: ${MQ_VHOST:-/}
+      SDP_MQ_ENABLED: ${SDP_MQ_ENABLED:-true}
+      # ---- MinIO 结果导出/归档/需求附件 ----
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?请在 .env 中配置 MINIO_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?请在 .env 中配置 MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?请在 .env 中配置 MINIO_SECRET_KEY}
+      MINIO_BUCKET_EXPORT: ${MINIO_BUCKET_EXPORT:-sdp-export}
+      MINIO_BUCKET_ARCHIVE: ${MINIO_BUCKET_ARCHIVE:-sdp-archive}
+      MINIO_BUCKET_ATTACHMENT: ${MINIO_BUCKET_ATTACHMENT:-sdp-attachment}
+      SDP_MINIO_ENABLED: ${SDP_MINIO_ENABLED:-true}
+      # ---- 安全（生产必须覆盖，compose 强制要求提供）----
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中配置 JWT_SECRET（32 字节以上随机串）}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-120}
+      SDP_CRYPTO_KEY: ${SDP_CRYPTO_KEY:?请在 .env 中配置 SDP_CRYPTO_KEY（32 字节随机串）}
+      # ---- 调度与执行 ----
+      SDP_QUARTZ_ENABLED: ${SDP_QUARTZ_ENABLED:-true}
+      SDP_WORKER_THREADS: ${SDP_WORKER_THREADS:-8}
+      SDP_MAX_FETCH_ROWS: ${SDP_MAX_FETCH_ROWS:-1000}
+      SDP_QUALITY_THRESHOLD: ${SDP_QUALITY_THRESHOLD:-90}
+      SDP_RETRY_DELAY_CAP: ${SDP_RETRY_DELAY_CAP:-30}
+      # ---- 启动初始化与日志 ----
+      # 演示数据默认关闭（生产安全默认）；联调环境可在 .env 中显式设置 SDP_SEED_DEMO=true
+      SDP_SEED_DEMO: ${SDP_SEED_DEMO:-false}
+      SDP_LOG_LEVEL: ${SDP_LOG_LEVEL:-info}
+      SDP_HEALTH_SHOW_DETAILS: ${SDP_HEALTH_SHOW_DETAILS:-always}
+      # ---- 数据服务（SERVICE）对接的采集执行服务地址与结果库（只读）----
+      COLLECTION_SERVICE_BASE_URL: ${COLLECTION_SERVICE_BASE_URL:-http://127.0.0.1:5600}
+      COLLECTION_DB_HOST: ${COLLECTION_DB_HOST:-}
+      COLLECTION_DB_PORT: ${COLLECTION_DB_PORT:-3306}
+      COLLECTION_DB_NAME: ${COLLECTION_DB_NAME:-data_center}
+      COLLECTION_DB_USER: ${COLLECTION_DB_USER:-}
+      COLLECTION_DB_PASSWORD: ${COLLECTION_DB_PASSWORD:-}
+      COLLECTION_WAIT_TIMEOUT_SECONDS: ${COLLECTION_WAIT_TIMEOUT_SECONDS:-1800}
+      COLLECTION_POLL_INTERVAL_SECONDS: ${COLLECTION_POLL_INTERVAL_SECONDS:-3}
+      # ---- CORS（前端经 Nginx 同源反代，一般无需放开）----
+      SDP_CORS_ORIGINS: ${SDP_CORS_ORIGINS:-http://localhost}
+      # ---- 迭代二：告警通知渠道端点与送达重试（未配置的渠道通知记为「未配置」）----
+      SDP_ALERT_WEBHOOK_URL: ${SDP_ALERT_WEBHOOK_URL:-}
+      SDP_ALERT_EMAIL_URL: ${SDP_ALERT_EMAIL_URL:-}
+      SDP_ALERT_IM_URL: ${SDP_ALERT_IM_URL:-}
+      SDP_ALERT_TICKET_URL: ${SDP_ALERT_TICKET_URL:-}
+      SDP_ALERT_NOTIFY_MAX_ATTEMPTS: ${SDP_ALERT_NOTIFY_MAX_ATTEMPTS:-3}
+      SDP_ALERT_NOTIFY_INITIAL_DELAY_MS: ${SDP_ALERT_NOTIFY_INITIAL_DELAY_MS:-15000}
+      SDP_ALERT_NOTIFY_POLL_MS: ${SDP_ALERT_NOTIFY_POLL_MS:-15000}
+      # ---- 迭代二：开放 API（HMAC 验签 / 防重放 / 幂等）----
+      SDP_OPENAPI_SKEW_SECONDS: ${SDP_OPENAPI_SKEW_SECONDS:-300}
+      SDP_OPENAPI_NONCE_TTL_SECONDS: ${SDP_OPENAPI_NONCE_TTL_SECONDS:-300}
+      SDP_OPENAPI_IDEMPOTENCY_TTL_HOURS: ${SDP_OPENAPI_IDEMPOTENCY_TTL_HOURS:-24}
+      SDP_OPENAPI_DEBUG_BASE_URL: ${SDP_OPENAPI_DEBUG_BASE_URL:-http://127.0.0.1:8080}
+      # ---- 迭代二：Webhook 结果事件投递 ----
+      SDP_WEBHOOK_MAX_ATTEMPTS: ${SDP_WEBHOOK_MAX_ATTEMPTS:-5}
+      SDP_WEBHOOK_INITIAL_DELAY_MS: ${SDP_WEBHOOK_INITIAL_DELAY_MS:-15000}
+      SDP_WEBHOOK_POLL_MS: ${SDP_WEBHOOK_POLL_MS:-10000}
+      SDP_WEBHOOK_TIMEOUT_SECONDS: ${SDP_WEBHOOK_TIMEOUT_SECONDS:-5}
+      # ---- 迭代三：Agent 独立服务工具接口鉴权令牌（留空则 /api/v1/ai-tools/** 返回 503）----
+      SDP_AGENT_TOKEN: ${SDP_AGENT_TOKEN:-}
+      # Agent token 单日单需求配额（0 不限；Redis 不可用时降级本地计数）
+      SDP_AGENT_DAILY_TOKEN_LIMIT: ${SDP_AGENT_DAILY_TOKEN_LIMIT:-200000}
+      # ---- 迭代三：站内 AI 助手代理（/api/v1/agent/** 转发至 agent-service；不可用时返回 50301 不影响人工流程）----
+      SDP_AGENT_SERVICE_ENABLED: ${SDP_AGENT_SERVICE_ENABLED:-true}
+      AGENT_SERVICE_BASE_URL: ${AGENT_SERVICE_BASE_URL:-http://agent-service:3080}
+      SDP_AGENT_SERVICE_TIMEOUT_MS: ${SDP_AGENT_SERVICE_TIMEOUT_MS:-120000}
+      # SSE 流式对话超时，需与 Nginx /api/ proxy_read_timeout（300s）对齐
+      SDP_AGENT_STREAM_TIMEOUT_MS: ${SDP_AGENT_STREAM_TIMEOUT_MS:-300000}
+    ports:
+      # 默认仅绑定宿主机回环地址，浏览器统一通过前端 Nginx 的 /api/ 访问；
+      # 如需运维直连内网，设置 BACKEND_BIND=0.0.0.0 或指定网卡地址并配合防火墙策略
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - sdp-logs:/app/logs
+      - sdp-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # ---- 迭代三：Agent 独立服务（旁路可降级，挂掉不影响主链路）----
+  # 所有平台能力经 /api/v1/ai-tools/** 受控调用，服务令牌 X-Agent-Token 与 sdp-back 的 SDP_AGENT_TOKEN 必须一致。
+  # 不映射宿主机端口，仅通过 compose 内部网络由 sdp-back 代理访问。
+  agent-service:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    image: sdp/agent-service:${APP_VERSION:-1.0.0}
+    container_name: sdp-agent-service
+    restart: unless-stopped
+    depends_on:
+      - sdp-back
+    environment:
+      TZ: Asia/Shanghai
+      AGENT_PORT: 3080
+      SDP_PLATFORM_BASE_URL: http://sdp-back:8080
+      SDP_AGENT_TOKEN: ${SDP_AGENT_TOKEN:-}
+      # 模型与版本引用（按实测校准）；未配置 AGENT_MODEL_API_KEY 时 Harness 禁用，自动走规则/模板降级
+      AGENT_MODEL: ${AGENT_MODEL:-deepseek-chat}
+      AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-deepseek-chat}
+      AGENT_MODEL_BASE_URL: ${AGENT_MODEL_BASE_URL:-https://api.deepseek.com}
+      AGENT_MODEL_API_KEY: ${AGENT_MODEL_API_KEY:-}
+      AGENT_MODEL_TIMEOUT_MS: ${AGENT_MODEL_TIMEOUT_MS:-15000}
+      AGENT_MODEL_MAX_RETRIES: ${AGENT_MODEL_MAX_RETRIES:-2}
+      # P2 流式对话：模型超时与单轮工具循环上限
+      AGENT_CHAT_TIMEOUT_MS: ${AGENT_CHAT_TIMEOUT_MS:-120000}
+      AGENT_CHAT_MAX_ROUNDS: ${AGENT_CHAT_MAX_ROUNDS:-6}
+      AGENT_PROMPT_VERSION: ${AGENT_PROMPT_VERSION:-p1-0.1.0}
+      AGENT_SKILL_VERSION: ${AGENT_SKILL_VERSION:-p1-0.1.0}
+      AGENT_HTTP_TIMEOUT_MS: ${AGENT_HTTP_TIMEOUT_MS:-15000}
+      # Token 配额：run 前向平台预估消费，超限本轮降级为规则/模板
+      AGENT_QUOTA_ENABLED: ${AGENT_QUOTA_ENABLED:-true}
+      AGENT_QUOTA_ESTIMATE_TOKENS: ${AGENT_QUOTA_ESTIMATE_TOKENS:-1500}
+    expose:
+      - "3080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  sdp-front:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    image: sdp/sdp-front:${APP_VERSION:-1.0.0}
+    container_name: sdp-front
+    restart: unless-stopped
+    depends_on:
+      - sdp-back
+    ports:
+      - "${FRONT_PORT:-80}:80"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+volumes:
+  sdp-logs:
+  sdp-data:

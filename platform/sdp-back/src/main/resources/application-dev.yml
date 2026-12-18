@@ -1,0 +1,15 @@
+# ============================================================
+# 开发环境配置（Spring Profile: dev）
+# 激活方式：
+#   java -jar target/sdp-back-1.0.0.jar --spring.profiles.active=dev
+#   或 SPRING_PROFILES_ACTIVE=dev java -jar target/sdp-back-1.0.0.jar
+# 未显式覆盖的配置沿用 application.yml。
+# ============================================================
+
+# 开发环境：采集服务结果库默认库名 rpa；连接地址与账号密码由环境变量注入（勿在仓库中写死内网地址/凭据）
+sdp:
+  collection-service:
+    result-db:
+      url: jdbc:mysql://${COLLECTION_DB_HOST:127.0.0.1}:${COLLECTION_DB_PORT:3306}/${COLLECTION_DB_NAME:rpa}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      username: ${COLLECTION_DB_USER:}
+      password: ${COLLECTION_DB_PASSWORD:}

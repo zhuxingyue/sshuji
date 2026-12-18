@@ -1,0 +1,126 @@
+-- =====================================================================
+-- 结果库 sdp_result 初始化（高并发写、按月分区、在线保留 12 个月）
+-- 分区键必须出现在主键中（MySQL 硬约束）
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS collect_result (
+  result_id    BIGINT       NOT NULL AUTO_INCREMENT COMMENT '结果ID',
+  demand_id    VARCHAR(32)  NOT NULL,
+  job_id       VARCHAR(32)  NOT NULL,
+  batch_no     VARCHAR(32)  NOT NULL,
+  trace_id     VARCHAR(64)  DEFAULT NULL,
+  watermark    VARCHAR(64)  DEFAULT NULL,
+  collect_time DATETIME(3)  NOT NULL COMMENT '采集时间，分区键',
+  result_data  JSON         NOT NULL COMMENT '结构化结果',
+  data_md5     CHAR(32)     NOT NULL,
+  status       VARCHAR(16)  NOT NULL DEFAULT '正常',
+  create_time  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (result_id, collect_time),
+  KEY idx_demand_time (demand_id, collect_time),
+  KEY idx_job_batch (job_id, batch_no),
+  KEY idx_md5 (demand_id, data_md5),
+  KEY idx_trace (trace_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='采集结果表'
+PARTITION BY RANGE COLUMNS(collect_time) (
+  PARTITION p202601 VALUES LESS THAN ('2026-02-01'),
+  PARTITION p202602 VALUES LESS THAN ('2026-03-01'),
+  PARTITION p202603 VALUES LESS THAN ('2026-04-01'),
+  PARTITION p202604 VALUES LESS THAN ('2026-05-01'),
+  PARTITION p202605 VALUES LESS THAN ('2026-06-01'),
+  PARTITION p202606 VALUES LESS THAN ('2026-07-01'),
+  PARTITION p202607 VALUES LESS THAN ('2026-08-01'),
+  PARTITION p202608 VALUES LESS THAN ('2026-09-01'),
+  PARTITION p202609 VALUES LESS THAN ('2026-10-01'),
+  PARTITION p202610 VALUES LESS THAN ('2026-11-01'),
+  PARTITION p202611 VALUES LESS THAN ('2026-12-01'),
+  PARTITION p202612 VALUES LESS THAN ('2027-01-01'),
+  PARTITION pmax    VALUES LESS THAN (MAXVALUE)
+);
+
+CREATE TABLE IF NOT EXISTS job_exec_log (
+  log_id      BIGINT       NOT NULL AUTO_INCREMENT,
+  job_id      VARCHAR(32)  NOT NULL,
+  demand_id   VARCHAR(32)  NOT NULL,
+  trace_id    VARCHAR(64)  NOT NULL,
+  batch_no    VARCHAR(32)  DEFAULT NULL,
+  start_time  DATETIME(3)  NOT NULL COMMENT '开始时间，分区键',
+  end_time    DATETIME(3)  DEFAULT NULL,
+  duration    INT          DEFAULT NULL,
+  row_count   INT          NOT NULL DEFAULT 0,
+  exec_status VARCHAR(16)  NOT NULL COMMENT '运行中/成功/失败/超时',
+  exec_type   VARCHAR(16)  NOT NULL DEFAULT 'manual',
+  trigger_type VARCHAR(16) NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL/CRON/RETRY',
+  error_msg   TEXT         DEFAULT NULL,
+  PRIMARY KEY (log_id, start_time),
+  KEY idx_job_time (job_id, start_time),
+  KEY idx_demand_time (demand_id, start_time),
+  KEY idx_trace (trace_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='任务执行日志'
+PARTITION BY RANGE COLUMNS(start_time) (
+  PARTITION p202601 VALUES LESS THAN ('2026-02-01'),
+  PARTITION p202602 VALUES LESS THAN ('2026-03-01'),
+  PARTITION p202603 VALUES LESS THAN ('2026-04-01'),
+  PARTITION p202604 VALUES LESS THAN ('2026-05-01'),
+  PARTITION p202605 VALUES LESS THAN ('2026-06-01'),
+  PARTITION p202606 VALUES LESS THAN ('2026-07-01'),
+  PARTITION p202607 VALUES LESS THAN ('2026-08-01'),
+  PARTITION p202608 VALUES LESS THAN ('2026-09-01'),
+  PARTITION p202609 VALUES LESS THAN ('2026-10-01'),
+  PARTITION p202610 VALUES LESS THAN ('2026-11-01'),
+  PARTITION p202611 VALUES LESS THAN ('2026-12-01'),
+  PARTITION p202612 VALUES LESS THAN ('2027-01-01'),
+  PARTITION pmax    VALUES LESS THAN (MAXVALUE)
+);
+
+CREATE TABLE IF NOT EXISTS quality_result (
+  qr_id        BIGINT       NOT NULL AUTO_INCREMENT,
+  demand_id    VARCHAR(32)  NOT NULL,
+  job_id       VARCHAR(32)  NOT NULL,
+  batch_no     VARCHAR(32)  NOT NULL,
+  total_count  INT          NOT NULL DEFAULT 0,
+  pass_count   INT          NOT NULL DEFAULT 0,
+  fail_count   INT          NOT NULL DEFAULT 0,
+  score        DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  batch_passed TINYINT(1)   NOT NULL DEFAULT 1,
+  check_time   DATETIME(3)  NOT NULL,
+  PRIMARY KEY (qr_id, check_time),
+  KEY idx_demand_batch (demand_id, batch_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='批次质量结果'
+PARTITION BY RANGE COLUMNS(check_time) (
+  PARTITION p202601 VALUES LESS THAN ('2026-02-01'),
+  PARTITION p202602 VALUES LESS THAN ('2026-03-01'),
+  PARTITION p202603 VALUES LESS THAN ('2026-04-01'),
+  PARTITION p202604 VALUES LESS THAN ('2026-05-01'),
+  PARTITION p202605 VALUES LESS THAN ('2026-06-01'),
+  PARTITION p202606 VALUES LESS THAN ('2026-07-01'),
+  PARTITION p202607 VALUES LESS THAN ('2026-08-01'),
+  PARTITION p202608 VALUES LESS THAN ('2026-09-01'),
+  PARTITION p202609 VALUES LESS THAN ('2026-10-01'),
+  PARTITION p202610 VALUES LESS THAN ('2026-11-01'),
+  PARTITION p202611 VALUES LESS THAN ('2026-12-01'),
+  PARTITION p202612 VALUES LESS THAN ('2027-01-01'),
+  PARTITION pmax    VALUES LESS THAN (MAXVALUE)
+);
+
+CREATE TABLE IF NOT EXISTS script_debug_log (
+  debug_id       BIGINT      NOT NULL AUTO_INCREMENT,
+  biz_type       VARCHAR(32) NOT NULL,
+  biz_id         VARCHAR(64) NOT NULL,
+  trace_id       VARCHAR(64) NOT NULL,
+  input_params   JSON        DEFAULT NULL,
+  result_preview JSON        DEFAULT NULL,
+  duration       INT         DEFAULT NULL,
+  exec_status    VARCHAR(16) NOT NULL,
+  error_msg      TEXT        DEFAULT NULL,
+  debug_time     DATETIME(3) NOT NULL,
+  PRIMARY KEY (debug_id, debug_time),
+  KEY idx_biz (biz_type, biz_id),
+  KEY idx_trace (trace_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='脚本调试记录'
+PARTITION BY RANGE COLUMNS(debug_time) (
+  PARTITION p202601 VALUES LESS THAN ('2026-02-01'),
+  PARTITION p202602 VALUES LESS THAN ('2026-03-01'),
+  PARTITION p202603 VALUES LESS THAN ('2026-04-01'),
+  PARTITION p202604 VALUES LESS THAN ('2026-05-01'),
+  PARTITION pmax    VALUES LESS THAN (MAXVALUE)
+);

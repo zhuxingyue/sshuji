@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数据采集平台 需求规格说明书 V1.2</title>
+<style>
+:root{
+  --bg:#f5f7fa; --panel:#ffffff; --text:#1f2933; --muted:#6b7280;
+  --border:#e4e7ec; --primary:#2563eb; --primary-soft:#eff6ff;
+  --new:#059669; --new-soft:#ecfdf5; --mark:#fde68a; --shadow:0 1px 3px rgba(16,24,40,.08),0 1px 2px rgba(16,24,40,.04);
+  --code-bg:#0f172a; --code-text:#e2e8f0;
+}
+html[data-theme="dark"]{
+  --bg:#0f172a; --panel:#1e293b; --text:#e2e8f0; --muted:#94a3b8;
+  --border:#334155; --primary:#60a5fa; --primary-soft:#1e3a5f;
+  --new:#34d399; --new-soft:#064e3b; --mark:#b45309; --shadow:0 1px 3px rgba(0,0,0,.3);
+  --code-bg:#020617; --code-text:#e2e8f0;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.7;transition:background .25s,color .25s}
+
+/* 进度条 */
+#progress{position:fixed;top:0;left:0;height:3px;background:linear-gradient(90deg,#2563eb,#8b5cf6);width:0;z-index:200;transition:width .1s}
+
+/* 顶部栏 */
+header{position:fixed;top:0;left:0;right:0;height:60px;background:var(--panel);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:16px;padding:0 20px;z-index:100;box-shadow:var(--shadow)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;white-space:nowrap}
+.brand .logo{width:32px;height:32px;border-radius:8px;background:linear-gradient(135deg,#2563eb,#8b5cf6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px}
+.ver-badge{background:var(--primary-soft);color:var(--primary);padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600}
+.search-wrap{position:relative;flex:1;max-width:480px;margin-left:auto}
+.search-wrap input{width:100%;height:36px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:8px;padding:0 92px 0 36px;font-size:13px;outline:none;transition:border .2s}
+.search-wrap input:focus{border-color:var(--primary)}
+.search-wrap .icon{position:absolute;left:11px;top:9px;color:var(--muted)}
+.search-info{position:absolute;right:10px;top:9px;font-size:12px;color:var(--muted);white-space:nowrap}
+.search-nav{position:absolute;right:8px;top:30px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px;display:none;box-shadow:var(--shadow)}
+.search-nav.show{display:flex;gap:4px}
+.search-nav button{border:none;background:var(--bg);color:var(--text);border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px}
+.icon-btn{width:36px;height:36px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;transition:background .2s}
+.icon-btn:hover{background:var(--primary-soft);color:var(--primary)}
+
+/* 布局 */
+.layout{display:flex;margin-top:60px}
+aside{position:fixed;top:60px;bottom:0;width:272px;background:var(--panel);border-right:1px solid var(--border);overflow-y:auto;padding:16px 12px 40px;z-index:50}
+aside::-webkit-scrollbar{width:6px}
+aside::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.nav-title{font-size:11px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;padding:8px 10px;font-weight:700}
+.nav-item{display:block;padding:6px 10px;border-radius:6px;color:var(--text);text-decoration:none;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s,color .15s}
+.nav-item.lvl2{padding-left:24px;font-size:12px;color:var(--muted)}
+.nav-item:hover{background:var(--primary-soft);color:var(--primary)}
+.nav-item.active{background:var(--primary);color:#fff;font-weight:600}
+.nav-item .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--new);margin-left:6px;vertical-align:middle}
+main{margin-left:272px;padding:28px 40px 100px;max-width:1180px;width:100%}
+
+/* 封面 */
+.cover{text-align:center;padding:48px 20px 36px;background:linear-gradient(135deg,var(--primary-soft),transparent);border-radius:16px;margin-bottom:24px;border:1px solid var(--border)}
+.cover h1{font-size:34px;letter-spacing:.05em;margin-bottom:8px}
+.cover .sub{font-size:18px;color:var(--muted);margin-bottom:20px}
+.cover .meta{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
+.cover .meta span{background:var(--panel);border:1px solid var(--border);padding:6px 14px;border-radius:20px;font-size:13px}
+
+/* 章节 */
+.chapter{background:var(--panel);border:1px solid var(--border);border-radius:12px;margin-bottom:18px;box-shadow:var(--shadow);overflow:hidden;scroll-margin-top:76px}
+.chapter>h2{padding:14px 20px;background:linear-gradient(90deg,var(--primary-soft),transparent);border-bottom:1px solid var(--border);font-size:18px;cursor:pointer;user-select:none;display:flex;align-items:center;gap:10px}
+.chapter>h2 .chevron{font-size:12px;color:var(--muted);transition:transform .2s}
+.chapter.collapsed>h2 .chevron{transform:rotate(-90deg)}
+.chapter.collapsed .chapter-body{display:none}
+.chapter-body{padding:6px 20px 20px}
+.section{padding:14px 0;border-bottom:1px dashed var(--border);scroll-margin-top:80px}
+.section:last-child{border-bottom:none}
+.section h3{font-size:15px;color:var(--primary);margin-bottom:8px;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+.section h3 .chevron{font-size:10px;color:var(--muted);transition:transform .2s}
+.section.collapsed h3 .chevron{transform:rotate(-90deg)}
+.section.collapsed .sec-body{display:none}
+.sec-body p{margin:6px 0;text-align:justify}
+ul,ol{padding-left:22px;margin:6px 0}
+li{margin:4px 0;text-align:justify}
+.badge{display:inline-block;font-size:10px;padding:1px 7px;border-radius:10px;font-weight:700;vertical-align:middle}
+.badge.new{background:var(--new-soft);color:var(--new);border:1px solid var(--new)}
+.new-item{border-left:3px solid var(--new);padding-left:12px;margin-left:-15px;background:var(--new-soft);border-radius:0 6px 6px 0}
+
+/* 表格 */
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px;display:block;overflow-x:auto}
+th,td{border:1px solid var(--border);padding:7px 11px;text-align:left;vertical-align:top;min-width:80px}
+th{background:var(--primary-soft);font-weight:600;white-space:nowrap}
+tbody tr:hover{background:var(--primary-soft)}
+.new-item td:first-child{position:relative}
+
+/* 代码块 */
+pre{background:var(--code-bg);color:var(--code-text);padding:16px;border-radius:10px;overflow:auto;font-size:12.5px;line-height:1.6;margin:10px 0}
+code{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+
+/* 搜索高亮 */
+mark{background:var(--mark);color:inherit;padding:1px 2px;border-radius:3px}
+mark.cur{outline:2px solid var(--primary);background:#fbbf24}
+
+/* 悬浮按钮 */
+.float-btn{position:fixed;right:24px;bottom:24px;width:42px;height:42px;border-radius:50%;background:var(--primary);color:#fff;border:none;cursor:pointer;font-size:18px;box-shadow:0 4px 12px rgba(37,99,235,.4);display:none;align-items:center;justify-content:center;z-index:90}
+.float-btn.show{display:flex}
+
+/* 工具栏 */
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;align-items:center}
+.toolbar button{border:1px solid var(--border);background:var(--panel);color:var(--text);padding:7px 13px;border-radius:7px;cursor:pointer;font-size:12px;transition:all .2s}
+.toolbar button:hover,.toolbar button.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.stat{margin-left:auto;color:var(--muted);font-size:12px}
+
+/* 筛选模式 */
+body.filter-new .chapter:not(.has-new),body.filter-new .section:not(.has-new){display:none!important}
+body.filter-new .chapter>h2{pointer-events:none}
+
+@media(max-width:860px){
+  aside{transform:translateX(-100%);transition:transform .25s}
+  aside.open{transform:translateX(0)}
+  main{margin-left:0;padding:20px 16px 80px}
+  .cover h1{font-size:26px}
+  .search-wrap{max-width:none}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<header>
+  <button class="icon-btn" id="menuBtn" title="目录">☰</button>
+  <div class="brand"><span class="logo">数</span><span>数据采集平台 PRD</span></div>
+  <span class="ver-badge">V1.2 · 评审稿</span>
+  <div class="search-wrap">
+    <span class="icon">🔍</span>
+    <input type="text" id="searchInput" placeholder="全文搜索：输入关键词，如「自动化采集」「RTO」「FR-12」…">
+    <span class="search-info" id="searchInfo"></span>
+    <div class="search-nav" id="searchNav"><button id="prevMatch">上一个</button><button id="nextMatch">下一个</button><button id="clearSearch">清除</button></div>
+  </div>
+  <button class="icon-btn" id="themeBtn" title="切换主题">🌙</button>
+</header>
+
+<div class="layout">
+<aside id="sidebar">
+  <div class="nav-title">文档目录</div>
+  <nav id="nav"></nav>
+</aside>
+
+<main>
+  <div class="cover">
+    <h1>数据采集平台</h1>
+    <div class="sub">需求规格说明书</div>
+    <div class="meta">
+      <span><b>版本</b> V1.2</span><span><b>状态</b> 评审稿</span>
+      <span><b>编制日期</b> 2026-11-19</span><span><b>编制部门</b> 产品研发部</span>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button id="toggleAll">全部折叠</button>
+    <button id="filterNew">只看 V1.2 新增</button>
+    <button id="printBtn">打印 / 导出 PDF</button>
+    <span class="stat"><span class="badge new">NEW</span> 绿色标记与左边框为 V1.2 新增内容</span>
+  </div>
+
+  <!-- 修订记录 -->
+  <section class="chapter" id="ch-revision" data-title="修订记录">
+    <h2><span class="chevron">▼</span>修订记录</h2>
+    <div class="chapter-body">
+      <table><thead><tr><th>版本号</th><th>修订日期</th><th>修订人</th><th>修订说明</th></tr></thead><tbody>
+        <tr><td>V1.0</td><td>2026-11-17</td><td>产品研发部</td><td>首次编制，覆盖平台六大核心功能模块的建设需求</td></tr>
+        <tr><td>V1.1</td><td>2026-11-17</td><td>产品研发部</td><td>补全数据源管理、数据合规与安全、数据质量与治理、监控告警、审批流程等模块；补充异常补偿、增量采集、任务编排等内容；修正 AI 底座运行时要求；新增验收标准与后续扩展规划</td></tr>
+        <tr class="new-item"><td>V1.2 <span class="badge new">NEW</span></td><td>2026-11-19</td><td>产品研发部</td><td>新增 FR-12 自动化采集模块（自定义脚本 Python/JavaScript、接口式双视图配置）；扩展数据模型、接口、审批场景、非功能需求、角色权限与验收标准</td></tr>
+      </tbody></table>
+    </div>
+  </section>
+
+  <!-- 第1章 -->
+  <section class="chapter" id="ch1" data-title="1 文档说明">
+    <h2><span class="chevron">▼</span>1 文档说明</h2>
+    <div class="chapter-body">
+      <div class="section" id="s1-1" data-title="1.1 编写目的">
+        <h3><span class="chevron">▼</span>1.1 编写目的</h3>
+        <div class="sec-body"><p>本文档描述数据采集平台的建设背景、总体架构、功能需求、数据模型、接口规范、非功能指标与验收要求，作为产品设计、开发实现、测试验收与后续迭代的统一依据。V1.1 在 V1.0 六大模块的基础上补齐数据源管理、数据合规与安全、数据质量与治理、监控告警与审批流程等内容，并新增后续扩展规划，使平台建设范围更完整、可落地性更强。</p></div>
+      </div>
+      <div class="section" id="s1-2" data-title="1.2 适用范围">
+        <h3><span class="chevron">▼</span>1.2 适用范围</h3>
+        <div class="sec-body"><p>本文档适用于平台以下建设内容：</p><ul>
+          <li>数据采集需求的登记、审核与全生命周期管理</li>
+          <li>数据源统一注册、凭据管理、连通性校验与健康监测</li>
+          <li>采集结果数据表及字段映射关系管理</li>
+          <li>定时任务执行配置、依赖编排与调度触发</li>
+          <li>数据质量规则、元数据、数据血缘与治理能力</li>
+          <li>登录账号与权限控制、审批流程与操作审计</li>
+          <li>数据分类分级、脱敏与采集合规校验</li>
+          <li>运行监控、告警通知与运维保障</li>
+          <li>基于 DeepSeek Harness 的 AI 智能体能力集成</li>
+          <li>面向上下游系统的开放 API</li>
+          <li class="new-item">自动化采集：自定义脚本与接口可视化配置的自助采集能力</li>
+        </ul></div>
+      </div>
+      <div class="section has-new" id="s1-3" data-title="1.3 术语与缩略语">
+        <h3><span class="chevron">▼</span>1.3 术语与缩略语</h3>
+        <div class="sec-body"><table><thead><tr><th>术语 / 缩略语</th><th>说明</th></tr></thead><tbody>
+          <tr><td>采集需求（Demand）</td><td>一次数据采集任务的定义，包含采集目标、数据源、字段清单、优先级与责任人等信息，以 demand_id 唯一标识</td></tr>
+          <tr><td>数据源（Data Source）</td><td>采集目标所指向的数据库、接口、文件或网页等来源，以 source_id 唯一标识</td></tr>
+          <tr><td>字段映射（Field Mapping）</td><td>采集结果字段与目标数据表字段之间的对应与转换规则</td></tr>
+          <tr><td>定时任务（Job）</td><td>按调度表达式周期性触发采集执行的任务配置，通过 demand_id 与采集需求关联</td></tr>
+          <tr><td>增量采集与水线（Watermark）</td><td>记录上次采集位置的标记，按该位置只拉取新增或变更数据，避免全量重复采集</td></tr>
+          <tr><td>断点续传</td><td>采集过程中断后，从上次中断位置继续执行，不重复已采集数据</td></tr>
+          <tr><td>元数据（Metadata）</td><td>描述数据的数据，包括表与字段的技术属性、业务含义、责任人与安全等级</td></tr>
+          <tr><td>数据血缘（Data Lineage）</td><td>记录数据从来源、加工到结果与下游消费的流转链路，支持影响分析与根因分析</td></tr>
+          <tr><td>数据质量（Data Quality）</td><td>从完整性、唯一性、有效性、一致性、及时性与波动性等维度评价采集数据的可用程度</td></tr>
+          <tr><td>数据脱敏</td><td>对敏感字段进行遮蔽、变形或去标识化处理，使其无法直接识别到具体主体</td></tr>
+          <tr><td>RBAC</td><td>基于角色的访问控制（Role-Based Access Control）</td></tr>
+          <tr><td>DAG</td><td>有向无环图，用于描述采集任务之间的前后依赖关系</td></tr>
+          <tr><td>幂等（Idempotency）</td><td>同一请求重复提交时，服务端只产生一次业务效果</td></tr>
+          <tr><td>RTO / RPO</td><td>恢复时间目标 / 恢复点目标，分别衡量故障后恢复所需时间与可接受的数据丢失量</td></tr>
+          <tr><td>DeepSeek Harness</td><td>智能体运行底座，采用微内核与插件化架构，为 AI 智能体提供模型调用、工具调用与沙箱隔离能力</td></tr>
+          <tr><td>Cron</td><td>定时调度表达式，用于描述采集任务的执行频率</td></tr>
+          <tr><td>Webhook</td><td>回调通知机制，采集任务完成后由平台主动推送结果至指定下游地址</td></tr>
+          <tr><td>SSO</td><td>单点登录（Single Sign On）</td></tr>
+          <tr class="new-item"><td>自动化采集 <span class="badge new">NEW</span></td><td>面向技术用户的自助式采集方式，支持以自定义脚本或接口可视化配置定义采集逻辑，自动关联需求并经审批后纳入统一调度</td></tr>
+          <tr class="new-item"><td>自定义脚本 <span class="badge new">NEW</span></td><td>由用户自行编写、用于执行采集逻辑的 Python 或 JavaScript 代码，在受控沙箱中运行</td></tr>
+          <tr class="new-item"><td>接口采集配置 <span class="badge new">NEW</span></td><td>以表单或 YAML/JSON 配置方式描述 HTTP 接口请求的采集定义，两种视图双向同步、以配置为唯一数据源</td></tr>
+          <tr class="new-item"><td>双视图配置 <span class="badge new">NEW</span></td><td>同一份接口采集配置同时以表单视图与配置文本视图呈现，任一视图修改均实时同步至另一视图</td></tr>
+          <tr class="new-item"><td>脚本开发者 <span class="badge new">NEW</span></td><td>具备自定义脚本编写、调试与提交审批权限的用户角色</td></tr>
+        </tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 第2章 -->
+  <section class="chapter" id="ch2" data-title="2 项目概述">
+    <h2><span class="chevron">▼</span>2 项目概述</h2>
+    <div class="chapter-body">
+      <div class="section" id="s2-1" data-title="2.1 项目背景"><h3><span class="chevron">▼</span>2.1 项目背景</h3><div class="sec-body"><p>企业内部数据来源分散，采集过程普遍依赖人工编写脚本。采集需求、执行任务与结果数据之间缺乏统一关联，导致重复采集、口径不一致、问题难以追溯；同时采集行为缺少授权登记、频率约束与审计留痕，存在合规与数据安全风险。为提升数据获取效率与数据资产化管理水平，需要建设统一、可控、合规的数据采集平台。</p></div></div>
+      <div class="section has-new" id="s2-2" data-title="2.2 建设目标"><h3><span class="chevron">▼</span>2.2 建设目标</h3><div class="sec-body"><ul>
+        <li>统一采集需求入口，实现需求登记、审核、执行、归档的全生命周期管理</li>
+        <li>建设统一数据源管理能力，实现采集通道的注册、鉴权、连通性校验与健康监测</li>
+        <li>采集结果结构化入库，字段映射关系可配置、可追溯，并与采集需求强关联</li>
+        <li>定时任务可视化配置，支持依赖编排与增量采集，执行过程可监控、可重试、可补偿</li>
+        <li>建立账号与权限体系，实现功能权限与数据权限分离、审批留痕与操作审计</li>
+        <li>建立数据合规与安全机制，满足数据分类分级、个人信息保护与采集授权相关要求</li>
+        <li>构建数据质量与治理体系，形成元数据、血缘与质量的闭环管理</li>
+        <li>引入 AI 智能体，自动完成需求解析、脚本生成与结果结构化，并保留人工准入环节</li>
+        <li>提供开放 API，支撑与上下游系统的数据对接与自动化流转</li>
+        <li class="new-item">提供自动化采集能力，支持技术用户以自定义脚本或接口配置自助定义采集逻辑</li>
+      </ul></div></div>
+      <div class="section has-new" id="s2-3" data-title="2.3 系统范围"><h3><span class="chevron">▼</span>2.3 系统范围</h3><div class="sec-body"><table><thead><tr><th>范围类别</th><th>内容说明</th></tr></thead><tbody>
+        <tr class="new-item"><td>范围内</td><td>需求登记管理、数据源管理、采集结果与字段映射、定时任务调度、数据质量与治理、监控告警、审批流程、账号权限控制、数据合规与安全、AI 智能体、开放 API、自动化采集（自定义脚本与接口配置）</td></tr>
+        <tr><td>范围外</td><td>数据源系统自身改造、下游系统业务逻辑实现、大模型训练与微调、突破目标站点反爬与技术防护、未获授权的数据采集</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new" id="s2-4" data-title="2.4 用户角色"><h3><span class="chevron">▼</span>2.4 用户角色</h3><div class="sec-body"><table><thead><tr><th>角色名称</th><th>职责说明</th><th>主要权限</th></tr></thead><tbody>
+        <tr><td>系统管理员</td><td>负责平台运行维护与全局配置</td><td>全部功能与全部数据</td></tr>
+        <tr><td>需求提交者</td><td>提交并跟踪采集需求</td><td>需求登记、本人需求查看、对应结果查看</td></tr>
+        <tr><td>需求审核人</td><td>审核采集需求及其采集授权依据</td><td>需求审核、驳回与意见填写</td></tr>
+        <tr><td>采集执行者</td><td>配置并执行采集任务</td><td>任务配置、执行监控、日志查看</td></tr>
+        <tr><td>数据治理员</td><td>维护元数据、质量规则与数据标准</td><td>元数据维护、质量规则配置、治理看板查看</td></tr>
+        <tr><td>数据合规管理员</td><td>制定并监督数据安全与合规策略</td><td>分类分级、脱敏规则、合规审批与审计查询</td></tr>
+        <tr><td>数据查看者</td><td>查看与导出授权范围内的采集结果</td><td>结果查询与导出</td></tr>
+        <tr class="new-item"><td>脚本开发者 <span class="badge new">NEW</span></td><td>编写、调试自定义脚本与接口采集配置，提交审批后纳入调度</td><td>自动化采集配置、脚本调试、提交审批、本人脚本与配置查看</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第3章 -->
+  <section class="chapter" id="ch3" data-title="3 总体架构设计">
+    <h2><span class="chevron">▼</span>3 总体架构设计</h2>
+    <div class="chapter-body">
+      <div class="section has-new" id="s3-1" data-title="3.1 架构分层"><h3><span class="chevron">▼</span>3.1 架构分层</h3><div class="sec-body"><p>平台采用接入层、业务层、数据层、底座层四层架构，各层职责单一、模块间松耦合，便于按模块独立迭代与扩容；目标数据源系统与下游消费系统作为外围系统，通过标准协议与平台对接。</p>
+        <table><thead><tr><th>层级</th><th>主要组成</th><th>核心职责</th></tr></thead><tbody>
+          <tr><td>接入层</td><td>权限网关、开放 API 网关、调用审计</td><td>统一鉴权、请求路由、限流熔断、协议转换</td></tr>
+          <tr class="new-item"><td>业务层</td><td>需求管理、数据源管理、任务调度、质量治理、AI 编排、审批中心、自动化采集</td><td>业务逻辑处理与跨模块流程编排</td></tr>
+          <tr><td>数据层</td><td>业务库、结果库、元数据库、血缘库、向量知识库、对象存储</td><td>全链路数据存储、检索与归档</td></tr>
+          <tr><td>底座层</td><td>DeepSeek Harness、模型服务</td><td>智能体运行、工具调用、脚本沙箱隔离</td></tr>
+          <tr><td>外围系统</td><td>目标数据源系统、下游消费系统</td><td>作为采集来源与数据消费方，通过标准协议接入</td></tr>
+        </tbody></table></div></div>
+      <div class="section has-new" id="s3-2" data-title="3.2 模块划分与关联关系"><h3><span class="chevron">▼</span>3.2 模块划分与关联关系</h3><div class="sec-body"><p>各功能模块统一以采集需求主键 demand_id 作为关联纽带，保证采集链路可追溯：</p><ul>
+        <li>需求登记模块生成唯一 demand_id，作为全平台关联主键，并引用数据源 source_id</li>
+        <li>数据源管理模块维护 source_id 与采集通道配置，供需求与任务引用</li>
+        <li>采集结果数据表与字段映射表通过 demand_id 关联采集需求</li>
+        <li>定时任务通过 demand_id 关联采集需求，一个需求可对应多个不同频率的任务</li>
+        <li>质量与治理模块通过 demand_id 与 job_id 关联采集链路，沉淀元数据与血缘</li>
+        <li>监控告警模块订阅任务与质量事件，按规则触发通知</li>
+        <li>AI 智能体读取需求信息，输出采集脚本、字段映射规则与结果结构化方案</li>
+        <li>开放 API 以需求为粒度对外提供提交、查询与结果推送能力</li>
+        <li class="new-item">自动化采集模块保存脚本或接口配置时自动生成 demand_id 与轻量需求，复用数据源、任务调度、沙箱、审批与结果入库链路</li>
+      </ul></div></div>
+      <div class="section has-new" id="s3-3" data-title="3.3 核心业务流程"><h3><span class="chevron">▼</span>3.3 核心业务流程</h3><div class="sec-body"><ol>
+        <li>需求提交者在平台登记采集需求，选择已注册数据源、填写字段清单与优先级，系统生成 demand_id</li>
+        <li>系统校验需求对应的数据源是否已登记采集授权与合规依据，未登记的需求不允许提交审核</li>
+        <li>需求审核通过后状态变为已生效，AI 智能体辅助生成采集脚本与字段映射规则，脚本经人工确认后准入</li>
+        <li>采集执行者创建定时任务，配置调度表达式、依赖关系、重试策略与回调地址，并关联 demand_id</li>
+        <li>调度器按周期触发任务，采集脚本在沙箱环境中执行；增量采集按水位线拉取新增数据</li>
+        <li>采集结果经清洗、质量校验与脱敏后写入结果数据表，并与 demand_id、job_id 绑定</li>
+        <li>任务执行状态、耗时、采集条数与质量评分记录至执行日志，供监控与追溯</li>
+        <li>命中告警规则时按渠道推送通知；结果通过开放 API 查询或经 Webhook 主动推送至下游系统</li>
+      </ol>
+      <p class="new-item"><b>自动化采集分支流程：</b></p>
+      <ol class="new-item">
+        <li>脚本开发者编写自定义脚本（Python/JavaScript）或通过表单/配置视图定义接口采集请求，系统自动生成 demand_id 与轻量需求记录</li>
+        <li>系统校验关联数据源的授权依据，未登记授权依据不得进入调试</li>
+        <li>在沙箱中限量限时试运行，结果仅预览不入库</li>
+        <li>调试通过后提交审批，审批通过后由采集执行者创建定时任务，后续执行复用上述步骤 5-8</li>
+      </ol></div></div>
+      <div class="section" id="s3-4" data-title="3.4 异常与补偿流程"><h3><span class="chevron">▼</span>3.4 异常与补偿流程</h3><div class="sec-body"><p>采集链路的异常场景统一纳入补偿机制，保证数据不丢、不重、可追溯：</p>
+        <table><thead><tr><th>异常场景</th><th>处理机制</th><th>说明</th></tr></thead><tbody>
+          <tr><td>数据源连接失败</td><td>标记失败并触发重试</td><td>达到重试上限后进入死信队列并告警，支持人工重跑</td></tr>
+          <tr><td>采集中断</td><td>断点续传</td><td>按水位线从上次中断位置继续，避免重复采集</td></tr>
+          <tr><td>数据校验不通过</td><td>异常数据隔离</td><td>不合格数据进入暂存区，合格数据正常入库</td></tr>
+          <tr><td>下游回调失败</td><td>回调重试与转人工</td><td>按退避策略重试，超过上限后转人工处理</td></tr>
+          <tr><td>需求被驳回或归档</td><td>关联任务同步停用</td><td>停用关联任务并保留历史执行记录</td></tr>
+          <tr><td>目标系统限流</td><td>自适应降速</td><td>按响应码与响应时间动态调整采集频率</td></tr>
+        </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第4章：功能需求 -->
+  <section class="chapter" id="ch4" data-title="4 功能需求">
+    <h2><span class="chevron">▼</span>4 功能需求</h2>
+    <div class="chapter-body">
+      <!-- 4.1 -->
+      <div class="section" id="s4-1" data-title="4.1 需求登记管理 FR-01"><h3><span class="chevron">▼</span>4.1 数据采集需求登记管理（FR-01）</h3><div class="sec-body">
+        <p><b>4.1.1 功能描述</b>：提供统一的采集需求登记入口，支持需求录入、审核、状态流转与版本管理，并自动生成全平台唯一的需求编号 demand_id，作为后续数据表、任务与接口的关联主键。</p>
+        <p><b>4.1.2 功能点</b></p><ul>
+          <li>需求录入：通过可视化表单填写采集目标、数据源类型、数据源配置、字段清单、优先级与责任人</li>
+          <li>需求模板与批量导入：支持从模板或批量表单快速创建需求，减少重复录入</li>
+          <li>需求审核：支持审核通过、审核驳回与驳回意见填写，驳回后可修改并重新提交</li>
+          <li>状态流转：按预设规则在待审核、已生效、采集中、已完成、已归档等状态间流转</li>
+          <li>版本管理：需求字段变更时自动生成新版本，历史版本保留，已完成的采集记录不受影响</li>
+          <li>字段口径说明：支持为每个采集字段填写业务含义与口径，供下游理解与治理使用</li>
+          <li>需求查询：支持按名称、状态、责任人、数据源、时间范围等条件组合检索</li>
+        </ul>
+        <p><b>4.1.3 采集需求主要字段</b></p><table><thead><tr><th>字段名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+          <tr><td>demand_id</td><td>String</td><td>是</td><td>需求唯一编号，系统自动生成，全平台关联主键</td></tr>
+          <tr><td>demand_name</td><td>String</td><td>是</td><td>需求名称</td></tr>
+          <tr><td>source_id</td><td>String</td><td>是</td><td>关联的数据源编号</td></tr>
+          <tr><td>source_type</td><td>String</td><td>是</td><td>数据源类型：数据库 / 接口 / 文件 / 网页</td></tr>
+          <tr><td>source_config</td><td>JSON</td><td>是</td><td>数据源连接信息与采集参数</td></tr>
+          <tr><td>field_list</td><td>JSON</td><td>是</td><td>需采集的字段清单及业务含义</td></tr>
+          <tr><td>priority</td><td>Integer</td><td>否</td><td>优先级 1-5，默认 3</td></tr>
+          <tr><td>owner</td><td>String</td><td>是</td><td>需求负责人</td></tr>
+          <tr><td>status</td><td>String</td><td>是</td><td>需求状态</td></tr>
+          <tr><td>version</td><td>Integer</td><td>是</td><td>版本号，默认 1</td></tr>
+          <tr><td>create_time / update_time</td><td>DateTime</td><td>是</td><td>创建时间 / 更新时间</td></tr>
+        </tbody></table>
+        <p><b>4.1.4 需求状态流转规则</b></p><table><thead><tr><th>当前状态</th><th>触发动作</th><th>目标状态</th><th>说明</th></tr></thead><tbody>
+          <tr><td>新建</td><td>提交审核</td><td>待审核</td><td>录入完成后的默认流转</td></tr>
+          <tr><td>待审核</td><td>审核通过</td><td>已生效</td><td>可创建采集任务</td></tr>
+          <tr><td>待审核</td><td>审核驳回</td><td>已驳回</td><td>需修改后重新提交</td></tr>
+          <tr><td>已生效</td><td>创建采集任务</td><td>采集中</td><td>存在关联任务且已执行</td></tr>
+          <tr><td>采集中</td><td>采集完成</td><td>已完成</td><td>结果已入库</td></tr>
+          <tr><td>已完成 / 已驳回</td><td>归档</td><td>已归档</td><td>只读状态，不再变更</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.2 -->
+      <div class="section" id="s4-2" data-title="4.2 结果表与字段映射 FR-02"><h3><span class="chevron">▼</span>4.2 采集结果数据表及字段映射（FR-02）</h3><div class="sec-body">
+        <p><b>4.2.1 功能描述</b>：管理采集结果数据表结构与字段映射规则，采集数据经清洗与校验后写入结果表，并通过 demand_id 与采集需求建立强关联，保证每条结果数据均可回溯到来源需求与执行任务。</p>
+        <p><b>4.2.2 功能点</b></p><ul>
+          <li>结果数据表管理：支持新建、修改结果表结构，维护字段名称、类型与约束</li>
+          <li>字段映射配置：支持自定义映射规则，适配数据库、接口、文件等不同数据源的返回结构</li>
+          <li>增量采集：支持按时间戳、自增主键或水位线做增量拉取，减少无效重复采集</li>
+          <li>断点续传：任务中断后可从上次位置继续，保证数据不丢不重</li>
+          <li>数据清洗：内置去重、格式转换、空值填充能力，清洗后写入结构化结果表</li>
+          <li>数据版本：结果数据保留批次与版本信息，支持按批次回溯与重跑</li>
+          <li>结果查询与导出：支持按需求、任务、时间范围查询，一键导出标准化数据集</li>
+          <li>需求关联：结果表与映射表均通过 demand_id 关联采集需求，支持正向与反向追溯</li>
+        </ul>
+        <p><b>4.2.3 字段映射规则</b></p><table><thead><tr><th>映射项</th><th>说明</th></tr></thead><tbody>
+          <tr><td>result_field</td><td>采集结果数据表中的目标字段名</td></tr>
+          <tr><td>source_field</td><td>数据源返回的原始字段名或路径表达式</td></tr>
+          <tr><td>data_type</td><td>目标字段数据类型（字符串、整型、浮点、日期、布尔等）</td></tr>
+          <tr><td>transform_rule</td><td>数据转换规则，如去空格、日期格式化、单位换算</td></tr>
+          <tr><td>validate_rule</td><td>校验规则，如非空校验、正则校验、枚举范围校验</td></tr>
+          <tr><td>is_required</td><td>是否为必填字段</td></tr>
+          <tr><td>default_value</td><td>采集值为空时的默认填充值</td></tr>
+          <tr><td>biz_meaning</td><td>字段业务含义与口径说明，供治理与下游理解使用</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.3 -->
+      <div class="section" id="s4-3" data-title="4.3 定时任务执行配置 FR-03"><h3><span class="chevron">▼</span>4.3 定时任务执行配置（FR-03）</h3><div class="sec-body">
+        <p><b>4.3.1 功能描述</b>：提供可视化的定时任务配置能力，通过调度表达式按需触发采集任务，任务通过 demand_id 关联采集需求，并对执行过程进行监控、重试、补偿与日志留存。</p>
+        <p><b>4.3.2 功能点</b></p><ul>
+          <li>调度配置：支持 Cron 表达式配置，覆盖秒级到天级的采集频率</li>
+          <li>任务关联需求：一个采集需求可关联多个不同频率的采集任务</li>
+          <li>依赖编排：支持任务间前后依赖（DAG），上游完成后再触发下游采集</li>
+          <li>状态监控：展示运行中、成功、失败、超时等任务状态</li>
+          <li>失败重试与补偿：任务失败自动重试，默认重试 3 次，重试间隔可配置，超限进入死信队列</li>
+          <li>错峰与并发控制：支持按数据源设置并发上限与执行窗口，避免集中触发抢占资源</li>
+          <li>执行日志：记录每次执行的耗时、数据条数、异常信息，可直接跳转关联需求</li>
+        </ul>
+        <p><b>4.3.3 任务主要参数</b></p><table><thead><tr><th>参数</th><th>说明</th></tr></thead><tbody>
+          <tr><td>job_id</td><td>任务唯一编号</td></tr><tr><td>demand_id</td><td>关联的采集需求编号</td></tr>
+          <tr><td>source_id</td><td>关联的数据源编号</td></tr><tr><td>cron_expr</td><td>调度表达式，支持秒级至天级频率</td></tr>
+          <tr><td>depends_on</td><td>前置任务编号，用于依赖编排</td></tr><tr><td>job_status</td><td>任务状态：启用 / 停用</td></tr>
+          <tr><td>retry_times</td><td>失败重试次数，默认 3</td></tr><tr><td>retry_interval</td><td>重试间隔，单位秒</td></tr>
+          <tr><td>timeout</td><td>单次执行超时时间，单位秒</td></tr><tr><td>concurrency</td><td>并发上限，避免对目标系统造成压力</td></tr>
+          <tr><td>notify_url</td><td>任务执行完成后的回调地址</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.4 -->
+      <div class="section has-new" id="s4-4" data-title="4.4 登录账号与权限控制 FR-04"><h3><span class="chevron">▼</span>4.4 登录账号与权限控制（FR-04）</h3><div class="sec-body">
+        <p><b>4.4.1 功能描述</b>：建立基于角色的访问控制体系，统一管理平台账号、角色与权限，实现功能权限与数据权限分离、字段级脱敏与全链路操作审计，并可对接企业统一身份认证。</p>
+        <p><b>4.4.2 功能点</b></p><ul>
+          <li>账号登录：支持账号密码登录与会话管理，密码加密存储</li>
+          <li class="new-item">角色权限：内置管理员、需求提交者、需求审核人、采集执行者、数据治理员、数据合规管理员、数据查看者、脚本开发者等角色，支持自定义角色</li>
+          <li>功能权限：按菜单、操作按钮粒度控制功能可用范围</li>
+          <li>数据权限：支持行级隔离与字段级权限，普通用户仅能查看授权范围内的需求与结果</li>
+          <li>敏感字段脱敏：按角色与字段应用脱敏规则，非授权用户不可见明文</li>
+          <li>导出控制：批量导出需通过审批，并记录导出范围与用途</li>
+          <li>操作审计：记录操作人、操作时间与变更内容，支持审计查询与追溯</li>
+          <li>SSO 对接：支持对接企业统一身份认证，无需重复维护账号</li>
+        </ul>
+        <p><b>4.4.3 角色权限矩阵</b></p><table><thead><tr><th>角色</th><th>需求与数据源</th><th>采集任务与结果</th><th>质量与治理</th><th>监控与告警</th><th>系统与合规</th></tr></thead><tbody>
+          <tr><td>系统管理员</td><td>全部</td><td>全部</td><td>全部</td><td>全部</td><td>全部</td></tr>
+          <tr><td>需求提交者</td><td>本人需求 / 查看数据源</td><td>本人结果查看</td><td>查看</td><td>无</td><td>无</td></tr>
+          <tr><td>需求审核人</td><td>需求审核</td><td>查看</td><td>无</td><td>无</td><td>无</td></tr>
+          <tr><td>采集执行者</td><td>查看</td><td>配置 / 执行 / 导出</td><td>查看</td><td>查看</td><td>无</td></tr>
+          <tr><td>数据治理员</td><td>查看</td><td>查看</td><td>元数据与质量规则</td><td>查看</td><td>无</td></tr>
+          <tr><td>数据合规管理员</td><td>合规校验</td><td>查看</td><td>查看</td><td>查看</td><td>分类分级 / 脱敏 / 审批 / 审计</td></tr>
+          <tr><td>数据查看者</td><td>查看已生效</td><td>授权范围查看</td><td>无</td><td>无</td><td>无</td></tr>
+          <tr class="new-item"><td>脚本开发者 <span class="badge new">NEW</span></td><td>本人需求 / 查看数据源</td><td>本人脚本与配置关联的采集查看</td><td>查看</td><td>查看调试状态</td><td>提交自动化采集审批</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.5 -->
+      <div class="section" id="s4-5" data-title="4.5 AI 智能体模块 FR-05"><h3><span class="chevron">▼</span>4.5 AI 智能体模块（FR-05）</h3><div class="sec-body">
+        <p><b>4.5.1 功能描述</b>：基于 DeepSeek Harness 底座构建 AI 智能体能力，将平台的需求下发、任务调度与数据入库能力封装为可调用工具，实现采集需求解析、脚本生成、结果结构化的智能化，降低采集配置门槛，并通过人工准入环节控制执行风险。</p>
+        <p><b>4.5.2 功能点</b></p><ul>
+          <li>需求智能解析：自动拆解复杂采集目标，输出采集要素清单与建议字段</li>
+          <li>采集脚本生成：按数据源类型生成对应采集脚本，并给出依赖与运行说明</li>
+          <li>映射规则生成：根据数据源返回结构自动生成字段映射规则</li>
+          <li>结果结构化：对非结构化采集结果进行结构化处理</li>
+          <li>异常识别：智能识别缺失、越界、格式异常的数据并告警</li>
+          <li>人工在环：生成的脚本与映射规则需经人工确认后方可执行，高危操作强制二次确认</li>
+          <li>模型路由：支持按任务类型路由到不同模型，兼顾效果与成本</li>
+          <li>技能与提示词管理：采集相关技能与提示词集中管理，支持版本化与灰度切换</li>
+          <li>执行轨迹与回放：记录智能体执行轨迹，支持回放复盘与问题定位</li>
+          <li>资源配额：按需求或团队设置 Token 配额，防止调用成本失控</li>
+          <li>插件化扩展：以插件形式接入新的采集工具与模型能力</li>
+        </ul>
+        <p><b>4.5.3 DeepSeek Harness 集成要求</b></p><table><thead><tr><th>项目</th><th>要求</th></tr></thead><tbody>
+          <tr><td>运行时</td><td>Node.js 版本需满足 ^22.19.0 或 &gt;=24.0.0（推荐 Node 24 LTS），不支持 Node 23 等奇数版本</td></tr>
+          <tr><td>内存</td><td>不低于 4GB 可用内存</td></tr>
+          <tr><td>启动方式</td><td>通过 npx @deepseek-ai/dsh web 启动底座服务，默认 Web 端口 3080</td></tr>
+          <tr><td>架构与许可</td><td>基于 Cordis 插件内核的“一切皆插件”架构，MIT 协议开源</td></tr>
+          <tr><td>扩展方式</td><td>将平台能力封装为插件，供智能体调用；模型、工具、界面、子代理均可插件化替换</td></tr>
+          <tr><td>模型接入</td><td>不绑定单一模型，支持接入 DeepSeek 系列及兼容 OpenAI 协议的其他模型</td></tr>
+          <tr><td>版本状态</td><td>当前为开发者预览版，接口可能发生不兼容变更，生产使用须锁定版本</td></tr>
+        </tbody></table>
+        <p><b>4.5.4 沙箱与安全要求</b></p><ul>
+          <li>采集脚本在独立工作目录内运行，与平台主服务隔离，禁止访问平台外的文件与网络</li>
+          <li>采用底座的文件写入隔离与进程执行限制策略，默认使用 workspace-write 模式，禁止 danger-full-access</li>
+          <li>智能体仅可调用已注册工具，高危操作（命令执行、文件删除、外部网络访问）默认需人工确认</li>
+          <li>AI 生成的脚本须经人工复核后才可进入任务执行，并纳入审计</li>
+          <li>插件与模型版本锁定，避免底座迭代导致兼容性问题</li>
+        </ul>
+      </div></div>
+      <!-- 4.6 -->
+      <div class="section" id="s4-6" data-title="4.6 开放 API FR-06"><h3><span class="chevron">▼</span>4.6 开放 API（FR-06）</h3><div class="sec-body">
+        <p><b>4.6.1 功能描述</b>：对外提供统一 RESTful 接口，覆盖需求提交、任务触发、数据查询与结果推送四类能力，支持与上下游系统的数据对接与自动化流转。</p>
+        <p><b>4.6.2 功能点</b></p><ul>
+          <li>需求提交接口：支持第三方系统创建采集需求</li>
+          <li>任务触发接口：支持手动触发指定采集任务</li>
+          <li>数据查询接口：按需求、任务与时间范围查询采集结果</li>
+          <li>结果推送：支持 Webhook 回调与消息订阅两种方式，满足实时与批量场景</li>
+          <li>接口幂等：写类接口支持幂等键，重复提交不产生重复数据</li>
+          <li>鉴权限流：API Key 与签名双重鉴权，支持限流、熔断与配额管理</li>
+          <li>版本兼容：已发布接口保持向后兼容，废弃接口提前公告并保留过渡期</li>
+          <li>文档门户：提供 OpenAPI 规范与在线调试入口，配套沙箱联调环境</li>
+          <li>多语言 SDK：提供 Python、Java 等语言 SDK，降低接入成本</li>
+        </ul>
+        <p><b>4.6.3 接口清单</b></p><table><thead><tr><th>接口名称</th><th>方法</th><th>路径</th><th>说明</th></tr></thead><tbody>
+          <tr><td>需求提交</td><td>POST</td><td>/api/v1/demand</td><td>创建采集需求并返回 demand_id</td></tr>
+          <tr><td>需求查询</td><td>GET</td><td>/api/v1/demand/{id}</td><td>查询需求详情与当前状态</td></tr>
+          <tr><td>数据源查询</td><td>GET</td><td>/api/v1/source</td><td>查询已注册数据源及其健康状态</td></tr>
+          <tr><td>任务触发</td><td>POST</td><td>/api/v1/job/{id}/run</td><td>手动触发指定采集任务</td></tr>
+          <tr><td>任务状态查询</td><td>GET</td><td>/api/v1/job/{id}/status</td><td>查询任务执行状态与最近一次结果</td></tr>
+          <tr><td>数据查询</td><td>GET</td><td>/api/v1/result</td><td>按需求与时间范围查询采集结果</td></tr>
+          <tr><td>质量查询</td><td>GET</td><td>/api/v1/quality</td><td>按需求与批次查询数据质量评分</td></tr>
+          <tr><td>结果推送</td><td>POST</td><td>Webhook 回调地址</td><td>采集完成后主动推送结果至下游系统</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.7 -->
+      <div class="section" id="s4-7" data-title="4.7 数据源管理 FR-07"><h3><span class="chevron">▼</span>4.7 数据源管理（FR-07）</h3><div class="sec-body">
+        <p><b>4.7.1 功能描述</b>：统一管理平台的采集通道，登记数据库、接口、文件、网页等各类数据源，维护连接信息与采集约束，并在使用前完成连通性校验与健康监测，为需求登记与任务执行提供可靠的数据源底座。</p>
+        <p><b>4.7.2 功能点</b></p><ul>
+          <li>数据源注册：登记数据源名称、类型、连接信息、责任人及授权方式</li>
+          <li>凭据管理：连接凭据加密存储，支持轮换与按角色隔离查看</li>
+          <li>连通性测试：保存前执行连通性与权限校验，失败时给出定位提示</li>
+          <li>健康监测：定期探测数据源可用性，异常时标记状态并触发告警</li>
+          <li>采集通道配置：配置并发度、请求频率、超时与代理策略</li>
+          <li>采集约束登记：按数据源登记允许采集范围与最小访问间隔，避免对目标系统造成压力</li>
+          <li>分类与标签：支持按业务域、来源系统打标签，便于检索与授权</li>
+        </ul>
+        <p><b>4.7.3 数据源主要字段</b></p><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+          <tr><td>source_id</td><td>VARCHAR(32)</td><td>主键，数据源编号</td></tr>
+          <tr><td>source_name</td><td>VARCHAR(128)</td><td>数据源名称</td></tr>
+          <tr><td>source_type</td><td>VARCHAR(16)</td><td>类型：数据库 / 接口 / 文件 / 网页</td></tr>
+          <tr><td>conn_config</td><td>JSON</td><td>连接配置，敏感字段加密存储</td></tr>
+          <tr><td>credential_ref</td><td>VARCHAR(64)</td><td>凭据引用，不直接存储明文</td></tr>
+          <tr><td>auth_basis</td><td>VARCHAR(64)</td><td>授权方式：自有系统 / 官方 API / 公开数据 / 授权协议</td></tr>
+          <tr><td>rate_limit</td><td>INT</td><td>每秒最大请求数</td></tr>
+          <tr><td>min_interval</td><td>INT</td><td>最小访问间隔（秒），默认 3</td></tr>
+          <tr><td>health_status</td><td>VARCHAR(16)</td><td>健康状态：正常 / 异常 / 未知</td></tr>
+          <tr><td>owner_id</td><td>VARCHAR(32)</td><td>责任人</td></tr>
+          <tr><td>status</td><td>VARCHAR(16)</td><td>启用 / 停用</td></tr>
+          <tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.8 -->
+      <div class="section" id="s4-8" data-title="4.8 数据合规与安全管理 FR-08"><h3><span class="chevron">▼</span>4.8 数据合规与安全管理（FR-08）</h3><div class="sec-body">
+        <p><b>4.8.1 功能描述</b>：在采集全链路上落实合法、正当、必要与诚信原则，通过采集授权登记、Robots 协议遵从、访问频率约束、个人信息保护、数据分类分级与审计留痕，降低采集行为的法律与数据安全风险。</p>
+        <p><b>4.8.2 功能点</b></p><ul>
+          <li>采集授权登记：登记采集目标的授权方式与依据，未登记授权依据的需求不允许生效</li>
+          <li>Robots 与协议遵从：网页类数据源需留存 robots.txt 校验结果，禁止绕过访问限制与技术防护</li>
+          <li>频率与干扰控制：按数据源限制访问频率与并发，遵循“不得妨碍目标系统正常运行”原则</li>
+          <li>个人信息保护：识别含个人信息的字段，自动脱敏或去标识化，遵循最小必要采集</li>
+          <li>数据分类分级：按公开 / 内部 / 敏感 / 机密分级，分级决定加密存储与访问范围</li>
+          <li>数据出境管控：涉及数据出境的场景须通过安全评估流程，未通过不得外传</li>
+          <li>用途与共享限制：明确采集数据的用途与共享范围，禁止未经授权的二次交易</li>
+          <li>全链路审计：采集、导出、下发全过程留痕，审计日志留存不少于 6 个月</li>
+        </ul>
+        <p><b>4.8.3 合规要点与平台控制措施</b></p><table><thead><tr><th>合规维度</th><th>平台控制措施</th></tr></thead><tbody>
+          <tr><td>采集授权</td><td>需求必须登记授权方式与依据，审核通过后方可执行</td></tr>
+          <tr><td>Robots 协议</td><td>记录 robots.txt 校验结果，禁止绕过反爬与技术防护</td></tr>
+          <tr><td>访问频率</td><td>按数据源设置最小访问间隔与并发上限，错峰调度</td></tr>
+          <tr><td>个人信息</td><td>敏感字段识别、脱敏与去标识化，遵循最小必要采集</td></tr>
+          <tr><td>数据分类分级</td><td>按等级控制存储加密、访问范围与展示脱敏</td></tr>
+          <tr><td>数据出境</td><td>出境场景触发安全评估流程，未通过不得外传</td></tr>
+          <tr><td>审计留痕</td><td>全链路操作日志留存不少于 6 个月，支持追溯与举证</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.9 -->
+      <div class="section" id="s4-9" data-title="4.9 数据质量与治理 FR-09"><h3><span class="chevron">▼</span>4.9 数据质量与治理（FR-09）</h3><div class="sec-body">
+        <p><b>4.9.1 功能描述</b>：围绕“数据可找、可信、可用、可溯”的目标，建设元数据管理、数据血缘、质量规则与质量监控能力，使采集结果不仅有数据，更有口径、有来源、有质量保障。</p>
+        <p><b>4.9.2 功能点</b></p><ul>
+          <li>元数据管理：维护数据表与字段的技术元数据、业务含义、责任人与安全等级</li>
+          <li>数据血缘：记录需求、任务、映射与结果表之间的字段级血缘，支持影响分析与根因分析</li>
+          <li>质量规则：配置完整性、唯一性、有效性、一致性、及时性与波动性校验规则</li>
+          <li>质量监控与评分：按批次统计校验通过率，输出质量评分与趋势</li>
+          <li>异常数据处理：不合格数据隔离、标记与重跑，保留处理记录</li>
+          <li>数据标准：统一命名规范与字段口径，映射规则引用标准字段</li>
+          <li>生命周期管理：结果数据按时间分区归档，支持到期清理与冷热分层</li>
+        </ul>
+        <p><b>4.9.3 质量规则类型</b></p><table><thead><tr><th>规则类型</th><th>说明</th><th>示例</th></tr></thead><tbody>
+          <tr><td>完整性</td><td>非空与必填校验</td><td>必填字段不得为空</td></tr>
+          <tr><td>唯一性</td><td>主键与去重校验</td><td>业务主键不重复</td></tr>
+          <tr><td>有效性</td><td>格式与范围校验</td><td>手机号符合格式、金额在合理区间</td></tr>
+          <tr><td>一致性</td><td>关联字段一致性校验</td><td>下单时间不晚于支付时间</td></tr>
+          <tr><td>及时性</td><td>采集延迟校验</td><td>数据到达时间不超过约定时限</td></tr>
+          <tr><td>波动性</td><td>数据量波动校验</td><td>采集条数环比波动超过阈值即告警</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.10 -->
+      <div class="section" id="s4-10" data-title="4.10 监控告警与运维 FR-10"><h3><span class="chevron">▼</span>4.10 监控告警与运维（FR-10）</h3><div class="sec-body">
+        <p><b>4.10.1 功能描述</b>：提供运行监控、告警通知、链路追踪与日志检索能力，让平台运行状态可见、异常可发现、问题可定位，保障采集链路稳定运行。</p>
+        <p><b>4.10.2 功能点</b></p><ul>
+          <li>运行看板：展示任务成功率、平均耗时、采集条数、数据源健康度与质量评分等指标</li>
+          <li>告警规则：按失败次数、调度延迟、数据量波动、质量评分等条件配置告警</li>
+          <li>多渠道通知：支持邮件、短信与企业即时通讯工具等通知方式</li>
+          <li>告警收敛：相同告警合并抑制，避免告警风暴，支持认领与关闭</li>
+          <li>链路追踪：为每次采集生成链路标识，贯通调度、执行、入库与推送环节</li>
+          <li>日志中心：集中检索调度日志与执行日志，支持按需求与任务下钻</li>
+        </ul>
+        <p><b>4.10.3 告警指标</b></p><table><thead><tr><th>指标项</th><th>阈值示例</th><th>说明</th></tr></thead><tbody>
+          <tr><td>任务失败率</td><td>连续失败 ≥ 3 次</td><td>触发任务级告警</td></tr>
+          <tr><td>调度延迟</td><td>超过调度周期 1 倍</td><td>触发调度异常告警</td></tr>
+          <tr><td>数据量波动</td><td>环比波动 ±30%</td><td>触发数据量异常告警</td></tr>
+          <tr><td>数据源失联</td><td>连续探测失败 ≥ 2 次</td><td>触发数据源告警</td></tr>
+          <tr><td>质量评分</td><td>低于 90 分</td><td>触发数据质量告警</td></tr>
+          <tr><td>存储水位</td><td>使用率 ≥ 80%</td><td>触发容量告警</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.11 -->
+      <div class="section has-new" id="s4-11" data-title="4.11 审批与流程管理 FR-11"><h3><span class="chevron">▼</span>4.11 审批与流程管理（FR-11）</h3><div class="sec-body">
+        <p><b>4.11.1 功能描述</b>：为关键操作配置审批流程，实现需求生效、脚本准入、数据导出与权限申请等场景的合规管控，并全程留痕，做到事前可控、事后可查。</p>
+        <p><b>4.11.2 功能点</b></p><ul>
+          <li>需求审批：需求生效前走审批流，支持多级审批与驳回意见</li>
+          <li>权限申请：数据访问与导出权限按需申请，审批通过后按期限授予</li>
+          <li>采集脚本准入：AI 生成的脚本需经人工确认后方可执行，高危操作强制二次确认</li>
+          <li>数据导出审批：批量导出触发审批，记录导出范围、用途与操作人</li>
+          <li>流程配置：支持按业务类型配置审批节点、审批人与超时提醒</li>
+          <li>流程留痕：审批节点、审批人、意见与时间全程留痕，支持查询与导出</li>
+        </ul>
+        <p><b>4.11.3 审批场景</b></p><table><thead><tr><th>场景</th><th>审批要求</th><th>说明</th></tr></thead><tbody>
+          <tr><td>需求生效</td><td>需求审核人审批</td><td>未通过不得创建采集任务</td></tr>
+          <tr><td>高危采集脚本</td><td>人工确认</td><td>AI 生成脚本需人工复核后执行</td></tr>
+          <tr><td>数据导出</td><td>数据管理员审批</td><td>记录导出范围、用途与操作人</td></tr>
+          <tr><td>权限申请</td><td>管理员审批</td><td>按申请期限授予，到期自动回收</td></tr>
+          <tr><td>数据出境</td><td>合规审批</td><td>未通过安全评估不得外传</td></tr>
+          <tr class="new-item"><td>自定义脚本准入 <span class="badge new">NEW</span></td><td>人工复核 + 高危二次确认</td><td>脚本开发者提交的 Python/JavaScript 脚本需经人工复核后执行</td></tr>
+          <tr class="new-item"><td>接口配置生效 <span class="badge new">NEW</span></td><td>合规管理员审批</td><td>校验授权依据与频率约束后方可生效</td></tr>
+          <tr class="new-item"><td>调试后正式发布 <span class="badge new">NEW</span></td><td>需求审核人审批</td><td>自动化采集自动创建的轻量需求需补全信息并审批后生效</td></tr>
+        </tbody></table>
+      </div></div>
+      <!-- 4.12 新增 -->
+      <div class="section has-new is-new" id="s4-12" data-title="4.12 自动化采集 FR-12"><h3><span class="chevron">▼</span>4.12 自动化采集（FR-12）<span class="badge new">V1.2 新增</span></h3><div class="sec-body">
+        <p><b>4.12.1 功能描述</b>：提供面向技术用户的自助式采集能力，支持以自定义脚本或可视化接口配置两种方式定义采集逻辑。所有采集定义自动关联需求记录，经授权校验、调试验证与人工审批后方可执行，执行过程纳入统一调度、沙箱隔离与审计体系。该模块与 FR-05 AI 智能体模块互补：FR-05 由 AI 生成脚本，FR-12 由用户自行编写脚本或配置接口，两者共用同一套准入、沙箱、调度、入库与审计机制。</p>
+        <p><b>4.12.2 功能点</b></p><ul>
+          <li><b>脚本式采集：</b>在线编辑器支持 Python 3 与 JavaScript 语法高亮、校验与格式化；支持脚本上传（.py / .js），自动计算内容哈希与版本号；支持依赖声明（requirements.txt / package.json），沙箱内按声明安装；支持参数化运行，脚本可声明入参（如 watermark、batch_no）由调度器注入</li>
+          <li><b>接口式采集：</b>提供表单视图与配置视图（YAML/JSON）双向同步，表单修改实时生成配置文本，配置文本合法时实时回填表单，不合法时高亮错误并保留表单；表单视图支持配置请求方法、URL 模板、请求头、鉴权方式、查询参数、Body、分页策略、响应解析（JSONPath/XPath）、超时与重试；保存前校验语法、必填项与凭据引用有效性</li>
+          <li><b>字段映射复用：</b>接口响应字段直接映射到 4.2.3 的字段映射规则</li>
+          <li><b>沙箱试运行：</b>限量（默认 100 条）、限时（默认 60 秒）调试，结果仅预览不入库</li>
+          <li><b>自动需求创建：</b>首次保存时自动生成 demand_id 与轻量需求记录，继承数据源的授权依据</li>
+          <li><b>人工准入：</b>调试通过后提交审批，审批通过方可创建定时任务（复用 4.11）</li>
+          <li><b>资源约束：</b>脚本超时、内存/CPU 上限、网络白名单、访问频率（复用 4.7.3 的 rate_limit 与 min_interval）</li>
+          <li><b>模板沉淀：</b>脚本与接口配置可保存为模板，供新建需求时复用（呼应 11.2）</li>
+          <li><b>全链路审计：</b>脚本内容哈希、配置版本、调试与发布操作全程留痕</li>
+        </ul>
+        <p><b>4.12.3 接口采集配置结构（config_json，唯一数据源）</b></p>
+        <table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+          <tr><td>form_schema_version</td><td>String</td><td>表单结构版本号，用于配置视图与表单视图兼容</td></tr>
+          <tr><td>request.method</td><td>String</td><td>HTTP 请求方法</td></tr>
+          <tr><td>request.url_template</td><td>String</td><td>URL 模板，支持 {watermark} 等占位符</td></tr>
+          <tr><td>request.headers</td><td>JSON</td><td>请求头</td></tr>
+          <tr><td>request.auth</td><td>JSON</td><td>鉴权配置，含类型与 credential_ref，不存明文</td></tr>
+          <tr><td>request.pagination</td><td>JSON</td><td>分页策略（类型、游标参数、最大页数）</td></tr>
+          <tr><td>request.timeout_sec</td><td>Integer</td><td>超时时间（秒）</td></tr>
+          <tr><td>request.retry</td><td>JSON</td><td>重试策略（次数、间隔）</td></tr>
+          <tr><td>parser</td><td>JSON</td><td>响应解析配置（类型与根路径）</td></tr>
+          <tr><td>rate_limit</td><td>Integer</td><td>每秒最大请求数</td></tr>
+          <tr><td>min_interval</td><td>Integer</td><td>最小访问间隔（秒）</td></tr>
+        </tbody></table>
+        <p><b>配置示例：</b></p>
+<pre><code>{
+  "form_schema_version": "1.0",
+  "request": {
+    "method": "GET",
+    "url_template": "https://api.example.com/orders?since={watermark}",
+    "headers": { "Accept": "application/json" },
+    "auth": { "type": "OAuth2", "credential_ref": "CRED-023" },
+    "pagination": { "type": "cursor", "param": "next_cursor", "max_pages": 100 },
+    "timeout_sec": 30,
+    "retry": { "times": 3, "interval_sec": 5 }
+  },
+  "parser": { "type": "JSONPath", "root": "$.data.items" },
+  "rate_limit": 5,
+  "min_interval": 3
+}</code></pre>
+        <p><b>4.12.4 沙箱与安全要求</b></p>
+        <table><thead><tr><th>项目</th><th>Python</th><th>JavaScript</th></tr></thead><tbody>
+          <tr><td>运行时</td><td>独立 Python 3.x 容器</td><td>Node.js（与 DeepSeek Harness 底座共用版本约束 ^22.19.0 或 &gt;=24.0.0）</td></tr>
+          <tr><td>网络</td><td>仅允许访问 data_source 表登记的白名单地址，禁外网</td><td>同左</td></tr>
+          <tr><td>文件</td><td>workspace-write 模式，独立工作目录，禁访平台主服务文件</td><td>同左</td></tr>
+          <tr><td>权限</td><td>非 root 运行，CPU/内存/超时限额，高危操作（命令执行、文件删除）默认禁用</td><td>同左</td></tr>
+          <tr><td>凭据</td><td>通过环境变量注入 credential_ref 解密后的临时凭据，不落盘</td><td>同左</td></tr>
+        </tbody></table>
+        <p>构建/调试沙箱与运行时采集沙箱须明确区分：构建/调试沙箱禁外网、高危操作需人工确认；运行时采集沙箱仅允许访问已登记的白名单数据源，审批通过后由调度器自动触发，无需逐次人工确认。</p>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- 第5章 -->
+  <section class="chapter" id="ch5" data-title="5 数据模型设计">
+    <h2><span class="chevron">▼</span>5 数据模型设计</h2>
+    <div class="chapter-body">
+      <div class="section" id="s5-1" data-title="5.1 实体关系概述"><h3><span class="chevron">▼</span>5.1 实体关系概述</h3><div class="sec-body"><p>数据模型以采集需求表（collect_demand）为核心，数据源表、字段映射表、采集结果表、定时任务表与任务执行日志表围绕需求形成采集主链路；质量与治理相关表通过 demand_id、job_id 关联采集链路，沉淀元数据与血缘；权限、审批、告警与审计相关表分别通过用户、角色与业务对象关联，共同控制访问范围并保障合规留痕。</p></div></div>
+      <div class="section" id="s5-2" data-title="5.2 采集需求表"><h3><span class="chevron">▼</span>5.2 采集需求表 collect_demand</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>demand_id</td><td>VARCHAR(32)</td><td>主键，需求编号</td></tr><tr><td>demand_name</td><td>VARCHAR(128)</td><td>需求名称</td></tr>
+        <tr><td>source_id</td><td>VARCHAR(32)</td><td>外键，关联数据源</td></tr><tr><td>source_type</td><td>VARCHAR(16)</td><td>数据源类型</td></tr>
+        <tr><td>source_config</td><td>JSON</td><td>数据源连接与采集参数</td></tr><tr><td>field_list</td><td>JSON</td><td>字段清单</td></tr>
+        <tr><td>priority</td><td>TINYINT</td><td>优先级 1-5</td></tr><tr><td>owner_id</td><td>VARCHAR(32)</td><td>需求负责人</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>需求状态</td></tr><tr><td>version</td><td>INT</td><td>版本号</td></tr>
+        <tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr><tr><td>update_time</td><td>DATETIME</td><td>更新时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-3" data-title="5.3 字段映射表"><h3><span class="chevron">▼</span>5.3 字段映射表 field_mapping</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>mapping_id</td><td>VARCHAR(32)</td><td>主键</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>外键，关联采集需求</td></tr>
+        <tr><td>result_field</td><td>VARCHAR(64)</td><td>结果表目标字段</td></tr><tr><td>source_field</td><td>VARCHAR(128)</td><td>源字段名或路径表达式</td></tr>
+        <tr><td>data_type</td><td>VARCHAR(16)</td><td>目标字段数据类型</td></tr><tr><td>transform_rule</td><td>VARCHAR(255)</td><td>数据转换规则</td></tr>
+        <tr><td>validate_rule</td><td>VARCHAR(255)</td><td>数据校验规则</td></tr><tr><td>is_required</td><td>TINYINT</td><td>是否必填</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-4" data-title="5.4 采集结果表"><h3><span class="chevron">▼</span>5.4 采集结果表 collect_result</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>result_id</td><td>BIGINT</td><td>主键，自增</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>外键，关联采集需求</td></tr>
+        <tr><td>job_id</td><td>VARCHAR(32)</td><td>关联的采集任务</td></tr><tr><td>batch_no</td><td>VARCHAR(32)</td><td>批次号，用于版本与回溯</td></tr>
+        <tr><td>watermark</td><td>VARCHAR(64)</td><td>增量采集水位线</td></tr><tr><td>collect_time</td><td>DATETIME</td><td>采集时间</td></tr>
+        <tr><td>result_data</td><td>JSON</td><td>采集结果数据</td></tr><tr><td>data_md5</td><td>CHAR(32)</td><td>数据指纹，用于去重</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>入库状态</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-5" data-title="5.5 定时任务表"><h3><span class="chevron">▼</span>5.5 定时任务表 collect_job</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>job_id</td><td>VARCHAR(32)</td><td>主键，任务编号</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>外键，关联采集需求</td></tr>
+        <tr><td>source_id</td><td>VARCHAR(32)</td><td>关联数据源</td></tr><tr><td>cron_expr</td><td>VARCHAR(64)</td><td>调度表达式</td></tr>
+        <tr><td>depends_on</td><td>VARCHAR(255)</td><td>前置任务，用于依赖编排</td></tr><tr><td>concurrency</td><td>INT</td><td>并发上限</td></tr>
+        <tr><td>job_status</td><td>VARCHAR(16)</td><td>启用 / 停用</td></tr><tr><td>retry_times</td><td>TINYINT</td><td>重试次数</td></tr>
+        <tr><td>retry_interval</td><td>INT</td><td>重试间隔，单位秒</td></tr><tr><td>timeout</td><td>INT</td><td>执行超时，单位秒</td></tr>
+        <tr><td>notify_url</td><td>VARCHAR(255)</td><td>回调地址</td></tr><tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new" id="s5-6" data-title="5.6 任务执行日志表"><h3><span class="chevron">▼</span>5.6 任务执行日志表 job_exec_log</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>log_id</td><td>BIGINT</td><td>主键，自增</td></tr><tr><td>job_id</td><td>VARCHAR(32)</td><td>关联任务</td></tr>
+        <tr><td>demand_id</td><td>VARCHAR(32)</td><td>关联采集需求</td></tr><tr><td>trace_id</td><td>VARCHAR(64)</td><td>链路标识，用于全链路追踪</td></tr>
+        <tr><td>start_time</td><td>DATETIME</td><td>开始时间</td></tr><tr><td>end_time</td><td>DATETIME</td><td>结束时间</td></tr>
+        <tr><td>duration</td><td>INT</td><td>执行耗时，单位毫秒</td></tr><tr><td>row_count</td><td>INT</td><td>采集数据条数</td></tr>
+        <tr><td>exec_status</td><td>VARCHAR(16)</td><td>执行结果</td></tr>
+        <tr class="new-item"><td>exec_type <span class="badge new">NEW</span></td><td>VARCHAR(16)</td><td>执行类型：ai_generated / custom_script / api_config / manual</td></tr>
+        <tr><td>error_msg</td><td>TEXT</td><td>异常信息</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-7" data-title="5.7 权限与鉴权相关表"><h3><span class="chevron">▼</span>5.7 权限与鉴权相关表</h3><div class="sec-body"><table><thead><tr><th>表名</th><th>关键字段</th><th>说明</th></tr></thead><tbody>
+        <tr><td>sys_user</td><td>user_id, username, password_hash, dept, status</td><td>账号表</td></tr>
+        <tr><td>sys_role</td><td>role_id, role_name, role_code</td><td>角色表</td></tr>
+        <tr><td>sys_user_role</td><td>user_id, role_id</td><td>用户与角色关联表</td></tr>
+        <tr><td>sys_permission</td><td>perm_id, perm_code, perm_type, parent_id</td><td>功能与数据权限表</td></tr>
+        <tr><td>api_credential</td><td>app_key, app_secret, limit_qps, quota, status</td><td>开放 API 密钥表</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-8" data-title="5.8 数据源表"><h3><span class="chevron">▼</span>5.8 数据源表 data_source</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>source_id</td><td>VARCHAR(32)</td><td>主键，数据源编号</td></tr><tr><td>source_name</td><td>VARCHAR(128)</td><td>数据源名称</td></tr>
+        <tr><td>source_type</td><td>VARCHAR(16)</td><td>数据库 / 接口 / 文件 / 网页</td></tr><tr><td>conn_config</td><td>JSON</td><td>连接配置，敏感字段加密</td></tr>
+        <tr><td>credential_ref</td><td>VARCHAR(64)</td><td>凭据引用</td></tr><tr><td>auth_basis</td><td>VARCHAR(64)</td><td>采集授权方式</td></tr>
+        <tr><td>rate_limit</td><td>INT</td><td>每秒最大请求数</td></tr><tr><td>min_interval</td><td>INT</td><td>最小访问间隔（秒）</td></tr>
+        <tr><td>health_status</td><td>VARCHAR(16)</td><td>健康状态</td></tr><tr><td>owner_id</td><td>VARCHAR(32)</td><td>责任人</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>启用 / 停用</td></tr><tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-9" data-title="5.9 数据质量规则表"><h3><span class="chevron">▼</span>5.9 数据质量规则表 quality_rule</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>rule_id</td><td>VARCHAR(32)</td><td>主键</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>关联采集需求</td></tr>
+        <tr><td>field_name</td><td>VARCHAR(64)</td><td>适用字段</td></tr><tr><td>rule_type</td><td>VARCHAR(16)</td><td>完整性 / 唯一性 / 有效性 / 一致性 / 及时性 / 波动性</td></tr>
+        <tr><td>rule_expr</td><td>VARCHAR(255)</td><td>规则表达式或阈值</td></tr><tr><td>action</td><td>VARCHAR(16)</td><td>命中处理：告警 / 隔离 / 阻断</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>启用 / 停用</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-10" data-title="5.10 数据质量结果表"><h3><span class="chevron">▼</span>5.10 数据质量结果表 quality_result</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>qr_id</td><td>BIGINT</td><td>主键，自增</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>关联采集需求</td></tr>
+        <tr><td>job_id</td><td>VARCHAR(32)</td><td>关联采集任务</td></tr><tr><td>batch_no</td><td>VARCHAR(32)</td><td>批次号</td></tr>
+        <tr><td>total_count</td><td>INT</td><td>校验总条数</td></tr><tr><td>pass_count</td><td>INT</td><td>通过条数</td></tr>
+        <tr><td>fail_count</td><td>INT</td><td>未通过条数</td></tr><tr><td>score</td><td>DECIMAL(5,2)</td><td>质量评分</td></tr>
+        <tr><td>check_time</td><td>DATETIME</td><td>校验时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-11" data-title="5.11 元数据与血缘表"><h3><span class="chevron">▼</span>5.11 元数据与血缘表</h3><div class="sec-body"><table><thead><tr><th>表名</th><th>关键字段</th><th>说明</th></tr></thead><tbody>
+        <tr><td>metadata_asset</td><td>asset_id, asset_type, asset_name, biz_desc, owner_id, security_level</td><td>元数据资产表</td></tr>
+        <tr><td>data_lineage</td><td>lineage_id, src_asset, dst_asset, field_name, demand_id, job_id</td><td>数据血缘表，支持字段级血缘</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-12" data-title="5.12 告警规则与记录表"><h3><span class="chevron">▼</span>5.12 告警规则与记录表</h3><div class="sec-body"><table><thead><tr><th>表名</th><th>关键字段</th><th>说明</th></tr></thead><tbody>
+        <tr><td>alert_rule</td><td>rule_id, metric, threshold, level, notify_channel, status</td><td>告警规则表</td></tr>
+        <tr><td>alert_record</td><td>record_id, rule_id, demand_id, alert_time, level, content, handle_status</td><td>告警记录表</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-13" data-title="5.13 审批流程表"><h3><span class="chevron">▼</span>5.13 审批流程表</h3><div class="sec-body"><table><thead><tr><th>表名</th><th>关键字段</th><th>说明</th></tr></thead><tbody>
+        <tr><td>approval_flow</td><td>flow_id, biz_type, node_config, status</td><td>审批流程配置表</td></tr>
+        <tr><td>approval_record</td><td>record_id, flow_id, biz_id, node, approver_id, action, opinion, op_time</td><td>审批记录表</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-14" data-title="5.14 操作审计表"><h3><span class="chevron">▼</span>5.14 操作审计表 audit_log</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>log_id</td><td>BIGINT</td><td>主键，自增</td></tr><tr><td>user_id</td><td>VARCHAR(32)</td><td>操作人</td></tr>
+        <tr><td>module</td><td>VARCHAR(32)</td><td>操作模块</td></tr><tr><td>action</td><td>VARCHAR(32)</td><td>操作类型</td></tr>
+        <tr><td>biz_id</td><td>VARCHAR(64)</td><td>业务对象编号</td></tr><tr><td>detail</td><td>TEXT</td><td>变更内容</td></tr>
+        <tr><td>ip</td><td>VARCHAR(64)</td><td>来源地址</td></tr><tr><td>op_time</td><td>DATETIME</td><td>操作时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s5-15" data-title="5.15 数据脱敏规则表"><h3><span class="chevron">▼</span>5.15 数据脱敏规则表 desensitize_rule</h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>rule_id</td><td>VARCHAR(32)</td><td>主键</td></tr><tr><td>field_name</td><td>VARCHAR(64)</td><td>目标字段</td></tr>
+        <tr><td>sensitive_type</td><td>VARCHAR(32)</td><td>敏感类型：身份证 / 手机号 / 姓名 / 地址等</td></tr>
+        <tr><td>mask_rule</td><td>VARCHAR(128)</td><td>脱敏规则</td></tr>
+        <tr><td>scope</td><td>VARCHAR(32)</td><td>生效范围：角色 / 数据范围</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>启用 / 停用</td></tr>
+      </tbody></table></div></div>
+      <!-- 新增表 -->
+      <div class="section has-new is-new" id="s5-16" data-title="5.16 自定义脚本表"><h3><span class="chevron">▼</span>5.16 自定义脚本表 custom_script <span class="badge new">V1.2 新增</span></h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>script_id</td><td>VARCHAR(32)</td><td>主键，脚本编号</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>外键，关联自动创建的轻量需求</td></tr>
+        <tr><td>name</td><td>VARCHAR(128)</td><td>脚本名称</td></tr><tr><td>language</td><td>VARCHAR(16)</td><td>语言：python / javascript</td></tr>
+        <tr><td>content_hash</td><td>CHAR(64)</td><td>脚本内容哈希，用于版本与审计</td></tr>
+        <tr><td>version</td><td>INT</td><td>版本号</td></tr><tr><td>owner_id</td><td>VARCHAR(32)</td><td>脚本负责人</td></tr>
+        <tr><td>dependency_manifest</td><td>TEXT</td><td>依赖声明（requirements.txt / package.json）</td></tr>
+        <tr><td>params</td><td>JSON</td><td>脚本入参声明</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>草稿 / 调试中 / 待审批 / 已生效 / 停用</td></tr>
+        <tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr><tr><td>update_time</td><td>DATETIME</td><td>更新时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new is-new" id="s5-17" data-title="5.17 接口采集配置表"><h3><span class="chevron">▼</span>5.17 接口采集配置表 api_collect_config <span class="badge new">V1.2 新增</span></h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>config_id</td><td>VARCHAR(32)</td><td>主键，配置编号</td></tr><tr><td>demand_id</td><td>VARCHAR(32)</td><td>外键，关联自动创建的轻量需求</td></tr>
+        <tr><td>source_id</td><td>VARCHAR(32)</td><td>关联数据源</td></tr><tr><td>name</td><td>VARCHAR(128)</td><td>配置名称</td></tr>
+        <tr><td>config_json</td><td>JSON</td><td>接口采集配置，表单与配置视图的唯一数据源</td></tr>
+        <tr><td>form_schema_version</td><td>VARCHAR(16)</td><td>表单结构版本号</td></tr>
+        <tr><td>version</td><td>INT</td><td>版本号</td></tr>
+        <tr><td>status</td><td>VARCHAR(16)</td><td>草稿 / 调试中 / 待审批 / 已生效 / 停用</td></tr>
+        <tr><td>create_time</td><td>DATETIME</td><td>创建时间</td></tr><tr><td>update_time</td><td>DATETIME</td><td>更新时间</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new is-new" id="s5-18" data-title="5.18 调试记录表"><h3><span class="chevron">▼</span>5.18 调试记录表 script_debug_log <span class="badge new">V1.2 新增</span></h3><div class="sec-body"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        <tr><td>debug_id</td><td>BIGINT</td><td>主键，自增</td></tr><tr><td>biz_type</td><td>VARCHAR(16)</td><td>对象类型：custom_script / api_config</td></tr>
+        <tr><td>biz_id</td><td>VARCHAR(32)</td><td>对象编号</td></tr><tr><td>trace_id</td><td>VARCHAR(64)</td><td>链路标识，用于全链路追踪</td></tr>
+        <tr><td>input_params</td><td>JSON</td><td>本次调试入参</td></tr>
+        <tr><td>result_preview</td><td>JSON</td><td>调试结果预览（不入库）</td></tr>
+        <tr><td>duration</td><td>INT</td><td>调试耗时，单位毫秒</td></tr>
+        <tr><td>exec_status</td><td>VARCHAR(16)</td><td>调试结果</td></tr>
+        <tr><td>error_msg</td><td>TEXT</td><td>异常信息</td></tr>
+        <tr><td>debug_time</td><td>DATETIME</td><td>调试时间</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第6章 -->
+  <section class="chapter" id="ch6" data-title="6 接口需求">
+    <h2><span class="chevron">▼</span>6 接口需求</h2>
+    <div class="chapter-body">
+      <div class="section" id="s6-1" data-title="6.1 内部模块接口"><h3><span class="chevron">▼</span>6.1 内部模块接口</h3><div class="sec-body"><table><thead><tr><th>调用方</th><th>被调用方</th><th>接口内容</th></tr></thead><tbody>
+        <tr><td>需求登记模块</td><td>结果数据表模块</td><td>传递 demand_id 与字段清单，创建结果表与映射</td></tr>
+        <tr><td>需求登记模块</td><td>数据源管理模块</td><td>校验数据源可用性与授权依据</td></tr>
+        <tr><td>任务调度模块</td><td>需求登记模块</td><td>按 demand_id 获取需求配置与执行参数</td></tr>
+        <tr><td>任务调度模块</td><td>结果数据表模块</td><td>写入采集结果并回写执行状态</td></tr>
+        <tr><td>任务调度模块</td><td>监控告警模块</td><td>上报执行状态与耗时，触发告警</td></tr>
+        <tr><td>AI 智能体模块</td><td>需求登记 / 任务调度模块</td><td>读取需求、生成脚本与映射规则、触发任务</td></tr>
+        <tr><td>质量治理模块</td><td>需求登记 / 结果数据表模块</td><td>读取字段清单，写入质量结果与血缘关系</td></tr>
+        <tr><td>审批中心</td><td>各业务模块</td><td>校验业务操作是否已通过审批</td></tr>
+        <tr><td>开放 API 网关</td><td>各业务模块</td><td>统一鉴权后转发需求提交、查询与推送请求</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s6-2" data-title="6.2 开放 API 规范"><h3><span class="chevron">▼</span>6.2 开放 API 规范</h3><div class="sec-body"><ul>
+        <li>协议：HTTPS，请求与响应统一采用 JSON 格式</li>
+        <li>版本：接口路径统一携带版本号，如 /api/v1/</li>
+        <li>鉴权：请求头携带 app_key 与签名，签名基于 app_secret 计算</li>
+        <li>分页：列表类接口统一使用 page、page_size 参数</li>
+        <li>错误码：统一返回 code、message、data 三段结构</li>
+        <li>幂等：写类接口支持 request_id 幂等键，重复提交返回首次结果</li>
+        <li>版本兼容：已发布接口保持向后兼容，废弃接口提前公告并保留过渡期</li>
+        <li>文档门户：提供 OpenAPI 规范与在线调试入口，配套沙箱联调环境</li>
+      </ul></div></div>
+      <div class="section" id="s6-3" data-title="6.3 鉴权、限流与回调"><h3><span class="chevron">▼</span>6.3 鉴权、限流与回调</h3><div class="sec-body"><table><thead><tr><th>项目</th><th>要求</th></tr></thead><tbody>
+        <tr><td>鉴权方式</td><td>API Key 与签名双重校验，密钥支持启用 / 停用</td></tr>
+        <tr><td>签名算法</td><td>采用 HMAC-SHA256 等标准算法，签入时间戳与随机串防重放</td></tr>
+        <tr><td>限流策略</td><td>按 app_key 设置 QPS 上限，超限返回限流错误码</td></tr>
+        <tr><td>配额管理</td><td>按 app_key 配置调用配额，支持按日 / 按月统计</td></tr>
+        <tr><td>幂等控制</td><td>支持 request_id 幂等键，重复请求返回首次处理结果</td></tr>
+        <tr><td>熔断保护</td><td>下游异常时熔断，避免连锁故障</td></tr>
+        <tr><td>回调机制</td><td>采集完成后向 notify_url 推送结果，失败按退避策略重试</td></tr>
+        <tr><td>环境隔离</td><td>沙箱与生产使用不同凭据与域名，联调不影响生产数据</td></tr>
+        <tr><td>日志留存</td><td>记录请求来源、参数摘要与响应状态，支持审计追溯</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s6-4" data-title="6.4 错误码规范"><h3><span class="chevron">▼</span>6.4 错误码规范</h3><div class="sec-body"><table><thead><tr><th>错误码</th><th>含义</th><th>处理建议</th></tr></thead><tbody>
+        <tr><td>0</td><td>成功</td><td>请求处理成功</td></tr><tr><td>40001</td><td>参数校验失败</td><td>检查必填参数与格式</td></tr>
+        <tr><td>40101</td><td>鉴权失败</td><td>校验 app_key、签名与时间戳</td></tr><tr><td>40301</td><td>无权限</td><td>确认接口与数据授权范围</td></tr>
+        <tr><td>40401</td><td>资源不存在</td><td>确认 demand_id / job_id 是否存在</td></tr><tr><td>40901</td><td>重复请求</td><td>携带相同 request_id 重复提交</td></tr>
+        <tr><td>42901</td><td>触发限流</td><td>降低调用频率后重试</td></tr><tr><td>50001</td><td>服务内部异常</td><td>记录请求标识并联系平台管理员</td></tr>
+        <tr><td>50301</td><td>下游服务不可用</td><td>稍后重试</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new is-new" id="s6-5" data-title="6.5 自动化采集接口"><h3><span class="chevron">▼</span>6.5 自动化采集接口 <span class="badge new">V1.2 新增</span></h3><div class="sec-body"><table><thead><tr><th>接口名称</th><th>方法</th><th>路径</th><th>说明</th></tr></thead><tbody>
+        <tr><td>脚本保存</td><td>POST</td><td>/api/v1/custom-script</td><td>创建或更新脚本，返回 script_id 与版本号</td></tr>
+        <tr><td>脚本调试</td><td>POST</td><td>/api/v1/custom-script/{id}/debug</td><td>沙箱试运行，返回预览结果</td></tr>
+        <tr><td>配置保存</td><td>POST</td><td>/api/v1/api-config</td><td>保存接口配置（表单或配置视图提交均可）</td></tr>
+        <tr><td>配置转换</td><td>POST</td><td>/api/v1/api-config/parse</td><td>配置文本与表单结构互转校验</td></tr>
+        <tr><td>配置调试</td><td>POST</td><td>/api/v1/api-config/{id}/debug</td><td>沙箱试运行，返回预览结果</td></tr>
+        <tr><td>提交审批</td><td>POST</td><td>/api/v1/automation/{id}/submit</td><td>提交脚本或配置进入审批流</td></tr>
+      </tbody></table><p>以上接口复用 6.2 与 6.3 的鉴权、限流、幂等与错误码规范。</p></div></div>
+    </div>
+  </section>
+
+  <!-- 第7章 -->
+  <section class="chapter" id="ch7" data-title="7 非功能需求">
+    <h2><span class="chevron">▼</span>7 非功能需求</h2>
+    <div class="chapter-body">
+      <div class="section has-new" id="s7-1" data-title="7.1 性能需求"><h3><span class="chevron">▼</span>7.1 性能需求</h3><div class="sec-body"><table><thead><tr><th>指标项</th><th>指标要求</th></tr></thead><tbody>
+        <tr><td>需求登记接口响应时间</td><td>≤ 1 秒（95 分位）</td></tr><tr><td>结果查询接口响应时间</td><td>≤ 2 秒（95 分位）</td></tr>
+        <tr><td>数据源连通性测试响应时间</td><td>≤ 3 秒</td></tr><tr><td>单任务采集数据量</td><td>≥ 10 万条 / 次</td></tr>
+        <tr><td>并发调度任务数</td><td>≥ 100</td></tr><tr><td>单数据源并发采集任务</td><td>≥ 10 个</td></tr>
+        <tr><td>AI 需求解析响应时间</td><td>≤ 10 秒（95 分位）</td></tr><tr><td>数据导出</td><td>支持百万级数据异步导出</td></tr>
+        <tr class="new-item"><td>自定义脚本调试响应 <span class="badge new">NEW</span></td><td>≤ 60 秒（默认限时，可配置）</td></tr>
+        <tr class="new-item"><td>接口配置双向同步延迟 <span class="badge new">NEW</span></td><td>≤ 200 毫秒（表单与配置视图互转）</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new" id="s7-2" data-title="7.2 安全需求"><h3><span class="chevron">▼</span>7.2 安全需求</h3><div class="sec-body"><ul>
+        <li>账号密码加密存储，登录失败次数超限锁定</li>
+        <li>开放 API 采用密钥与签名校验，支持限流与熔断</li>
+        <li>数据传输采用 HTTPS / TLS，禁止明文传输</li>
+        <li>采集凭据与密钥加密存储，支持定期轮换与最小权限使用</li>
+        <li>采集来源合规校验，未登记授权依据的需求不得生效</li>
+        <li>数据分类分级管理，敏感数据加密存储与展示脱敏</li>
+        <li>采集脚本在沙箱内运行，遵循最小权限原则，高危操作人工确认</li>
+        <li class="new-item">自定义脚本仅限 Python 与 JavaScript，在独立运行时容器中以非 root 执行，网络访问限于已登记数据源白名单</li>
+        <li class="new-item">调试沙箱与运行时沙箱隔离：调试禁外网且结果不入库，运行时仅访问白名单数据源</li>
+        <li>敏感字段展示脱敏，导出行为纳入审批与审计</li>
+        <li>操作审计日志留存不少于 6 个月</li>
+      </ul></div></div>
+      <div class="section" id="s7-3" data-title="7.3 可靠性与可用性"><h3><span class="chevron">▼</span>7.3 可靠性与可用性</h3><div class="sec-body"><ul>
+        <li>任务失败自动重试，默认 3 次，重试间隔可配置，超限进入死信队列</li>
+        <li>平台整体可用性不低于 99.5%</li>
+        <li>核心服务多副本部署，单点故障不影响整体可用</li>
+        <li>数据库主从部署，故障切换时间不超过 5 分钟（RTO ≤ 5 分钟）</li>
+        <li>业务库与结果库支持定期备份，数据丢失窗口不超过 15 分钟（RPO ≤ 15 分钟）</li>
+      </ul></div></div>
+      <div class="section" id="s7-4" data-title="7.4 可扩展性"><h3><span class="chevron">▼</span>7.4 可扩展性</h3><div class="sec-body"><ul>
+        <li>数据源接入插件化，新增数据源无需改动核心逻辑</li>
+        <li>调度节点支持水平扩展，应对任务量增长</li>
+        <li>模块间通过 demand_id 松耦合关联，便于独立迭代</li>
+        <li>告警渠道与通知方式可插拔，新增渠道无需改动业务逻辑</li>
+      </ul></div></div>
+      <div class="section" id="s7-5" data-title="7.5 兼容性"><h3><span class="chevron">▼</span>7.5 兼容性</h3><div class="sec-body"><ul>
+        <li>支持主流关系型数据库作为数据源与存储</li>
+        <li>支持 HTTP / HTTPS 接口对接与文件类数据源</li>
+        <li>支持 OAuth 2.0 / SAML 等通用 SSO 协议</li>
+        <li>Web 端支持主流现代浏览器，不依赖特定插件</li>
+      </ul></div></div>
+      <div class="section" id="s7-6" data-title="7.6 可观测性"><h3><span class="chevron">▼</span>7.6 可观测性</h3><div class="sec-body"><ul>
+        <li>统一指标采集：任务成功率、调度延迟、采集条数、接口耗时、质量评分等</li>
+        <li>链路追踪：每次采集生成 trace_id，贯通调度、执行、入库与推送环节</li>
+        <li>日志集中检索：调度日志与执行日志统一收集，支持按需求与任务下钻</li>
+        <li>运行看板：提供运行总览与趋势看板，支持按数据源与需求维度查看</li>
+      </ul></div></div>
+      <div class="section" id="s7-7" data-title="7.7 数据保留与容量"><h3><span class="chevron">▼</span>7.7 数据保留与容量</h3><div class="sec-body"><ul>
+        <li>结果数据按时间分区存储，热数据在线检索，冷数据归档保存</li>
+        <li>归档策略可配置，默认在线保留 12 个月，支持按需求单独设置保留周期</li>
+        <li>容量水位实时监控，使用率超过阈值时触发扩容提示</li>
+        <li>到期数据按策略自动清理，清理动作纳入审计</li>
+      </ul></div></div>
+    </div>
+  </section>
+
+  <!-- 第8章 -->
+  <section class="chapter" id="ch8" data-title="8 部署与实施要求">
+    <h2><span class="chevron">▼</span>8 部署与实施要求</h2>
+    <div class="chapter-body">
+      <div class="section has-new" id="s8-1" data-title="8.1 运行环境要求"><h3><span class="chevron">▼</span>8.1 运行环境要求</h3><div class="sec-body"><table><thead><tr><th>资源类型</th><th>规格建议</th><th>用途说明</th></tr></thead><tbody>
+        <tr><td>应用服务器</td><td>4 核 8G × 2</td><td>部署业务服务与 API 网关</td></tr>
+        <tr><td>调度与执行节点</td><td>4 核 8G × 2</td><td>分布式调度、任务执行与限流</td></tr>
+        <tr><td>数据库</td><td>8 核 16G，500GB</td><td>业务库、结果库与治理库</td></tr>
+        <tr><td>缓存与消息</td><td>4 核 8G，100GB</td><td>任务队列、告警通知与热点缓存</td></tr>
+        <tr><td>AI 底座节点</td><td>4 核 8G</td><td>运行 DeepSeek Harness，满足 Node.js ^22.19.0 或 &gt;=24.0.0、可用内存 ≥ 4GB</td></tr>
+        <tr class="new-item"><td>自动化采集运行时节点 <span class="badge new">NEW</span></td><td>4 核 8G × 1</td><td>运行自定义脚本沙箱容器：Python 3.x 独立容器与 Node.js 容器（复用底座版本约束）</td></tr>
+        <tr><td>对象存储</td><td>1TB</td><td>存储原始文件、归档数据与导出数据集</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new" id="s8-2" data-title="8.2 部署架构"><h3><span class="chevron">▼</span>8.2 部署架构</h3><div class="sec-body"><ul>
+        <li>平台采用容器化部署，接入层、业务层、调度层与数据层分层编排、按需独立扩容</li>
+        <li>引入消息队列解耦调度与执行，实现削峰填谷与失败重试</li>
+        <li>AI 智能体运行环境使用独立容器隔离，限制网络与文件访问范围，默认采用 workspace-write 沙箱策略</li>
+        <li class="new-item">自动化采集的 Python 与 JavaScript 脚本在独立容器沙箱中运行，网络仅限已登记数据源白名单，调试与运行时沙箱相互隔离</li>
+        <li>数据库与应用服务分离部署，结果库按时间分区归档</li>
+        <li>生产环境启用 TLS 加密与访问白名单，仅开放必要端口</li>
+      </ul></div></div>
+      <div class="section" id="s8-3" data-title="8.3 环境划分与发布流程"><h3><span class="chevron">▼</span>8.3 环境划分与发布流程</h3><div class="sec-body"><p>平台划分开发、测试、预发、生产四套环境，配置与数据相互隔离，发布遵循以下流程：</p><ol>
+        <li>代码提交后经评审与自动化测试通过</li><li>部署至测试环境完成功能与接口验证</li>
+        <li>部署至预发环境完成回归与性能抽检</li><li>按流量比例灰度发布，观察监控指标正常后全量</li>
+        <li>数据库变更纳入版本化管理，异常时按预案回滚</li>
+      </ol></div></div>
+      <div class="section" id="s8-4" data-title="8.4 备份与容灾"><h3><span class="chevron">▼</span>8.4 备份与容灾</h3><div class="sec-body"><ul>
+        <li>业务库与结果库每日全量备份、按小时增量备份</li>
+        <li>备份数据异地或异机房保存，保留周期不少于 30 天</li>
+        <li>定期开展恢复演练，确保 RTO ≤ 5 分钟、RPO ≤ 15 分钟</li>
+        <li>关键配置、审批记录与审计日志单独备份，避免随业务数据一并清理</li>
+      </ul></div></div>
+      <div class="section has-new" id="s8-5" data-title="8.5 实施计划"><h3><span class="chevron">▼</span>8.5 实施计划</h3><div class="sec-body"><table><thead><tr><th>阶段</th><th>周期</th><th>交付内容</th></tr></thead><tbody>
+        <tr><td>第一阶段</td><td>5 周</td><td>需求登记管理、数据源管理、账号权限控制、基础数据模型</td></tr>
+        <tr><td>第二阶段</td><td>5 周</td><td>采集结果数据表、字段映射、定时任务调度、异常与补偿流程</td></tr>
+        <tr><td>第三阶段</td><td>4 周</td><td>数据质量与治理、监控告警、审批流程</td></tr>
+        <tr><td>第四阶段</td><td>3 周</td><td>AI 智能体模块、开放 API 与 SDK</td></tr>
+        <tr class="new-item"><td>第五阶段</td><td>4 周</td><td>数据合规与安全加固、FR-12 自动化采集（脚本/配置双视图、双运行时沙箱）、联调测试、试运行与上线</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第9章 -->
+  <section class="chapter" id="ch9" data-title="9 验收标准与测试要求">
+    <h2><span class="chevron">▼</span>9 验收标准与测试要求</h2>
+    <div class="chapter-body">
+      <div class="section has-new" id="s9-1" data-title="9.1 验收标准"><h3><span class="chevron">▼</span>9.1 验收标准</h3><div class="sec-body"><ul>
+        <li>功能验收：基础模块与新增模块的功能点全部通过测试用例，主流程与异常流程均可跑通</li>
+        <li>性能验收：达到第 7 章各项性能指标要求</li>
+        <li>安全与合规验收：权限隔离、脱敏、审计留痕与采集合规校验均验证通过</li>
+        <li>可用性验收：连续运行 7 天无重大故障，可用性不低于 99.5%</li>
+        <li>数据验收：抽样核对采集结果与来源数据一致，字段映射与质量规则准确</li>
+        <li class="new-item">自动化采集验收：Python 与 JavaScript 脚本各至少 1 个完成"编写 → 语法校验 → 调试预览 → 审批 → 定时任务执行"全链路；接口配置表单与配置文本双向同步正确，非法配置可高亮报错；未审批脚本无法创建正式任务，访问非白名单地址被拦截并告警；自动化采集创建的轻量需求可正常查询、审核与归档</li>
+      </ul></div></div>
+      <div class="section has-new" id="s9-2" data-title="9.2 测试类型"><h3><span class="chevron">▼</span>9.2 测试类型</h3><div class="sec-body"><table><thead><tr><th>测试类型</th><th>覆盖内容</th></tr></thead><tbody>
+        <tr><td>功能测试</td><td>各模块功能点、状态流转与业务流程</td></tr>
+        <tr><td>接口测试</td><td>开放 API 与内部模块接口，含鉴权与错误码</td></tr>
+        <tr><td>性能与压力测试</td><td>并发调度、批量采集、数据导出与接口响应时间</td></tr>
+        <tr><td>安全测试</td><td>鉴权绕过、越权访问、注入、脱敏与审计留痕</td></tr>
+        <tr><td>兼容性测试</td><td>不同数据源类型、数据库版本与浏览器</td></tr>
+        <tr><td>异常与容错测试</td><td>断网、超时、失败重试、断点续传与补偿</td></tr>
+        <tr><td>合规测试</td><td>授权校验、Robots 遵从、频率约束与出境管控</td></tr>
+        <tr class="new-item"><td>自动化采集测试 <span class="badge new">NEW</span></td><td>脚本语法校验、双运行时沙箱隔离、网络白名单拦截、调试结果不入库、配置表单与文本双向同步、审批门禁与 exec_type 记录</td></tr>
+      </tbody></table></div></div>
+      <div class="section" id="s9-3" data-title="9.3 验收交付物"><h3><span class="chevron">▼</span>9.3 验收交付物</h3><div class="sec-body"><ul>
+        <li>需求规格说明书、测试用例与测试报告</li><li>部署手册、运维手册与应急处置预案</li>
+        <li>接口文档与 SDK 使用说明</li><li>数据模型说明与治理规则清单</li>
+      </ul></div></div>
+    </div>
+  </section>
+
+  <!-- 第10章 -->
+  <section class="chapter" id="ch10" data-title="10 成本预算与风险">
+    <h2><span class="chevron">▼</span>10 成本预算与风险</h2>
+    <div class="chapter-body">
+      <div class="section has-new" id="s10-1" data-title="10.1 成本估算"><h3><span class="chevron">▼</span>10.1 成本估算</h3><div class="sec-body"><table><thead><tr><th>成本项</th><th>估算金额</th><th>说明</th></tr></thead><tbody>
+        <tr class="new-item"><td>研发人力</td><td>38 - 70K</td><td>按约 21 周研发周期估算，含 FR-12 自动化采集</td></tr>
+        <tr class="new-item"><td>基础设施</td><td>14 - 23K / 年</td><td>服务器、存储、消息队列、带宽与新增自动化采集运行时节点</td></tr>
+        <tr><td>大模型调用</td><td>3 - 8K / 年</td><td>AI 智能体解析与生成的 Token 消耗</td></tr>
+        <tr class="new-item"><td>首年合计</td><td>55 - 101K</td><td>中小规模版本，覆盖 30 个以内数据源、200GB 以下数据存储，含自动化采集能力</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new" id="s10-2" data-title="10.2 风险与应对"><h3><span class="chevron">▼</span>10.2 风险与应对</h3><div class="sec-body"><table><thead><tr><th>风险项</th><th>影响</th><th>应对措施</th></tr></thead><tbody>
+        <tr><td>DeepSeek Harness 处于开发者预览版</td><td>接口或结构可能迭代</td><td>锁定插件与模型版本，采用独立容器隔离部署，避免直接承载核心链路</td></tr>
+        <tr><td>采集行为合规风险</td><td>侵权、行政处罚与诉讼</td><td>授权登记、Robots 遵从、频率约束与全链路留痕，必要时先做法律评估</td></tr>
+        <tr><td>个人信息泄露风险</td><td>法律责任与声誉损失</td><td>分类分级、脱敏与去标识化、最小必要采集与访问控制</td></tr>
+        <tr><td>采集脚本执行安全风险</td><td>可能越权访问资源</td><td>沙箱隔离运行，默认 workspace-write 策略，高危操作人工确认</td></tr>
+        <tr class="new-item"><td>双运行时沙箱隔离复杂度上升 <span class="badge new">NEW</span></td><td>自定义脚本可能突破隔离</td><td>Python 与 JavaScript 独立容器、非 root 运行、网络白名单、CPU/内存/超时限额，定期安全测试</td></tr>
+        <tr class="new-item"><td>配置双视图同步不一致 <span class="badge new">NEW</span></td><td>表单与配置文本冲突导致采集错误</td><td>以 config_json 为唯一数据源，变更实时同步与合法性校验，配套一致性测试</td></tr>
+        <tr><td>数据源结构变更</td><td>字段映射失效</td><td>配置变更校验与告警，支持映射版本回滚</td></tr>
+        <tr><td>定时任务集中触发</td><td>资源抢占</td><td>错峰调度与并发限流</td></tr>
+        <tr><td>大模型调用成本失控</td><td>运营成本超预算</td><td>设置 Token 配额、结果缓存与分级模型路由</td></tr>
+        <tr><td>数据量增长过快</td><td>存储与查询压力</td><td>分区归档、冷热分层与容量水位预警</td></tr>
+        <tr><td>数据质量不达标</td><td>影响下游使用</td><td>内置清洗与校验规则，预留 10%-15% 预算用于数据治理</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第11章 -->
+  <section class="chapter" id="ch11" data-title="11 后续扩展规划">
+    <h2><span class="chevron">▼</span>11 后续扩展规划</h2>
+    <div class="chapter-body">
+      <div class="section" id="s11-1" data-title="11.1 规划原则"><h3><span class="chevron">▼</span>11.1 规划原则</h3><div class="sec-body"><p>扩展规划遵循“先打牢主干、再逐步增强”的原则：优先保证采集链路的稳定、合规与可追溯，随后围绕易用性、实时性、智能化与生态开放逐层演进，避免在主链路未稳定时过度扩张功能边界。</p></div></div>
+      <div class="section" id="s11-2" data-title="11.2 近期扩展"><h3><span class="chevron">▼</span>11.2 近期扩展（3-6 个月）</h3><div class="sec-body"><ul>
+        <li>采集模板市场：沉淀常用数据源、字段映射与质量规则模板，新建需求时一键复用</li>
+        <li>自然语言建任务：基于智能体实现“用一句话创建采集需求”，自动推荐数据源与字段</li>
+        <li>消息化数据流出：支持 Kafka 等消息订阅，替代轮询式对接，降低下游耦合</li>
+        <li>移动端运维：任务状态与告警支持在移动端查看与确认，缩短响应时间</li>
+        <li>告警渠道扩展：对接企业即时通讯工具与工单系统，实现告警到处置的闭环</li>
+      </ul></div></div>
+      <div class="section" id="s11-3" data-title="11.3 中期扩展"><h3><span class="chevron">▼</span>11.3 中期扩展（6-12 个月）</h3><div class="sec-body"><ul>
+        <li>实时与流式采集：接入 CDC 变更捕获与流处理，支持准实时数据同步</li>
+        <li>数据资产目录：形成企业数据地图，支持按业务域检索、订阅与申请</li>
+        <li>数据服务化：基于采集结果在线生成数据 API，支持订阅与配额管理</li>
+        <li>智能异常检测：基于历史数据自动学习阈值与模式，降低误报与漏报</li>
+        <li>多租户与精细授权：支持按部门 / 团队隔离资源与数据，完善配额与计量</li>
+      </ul></div></div>
+      <div class="section" id="s11-4" data-title="11.4 远期扩展"><h3><span class="chevron">▼</span>11.4 远期扩展（12 个月以上）</h3><div class="sec-body"><ul>
+        <li>湖仓一体对接：与 Iceberg / Hudi 等开放表格式集成，打通采集与分析链路</li>
+        <li>隐私计算与安全增强：探索联邦学习、差分隐私与加密计算在敏感数据场景的应用</li>
+        <li>采集资源池化：统一调度采集节点与代理资源，按租户分配配额</li>
+        <li>开放插件生态：建设插件市场与开发者文档，支持第三方采集能力接入</li>
+      </ul></div></div>
+      <div class="section" id="s11-5" data-title="11.5 演进路线"><h3><span class="chevron">▼</span>11.5 演进路线</h3><div class="sec-body"><table><thead><tr><th>阶段</th><th>时间</th><th>核心目标</th><th>关键能力</th></tr></thead><tbody>
+        <tr><td>近期</td><td>3-6 个月</td><td>提升易用性与对接效率</td><td>模板市场、自然语言建任务、消息订阅、移动端运维</td></tr>
+        <tr><td>中期</td><td>6-12 个月</td><td>从采集工具走向数据资产平台</td><td>实时采集、资产目录、数据服务、智能检测、多租户</td></tr>
+        <tr><td>远期</td><td>12 个月以上</td><td>构建开放生态与安全底座</td><td>湖仓一体、隐私计算、资源池化、插件生态</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+
+  <!-- 第12章 -->
+  <section class="chapter has-new" id="ch12" data-title="12 附录">
+    <h2><span class="chevron">▼</span>12 附录：版本补充内容对照清单</h2>
+    <div class="chapter-body">
+      <div class="section" id="s12-1" data-title="12.1 V1.1 对照"><h3><span class="chevron">▼</span>12.1 V1.1 相对 V1.0 的补充与调整</h3><div class="sec-body"><p>下表汇总 V1.1 相对 V1.0 的补充与调整内容，便于评审与追溯：</p><table><thead><tr><th>序号</th><th>补充项</th><th>所属章节</th><th>补充说明</th></tr></thead><tbody>
+        <tr><td>1</td><td>数据源管理模块</td><td>4.7 / 5.8</td><td>新增数据源注册、凭据管理、连通性测试与健康监测</td></tr>
+        <tr><td>2</td><td>数据合规与安全</td><td>4.8</td><td>新增授权登记、Robots 遵从、个人信息保护、分类分级与审计留痕</td></tr>
+        <tr><td>3</td><td>数据质量与治理</td><td>4.9 / 5.9-5.11</td><td>新增元数据、血缘、质量规则与质量评分</td></tr>
+        <tr><td>4</td><td>监控告警与运维</td><td>4.10 / 5.12</td><td>新增运行看板、告警规则、多渠道通知与链路追踪</td></tr>
+        <tr><td>5</td><td>审批与流程管理</td><td>4.11 / 5.13</td><td>新增需求审批、脚本准入、导出审批与权限申请</td></tr>
+        <tr><td>6</td><td>异常与补偿流程</td><td>3.4</td><td>新增断点续传、死信队列、数据隔离与回调重试</td></tr>
+        <tr><td>7</td><td>增量采集与断点续传</td><td>4.2.2 / 5.4</td><td>补充水位线增量采集与批次回溯能力</td></tr>
+        <tr><td>8</td><td>任务依赖编排</td><td>4.3.2 / 5.5</td><td>补充 DAG 依赖、错峰调度与并发控制</td></tr>
+        <tr><td>9</td><td>权限体系细化</td><td>4.4</td><td>补充功能与数据权限分离、字段级脱敏与导出审批</td></tr>
+        <tr><td>10</td><td>AI 智能体增强</td><td>4.5</td><td>补充人工在环、脚本准入、模型路由与 Token 配额，修正底座运行时要求</td></tr>
+        <tr><td>11</td><td>开放 API 增强</td><td>4.6</td><td>补充幂等、文档门户、沙箱环境与错误码规范</td></tr>
+        <tr><td>12</td><td>可观测性与容量</td><td>7.6 / 7.7</td><td>补充链路追踪、数据保留策略与容量水位</td></tr>
+        <tr><td>13</td><td>环境与发布</td><td>8.3 / 8.4</td><td>补充环境划分、灰度发布、备份与容灾指标</td></tr>
+        <tr><td>14</td><td>验收标准</td><td>9</td><td>新增验收标准、测试类型与交付物</td></tr>
+        <tr><td>15</td><td>成本与风险更新</td><td>10</td><td>按扩展后范围更新成本估算并补充合规与成本风险</td></tr>
+        <tr><td>16</td><td>后续扩展规划</td><td>11</td><td>新增近期 / 中期 / 远期演进路线</td></tr>
+      </tbody></table></div></div>
+      <div class="section has-new is-new" id="s12-2" data-title="12.2 V1.2 对照"><h3><span class="chevron">▼</span>12.2 V1.2 相对 V1.1 的补充与调整 <span class="badge new">V1.2 新增</span></h3><div class="sec-body"><p>下表汇总 V1.2 相对 V1.1 的补充与调整内容，便于评审与追溯：</p><table><thead><tr><th>序号</th><th>补充项</th><th>所属章节</th><th>补充说明</th></tr></thead><tbody>
+        <tr><td>1</td><td>自动化采集模块 FR-12</td><td>4.12</td><td>新增自定义脚本（Python/JavaScript）与接口可视化配置自助采集能力</td></tr>
+        <tr><td>2</td><td>接口配置双视图</td><td>4.12.2 / 5.17</td><td>表单视图与 YAML/JSON 配置视图双向同步，以 config_json 为唯一数据源</td></tr>
+        <tr><td>3</td><td>自动化采集沙箱安全</td><td>4.12.4 / 7.2 / 8.2</td><td>双运行时独立容器、网络白名单、调试与运行时沙箱隔离</td></tr>
+        <tr><td>4</td><td>脚本开发者角色</td><td>2.4 / 4.4.3</td><td>新增脚本开发者角色及权限定义</td></tr>
+        <tr><td>5</td><td>自动化采集数据模型</td><td>5.16-5.18 / 5.6</td><td>新增脚本表、配置表、调试记录表，job_exec_log 增加 exec_type</td></tr>
+        <tr><td>6</td><td>自动化采集接口</td><td>6.5</td><td>新增脚本保存/调试、配置保存/转换/调试与提交审批接口</td></tr>
+        <tr><td>7</td><td>审批场景扩展</td><td>4.11.3</td><td>新增自定义脚本准入、接口配置生效与调试后正式发布审批</td></tr>
+        <tr><td>8</td><td>性能与安全指标</td><td>7.1 / 7.2</td><td>新增脚本调试响应、配置同步延迟指标与脚本安全条款</td></tr>
+        <tr><td>9</td><td>运行环境与实施</td><td>8.1 / 8.5</td><td>新增自动化采集运行时节点，第五阶段纳入自动化采集交付</td></tr>
+        <tr><td>10</td><td>验收与测试</td><td>9.1 / 9.2</td><td>新增自动化采集验收标准与测试类型</td></tr>
+        <tr><td>11</td><td>成本与风险更新</td><td>10.1 / 10.2</td><td>按新增范围更新成本估算并补充双运行时与双视图风险</td></tr>
+      </tbody></table></div></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<button class="float-btn" id="backTop" title="返回顶部">↑</button>
+
+<script>
+(function(){
+  const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
+  const chapterBody=el=>el.querySelector(':scope > .chapter-body');
+  const secBody=el=>el.querySelector(':scope > .sec-body');
+
+  /* ---------- 目录生成 ---------- */
+  const nav=$('#nav');
+  $$('.chapter').forEach(ch=>{
+    const a=document.createElement('a');
+    a.className='nav-item';a.href='#'+ch.id;a.textContent=ch.dataset.title;
+    if(ch.querySelector('.badge.new')) a.innerHTML+= ' <span class="dot"></span>';
+    nav.appendChild(a);
+    $$('.section',ch).forEach(sec=>{
+      const b=document.createElement('a');
+      b.className='nav-item lvl2';b.href='#'+sec.id;b.textContent=sec.dataset.title;
+      if(sec.classList.contains('is-new')) b.innerHTML+=' <span class="dot"></span>';
+      nav.appendChild(b);
+    });
+  });
+
+  /* ---------- 折叠 ---------- */
+  $$('.chapter > h2').forEach(h=>h.addEventListener('click',()=>h.parentElement.classList.toggle('collapsed')));
+  $$('.section > h3').forEach(h=>h.addEventListener('click',e=>{e.stopPropagation();h.parentElement.classList.toggle('collapsed')}));
+  let allCollapsed=false;
+  $('#toggleAll').addEventListener('click',function(){
+    allCollapsed=!allCollapsed;
+    $$('.chapter').forEach(c=>c.classList.toggle('collapsed',allCollapsed));
+    $$('.section').forEach(s=>s.classList.toggle('collapsed',allCollapsed));
+    this.textContent=allCollapsed?'全部展开':'全部折叠';
+  });
+
+  /* ---------- 只看新增 ---------- */
+  $('#filterNew').addEventListener('click',function(){
+    const on=document.body.classList.toggle('filter-new');
+    this.classList.toggle('on',on);
+    $$('.chapter').forEach(c=>{if(!c.classList.contains('has-new'))return;c.classList.remove('collapsed')});
+    $$('.section').forEach(s=>{if(s.classList.contains('has-new'))s.classList.remove('collapsed')});
+  });
+
+  /* ---------- 主题 ---------- */
+  const themeBtn=$('#themeBtn');
+  const saved=localStorage.getItem('prd-theme');
+  if(saved==='dark'){document.documentElement.dataset.theme='dark';themeBtn.textContent='☀️'}
+  themeBtn.addEventListener('click',()=>{
+    const dark=document.documentElement.dataset.theme==='dark';
+    document.documentElement.dataset.theme=dark?'light':'dark';
+    themeBtn.textContent=dark?'🌙':'☀️';
+    localStorage.setItem('prd-theme',dark?'light':'dark');
+  });
+
+  /* ---------- 打印 ---------- */
+  $('#printBtn').addEventListener('click',()=>window.print());
+
+  /* ---------- 目录高亮 + 进度 ---------- */
+  const links=$$('.nav-item');
+  const targets=$$('.chapter, .section');
+  const obs=new IntersectionObserver(entries=>{
+    entries.forEach(e=>{
+      if(e.isIntersecting){
+        links.forEach(l=>l.classList.remove('active'));
+        const l=links.find(x=>x.getAttribute('href')==='#'+e.target.id);
+        if(l){l.classList.add('active');l.scrollIntoView({block:'nearest'})}
+      }
+    })
+  },{rootMargin:'-76px 0px -70% 0px',threshold:0});
+  targets.forEach(t=>obs.observe(t));
+
+  window.addEventListener('scroll',()=>{
+    const h=document.documentElement;
+    const p=h.scrollTop/(h.scrollHeight-h.clientHeight)*100;
+    $('#progress').style.width=p+'%';
+    $('#backTop').classList.toggle('show',h.scrollTop>400);
+  },{passive:true});
+  $('#backTop').addEventListener('click',()=>window.scrollTo({top:0,behavior:'smooth'}));
+
+  /* ---------- 移动端菜单 ---------- */
+  $('#menuBtn').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
+  document.addEventListener('click',e=>{
+    if(window.innerWidth<=860 && !e.target.closest('aside') && !e.target.closest('#menuBtn')) $('#sidebar').classList.remove('open');
+  });
+
+  /* ---------- 全文搜索 ---------- */
+  const input=$('#searchInput'), info=$('#searchInfo'), navBox=$('#searchNav');
+  let matches=[],cur=-1;
+  function clearMarks(){
+    const walker=document.createTreeWalker($('main'),NodeFilter.SHOW_TEXT,null);
+    const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    nodes.forEach(n=>{if(n.parentElement.tagName==='MARK'){n.parentElement.replaceWith(document.createTextNode(n.nodeValue))}});
+    $('main').normalize();matches=[];cur=-1;info.textContent='';navBox.classList.remove('show');
+  }
+  function doSearch(q){
+    clearMarks();if(!q.trim())return;
+    const walker=document.createTreeWalker($('main'),NodeFilter.SHOW_TEXT,null);
+    const nodes=[];while(walker.nextNode()){
+      const n=walker.currentNode;
+      if(n.parentElement.closest('script,style,mark'))continue;
+      if(n.nodeValue.toLowerCase().includes(q.toLowerCase()))nodes.push(n);
+    }
+    nodes.forEach(node=>{
+      const text=node.nodeValue, lower=text.toLowerCase(), ql=q.toLowerCase();
+      const frag=document.createDocumentFragment();let i=0,pos;
+      while((pos=lower.indexOf(ql,i))!==-1){
+        frag.appendChild(document.createTextNode(text.slice(i,pos)));
+        const m=document.createElement('mark');m.textContent=text.slice(pos,pos+q.length);frag.appendChild(m);i=pos+q.length;
+      }
+      frag.appendChild(document.createTextNode(text.slice(i)));
+      node.replaceWith(frag);
+    });
+    matches=$$('main mark');
+    info.textContent=matches.length?`${matches.length} 处匹配`:'无匹配';
+    if(matches.length){navBox.classList.add('show');goto(0)}
+  }
+  function goto(i){
+    if(!matches.length)return;
+    matches.forEach(m=>m.classList.remove('cur'));
+    cur=(i+matches.length)%matches.length;
+    matches[cur].classList.add('cur');
+    matches[cur].scrollIntoView({block:'center',behavior:'smooth'});
+    info.textContent=`${cur+1}/${matches.length} 处`;
+  }
+  let timer;
+  input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>doSearch(input.value),250)});
+  $('#prevMatch').addEventListener('click',()=>goto(cur-1));
+  $('#nextMatch').addEventListener('click',()=>goto(cur+1));
+  $('#clearSearch').addEventListener('click',()=>{input.value='';clearMarks();input.focus()});
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){input.value='';clearMarks()}
+    if((e.ctrlKey||e.metaKey)&&e.key==='f'){e.preventDefault();input.focus()}
+    if(e.key==='Enter'&&document.activeElement===input){e.preventDefault();goto(cur+1)}
+  });
+})();
+</script>
+</body>
+</html>

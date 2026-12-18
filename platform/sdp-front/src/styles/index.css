@@ -1,0 +1,366 @@
+/* =========================================================
+   数据采集平台 · 设计令牌（科技感 / 模块化 / 层次感）
+   ========================================================= */
+:root {
+  /* 画布与表面 */
+  --sdp-bg: #eef2f9;
+  --sdp-canvas: radial-gradient(1200px 600px at 8% -10%, #dbeafe 0%, transparent 55%),
+    radial-gradient(1000px 520px at 100% 0%, #e0e7ff 0%, transparent 50%),
+    linear-gradient(180deg, #f4f7fc 0%, #eaf0f8 100%);
+  --sdp-surface: #ffffff;
+  --sdp-surface-glass: rgba(255, 255, 255, 0.72);
+  --sdp-border: rgba(15, 23, 42, 0.07);
+  --sdp-border-strong: rgba(15, 23, 42, 0.12);
+
+  /* 文本 */
+  --sdp-text: #0f172a;
+  --sdp-text-sub: #334155;
+  --sdp-muted: #64748b;
+
+  /* 主题色 */
+  --sdp-primary: #2563eb;
+  --sdp-primary-soft: #dbeafe;
+  --sdp-cyan: #06b6d4;
+  --sdp-violet: #7c3aed;
+  --sdp-success: #10b981;
+  --sdp-warning: #f59e0b;
+  --sdp-danger: #ef4444;
+
+  /* 渐变 */
+  --sdp-gradient: linear-gradient(135deg, #2563eb 0%, #06b6d4 100%);
+  --sdp-gradient-violet: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+  --sdp-gradient-line: linear-gradient(90deg, #2563eb, #06b6d4, #7c3aed);
+
+  /* 形状与层次 */
+  --sdp-card-radius: 14px;
+  --sdp-radius-sm: 10px;
+  --sdp-shadow-1: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 26px -18px rgba(15, 23, 42, 0.35);
+  --sdp-shadow-2: 0 2px 6px rgba(15, 23, 42, 0.05), 0 22px 48px -24px rgba(37, 99, 235, 0.35);
+  --sdp-shadow-glow: 0 0 0 1px rgba(37, 99, 235, 0.12), 0 16px 40px -20px rgba(37, 99, 235, 0.45);
+
+  /* Element Plus 主题覆写 */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5b8def;
+  --el-color-primary-light-5: #8fb2f4;
+  --el-color-primary-light-7: #c3d6f9;
+  --el-color-primary-light-8: #d7e3fb;
+  --el-color-primary-light-9: #eaf1fd;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-text-color-primary: #0f172a;
+  --el-text-color-regular: #334155;
+  --el-border-color-lighter: rgba(15, 23, 42, 0.08);
+  --el-box-shadow-light: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --el-font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
+    'Helvetica Neue', Arial, sans-serif;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--el-font-family);
+  color: var(--sdp-text);
+  background: var(--sdp-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* =========================================================
+   布局骨架
+   ========================================================= */
+.page {
+  padding: 4px 4px 28px;
+  /* 注意：页面级入场动画只能改变 opacity，且不要保留 fill-mode。
+     transform 会使元素成为后代 position: fixed 的包含块，
+     fill-mode: both 则会让 opacity 动画在结束后继续生效、使 .page 保持层叠上下文，
+     两种情况都会让 el-dialog / el-drawer 的遮罩被困在 .page 内，
+     被根层叠上下文中的顶栏与侧栏遮挡（表现为抽屉顶部不可见）。*/
+  animation: sdp-fade-in 0.3s ease;
+}
+
+@keyframes sdp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sdp-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* =========================================================
+   面板 / 卡片
+   ========================================================= */
+.page-card {
+  position: relative;
+  background: var(--sdp-surface);
+  border: 1px solid var(--sdp-border);
+  border-radius: var(--sdp-card-radius);
+  padding: 16px;
+  box-shadow: var(--sdp-shadow-1);
+  overflow: hidden;
+}
+
+/* 卡片顶部渐变光带，强化模块层次 */
+.page-card::before,
+.metric-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--sdp-gradient-line);
+  opacity: 0.9;
+}
+
+.page-card::after {
+  content: '';
+  position: absolute;
+  top: -60px;
+  right: -60px;
+  width: 160px;
+  height: 160px;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.1), transparent 70%);
+  pointer-events: none;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.mono {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.muted {
+  color: var(--sdp-muted);
+}
+
+/* =========================================================
+   指标卡（模块化数据块）
+   ========================================================= */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.metric-card {
+  position: relative;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  border: 1px solid var(--sdp-border);
+  border-radius: var(--sdp-card-radius);
+  padding: 16px 16px 14px;
+  box-shadow: var(--sdp-shadow-1);
+  overflow: hidden;
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.metric-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow: var(--sdp-shadow-glow);
+}
+
+.metric-card .label {
+  color: var(--sdp-muted);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.metric-card .value {
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 6px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(135deg, #0f172a 20%, #1d4ed8 120%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.metric-card .extra {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--sdp-muted);
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+}
+
+/* =========================================================
+   Element Plus 统一改造
+   ========================================================= */
+.el-card {
+  border-radius: var(--sdp-card-radius) !important;
+  border: 1px solid var(--sdp-border) !important;
+  box-shadow: var(--sdp-shadow-1) !important;
+  overflow: hidden;
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.el-card:hover {
+  border-color: rgba(37, 99, 235, 0.18) !important;
+  box-shadow: var(--sdp-shadow-2) !important;
+}
+
+.el-card__header {
+  padding: 13px 18px !important;
+  border-bottom: 1px solid var(--sdp-border) !important;
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.06), rgba(6, 182, 212, 0.03) 60%, transparent);
+  font-weight: 600;
+}
+
+.el-card__body {
+  padding: 16px 18px !important;
+}
+
+.el-button--primary {
+  background: var(--sdp-gradient);
+  border: none;
+  box-shadow: 0 6px 16px -8px rgba(37, 99, 235, 0.8);
+}
+
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background: linear-gradient(135deg, #1d4ed8 0%, #0891b2 100%);
+  box-shadow: 0 10px 22px -10px rgba(37, 99, 235, 0.9);
+}
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  border-radius: var(--sdp-radius-sm);
+  transition: box-shadow 0.2s ease;
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--sdp-primary) inset, 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.el-table {
+  --el-table-border-color: rgba(15, 23, 42, 0.06);
+  --el-table-header-bg-color: #f6f9fe;
+  --el-table-row-hover-bg-color: #f2f7ff;
+  border-radius: var(--sdp-radius-sm);
+  font-size: 13px;
+}
+
+.el-table th.el-table__cell {
+  background: linear-gradient(180deg, #f8fbff, #f1f6fd) !important;
+  color: var(--sdp-text-sub);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.el-table .cell {
+  word-break: break-word;
+}
+
+.el-table__inner-wrapper::before {
+  display: none;
+}
+
+/* 状态标签：胶囊形 + 轻微内发光 */
+.el-tag {
+  border-radius: 999px;
+  font-weight: 500;
+  border-color: transparent;
+}
+
+.el-dialog,
+.el-drawer {
+  border-radius: var(--sdp-card-radius);
+  box-shadow: 0 32px 80px -32px rgba(2, 6, 23, 0.55);
+}
+
+.el-dialog__header {
+  margin-right: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sdp-border);
+}
+
+.el-dialog__title {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.el-pagination {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
+.el-tabs__item.is-active {
+  font-weight: 600;
+}
+
+.el-descriptions__label {
+  color: var(--sdp-muted) !important;
+  font-weight: 500 !important;
+}
+
+.el-skeleton__item {
+  border-radius: 8px;
+}
+
+.el-empty__description p {
+  color: var(--sdp-muted);
+  font-size: 13px;
+}
+
+pre.json {
+  background: linear-gradient(160deg, #0b1220, #111c33);
+  color: #cbd5e1;
+  border: 1px solid rgba(96, 165, 250, 0.18);
+  padding: 14px;
+  border-radius: var(--sdp-radius-sm);
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+}

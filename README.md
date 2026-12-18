@@ -1,0 +1,130 @@
+# 数据采集平台（SDP）
+
+企业级数据采集平台：以 `demand_id` 为唯一业务主线，将**需求登记 → 审批生效 → 数据源关联 → 任务调度 → 采集执行 → 字段映射/清洗/去重/质量评分 → 结构化入库（按需求独立结果表）→ 查询/导出 → 审计与监控**串成统一闭环。
+
+- 当前版本：应用 `1.0.0` / 方案基线 `V1.3`（迭代二 M2「可观测与质量」主体能力已落地；迭代三 Agent 独立服务 P1 + P2「对话式 AI 工作台」已落地（多角色技能、SSE 流式、18 个受控工具、高危确认、会话 V29、真实模型接入），方案见《Phase2.5-迭代三Agent独立服务实施方案.md》；AI 脚本开发与自动化执行（脚本开发工作台、静态检查/沙箱试运行自修复、自动化编排与自愈、独立沙箱服务）已纳入未来蓝图 M4 演进规划，详见 Phase2.5 §13.5）
+- 技术栈：Spring Boot 3.2.5（JDK 17+）+ MyBatis-Plus 3.5.5 + Quartz + MySQL 5.7 / Redis / RabbitMQ / MinIO；Vue 3.5 + Vite 5 + Element Plus + Pinia + TypeScript；Agent 独立服务 Node 24 LTS
+- **部署形态**：前后端分离 + Agent 旁路服务，Docker Compose 一键编排（Nginx 同源反代 `/api`，内置安全响应头与 SSE 300s 超时），中间件复用外部实例；部署配置全部通过环境变量注入（模板仅含占位符）
+
+## 目录结构
+
+```
+采集平台/
+├── README.md                          # 项目总览（本文件）
+├── 发布文档.md                         # V1.3 / 应用 1.0.0 发布说明、部署与回滚手册
+├── .gitignore                         # 依赖、构建产物、日志、密钥等忽略规则
+├── 交付方案/                           # Phase1~Phase3 交付方案、权限控制规则等文档
+├── phase1-architecture-system-architect.md
+├── 数据采集平台PRD_V1.3.html           # 最新产品需求文档
+├── 数据采集平台PRD_V1.2.html
+├── 数据采集平台需求规格说明书V1.1.docx
+├── 需求规格.txt
+└── platform/
+    ├── deploy/                        # 部署产物：Dockerfile、docker-compose、Nginx、环境模板、发布脚本
+    ├── agent-service/                 # 迭代三：Agent 独立服务（Node 24，编排者 + 专职 Agent + 对话式工作台，端口 3080）
+    ├── sdp-back/                      # 后端：模块化单体（M1~M8 + Worker 执行链路）
+    │   ├── src/main/java/com/company/sdp/
+    │   │   ├── module/                # m1demand / m2source / m3auth / m8schedule / result / worker / monitor / compliance / audit / quality / governance / openapi / webhook / dashboard / agent
+    │   │   ├── integration/           # 数据源适配器、MQ 投递
+    │   │   ├── config/                # 双数据源、Quartz、SchemaMigrator、Jackson、Security 等
+    │   │   └── bootstrap/             # 启动初始化（内置账号与演示数据）
+    │   ├── src/main/resources/db/migration/
+    │   │   ├── biz/                   # 业务库迁移 V1~V29
+    │   │   └── result/                # 结果库迁移 V1~V2
+    │   └── pom.xml
+    └── sdp-front/                     # 前端：Vue 3 + Vite + Element Plus
+        ├── src/views/                 # 工作台、未来蓝图、采集需求、数据源、任务、结果、审批、监控、合规、系统
+        ├── src/components/            # SdPageHeader、SdRichEditor、SdStatusTag、SdAgentAssistant、ai/AiChatPanel 等公共组件
+        └── package.json
+```
+
+## 核心功能
+
+| 模块 | 已落地能力 |
+| --- | --- |
+| 工作台 | 需求/数据源/任务/结果/告警指标聚合、近 7 天结果趋势、最近执行任务；按角色模块权限返回数据 |
+| 采集需求 | 分步登记、富文本说明与附件/内嵌图片、状态流转（待审核/已驳回/开发中/采集中/已完成/已归档）、需求变更、字段新增审批、版本与流转留痕 |
+| 技术映射 | 审核通过后由采集执行者补全源字段、结果表 key、类型/转换/校验/默认值；不重新审核、不升版本；映射不完整时拦截建任务与执行 |
+| 数据源管理 | DB 直连与数据服务（SERVICE）两类；凭据 AES 加密、掩码回显、连通性探测、频率约束；SERVICE 对接采集执行服务（5600）统一接口目录；网页类数据源可在线校验 `robots.txt` 并留存结果 |
+| 任务调度 | Quartz JDBC 集群 Cron 调度、手动执行、失败重试退避、执行日志；新建任务默认停用，手动执行不受启停限制 |
+| 采集结果 | 按需求/子表独立物理表（`r_<demandId>[_<tableKey>]`，1:N，按月分区、动态列），增量水位线、两级去重、质量评分；结果查询、行详情、字段映射（含数据分级标签）、CSV 导出（无导出审批，但需登记用途与共享范围） |
+| 审批中心 | 需求审核通过/驳回与待办（`DEMAND`）；迭代三支持采集脚本（`SCRIPT`）与字段映射草稿（`MAPPING`）待办与决策；审批记录与流程；导出审批已撤销 |
+| 监控告警 | 告警规则 CRUD 与分级告警（含首次空批次告警）、认领/关闭闭环、多渠道通知（LOG/WEBHOOK/EMAIL/IM/TICKET）、按规则收敛、通知记录与失败重试、静默窗口（规则/任务/级别三维，窗口内通知不外发、人工可补发） |
+| 运行看板与链路追踪 | 执行/质量/告警/通知指标聚合、批次链路阶段耗时分解（拉取/映射/入库/质量）、失败环节定位、关联告警与通知记录 |
+| 质量治理 | 质量总览与趋势、规则 CRUD 与启停、批次明细、按批次复算与异常隔离 |
+| 元数据血缘 | 需求/数据源/结果表/字段资产同步与检索、字段级血缘、上下游影响分析 |
+| 调度编排 | DAG 拓扑可视化与依赖在线编辑（含环检测、上游未成功不触发）、调度甘特时间轴、小时并发占用与冲突检测建议 |
+| 开放 API | 凭据管理与密钥轮换、HMAC-SHA256 验签、QPS/配额限流、request_id 幂等、在线接口文档与调试台 |
+| Webhook 推送 | 订阅与事件配置、HMAC 签名投递、退避重试、失败转人工处理与手动补偿 |
+| SSO 接入 | OIDC 授权码登录、自动建号与角色映射、单点登出（SAML 为配置占位） |
+| 分类分级与用途限制 | 字段四级分级（公开/内部/敏感/机密，机密入库 AES-GCM 加密且默认全员遮蔽）、需求用途与共享上限声明、导出登记用途/共享范围并校验、数据出境评估闭环、Robots 校验与采集执行前拦截 |
+| 数据权限 | 结果数据 owner 行级范围（需求提交者仅本人需求的结果）、出参字段级脱敏（管理者/数据治理者可见明文，其余角色按规则脱敏）、脱敏规则按角色生效（`role_scope`，实现字段级差异化可见性） |
+| 合规与审计 | 脱敏规则维护与实时脱敏、需求用途/共享/出境清单与出境评估维护、全链路审计日志（trace_id） |
+| AI 智能体（迭代三 P1 + P2） | **Agent 独立服务**：独立 `agent-service`（Node 24，旁路可降级），编排者 + 需求解析/脚本生成/映射生成三个专职 Agent；经 `/api/v1/ai-tools/**` 服务令牌（`X-Agent-Token`）受控调用平台；`agent_trace`（V27）+ `agent_mapping_draft`（V28）+ `custom_script` 脚本草稿；Harness 接缝（OpenAI 兼容 `invoke/streamChat`，已接真实模型）与三级降级、JSON 校验纠错重试、配额 `quota-fallback`、golden set 离线回归 10 用例。**对话式 AI 工作台**：`/ai` 独立工作台 + 顶栏全局右侧抽屉，5 类角色技能（通用/需求提交/采集执行/审核/数据治理），SSE 流式对话与工具调用（18 个受控工具，含建数据源/关联/补全映射/建任务/触发执行 5 个高危工具），高危工具必须点击确认卡片后经 `/api/v1/agent/confirm` 执行；用户身份与权限经 HMAC-SHA256 签名上下文（`X-Agent-User-Context`/`X-Agent-User-Sig`）透传，工具层按真实权限/归属校验并审计；会话与消息落 `agent_session`/`agent_message`（V29，`meta_json` 还原工具/卡片/确认）；页面路由自动注入需求/数据源/任务/结果/审批等上下文；浏览器不直连 `agent-service`（JWT + 权限 + 审计，服务不可用返回 50301 不影响人工流程） |
+| 系统与未来蓝图 | 用户/角色/权限管理（五类主业务线角色 + 31 个权限点）、未来蓝图路线图与能力地图 |
+
+## 快速开始（本地开发）
+
+环境要求：JDK 17+、Maven 3.9+、Node.js 20+（`agent-service` 需 Node 24+）、可访 问的 MySQL 5.7 / Redis / RabbitMQ / MinIO（不可达时可在配置中关闭降级）。
+
+> 仓库源码与配置模板不包含真实中间件地址与凭据，本地运行前请先准备环境变量：复制 `platform/deploy/.env.example` 为 `platform/deploy/.env` 并按本机/联调环境填写，然后执行 `set -a; source platform/deploy/.env; set +a` 后再启动后端（或在 IDE 运行配置中直接设置同名环境变量）。
+
+```bash
+# 后端（默认 8080，首次启动自动建库建表并初始化内置账号/演示数据；演示数据由 SDP_SEED_DEMO 控制）
+cd platform/sdp-back
+mvn -DskipTests package
+java -jar target/sdp-back-1.0.0.jar
+# 开发环境（采集服务结果库指向开发库）：
+# java -jar target/sdp-back-1.0.0.jar --spring.profiles.active=dev
+
+# 前端（默认 5173，/api 代理到 127.0.0.1:8080）
+cd platform/sdp-front
+npm ci
+npm run dev
+
+# 类型检查与构建
+npm run typecheck
+npm run build
+
+# Agent 独立服务（迭代三 P1 + P2，默认 3080；零第三方依赖，需 Node 24+）
+cd platform/agent-service
+cp .env.example .env    # 填 SDP_AGENT_TOKEN（与 sdp-back 一致）与 SDP_PLATFORM_BASE_URL；需模型生成时再填 AGENT_MODEL_API_KEY
+npm run check           # 语法检查
+npm run test:golden     # 离线 golden set 回归（mock 平台 + mock 模型，10 用例）
+npm start               # npm 启动自动加载 .env；后端需同步设置 SDP_AGENT_TOKEN
+```
+
+也可用 `VITE_API_TARGET=http://<host>:8080 npm run dev` 指向远端后端。
+
+## 部署与发布
+
+- 生产环境配置模板：[platform/deploy/.env.production.example](platform/deploy/.env.production.example)（顶部含 MySQL/Redis/RabbitMQ/MinIO/采集执行服务/模型网关等外部组件准备清单）
+- 开发/联调环境配置模板：[platform/deploy/.env.example](platform/deploy/.env.example)（占位符，无真实地址与凭据）
+- 容器编排与健康检查：[platform/deploy/docker-compose.yml](platform/deploy/docker-compose.yml)、[platform/deploy/README.md](platform/deploy/README.md)（仅对外暴露前端端口，后端默认绑定 `127.0.0.1:8080`，`agent-service` 不映射宿主端口）
+- 镜像构建/离线导出脚本：`platform/deploy/release.sh`
+- 完整发布步骤、验证清单与回滚方案见 [发布文档.md](发布文档.md)
+
+## 文档索引
+
+| 文档 | 说明 |
+| --- | --- |
+| [发布文档.md](发布文档.md) | 当前发布内容、部署配置、验证清单、回滚方案 |
+| [platform/deploy/README.md](platform/deploy/README.md) | 部署产物、中间件依赖、环境变量、本地开发与容器部署 |
+| [数据采集平台PRD_V1.3.html](数据采集平台PRD_V1.3.html) | 产品需求文档 V1.3（最新） |
+| [交付方案/权限控制规则-主业务线.md](交付方案/权限控制规则-主业务线.md) | 角色矩阵、权限点与数据归属/数据范围规则（含 V13/V14/V17/V20/V21/V23/V24/V25/V26 变更） |
+| [交付方案/数据采集平台V1.2-完整交付方案.md](交付方案/数据采集平台V1.2-完整交付方案.md) | 完整交付方案（V1.2 规划基线，含实现状态说明） |
+| [交付方案/Phase1-场景定义与MVP范围.md](交付方案/Phase1-场景定义与MVP范围.md) | 场景、角色、MVP 范围 |
+| [交付方案/Phase2-前端方案.md](交付方案/Phase2-前端方案.md) / [Phase2-后端方案.md](交付方案/Phase2-后端方案.md) / [Phase2-数据模型设计.md](交付方案/Phase2-数据模型设计.md) / [Phase2-智能体编排方案.md](交付方案/Phase2-智能体编排方案.md) | 前后端、数据模型与智能体方案 |
+| [交付方案/Phase2.5-迭代三Agent独立服务实施方案.md](交付方案/Phase2.5-迭代三Agent独立服务实施方案.md) | 迭代三（Agent 独立服务 + 受约束多 Agent + 自动化执行独立服务）架构决策、分期路线、契约与已落地内容清单 |
+| [交付方案/Phase3-测试验收方案.md](交付方案/Phase3-测试验收方案.md) / [Phase3-部署运维方案.md](交付方案/Phase3-部署运维方案.md) | 测试验收与部署运维方案 |
+| [phase1-architecture-system-architect.md](phase1-architecture-system-architect.md) | 总体架构与技术选型方案 |
+
+## 迁移与配置说明
+
+- **数据库迁移**：`SchemaMigrator` 启动时按 `V{n}__*.sql` 顺序执行（不使用 Flyway，兼容 MySQL 5.7），执行记录落 `schema_history_biz` / `schema_history_result`。
+- **双数据源**：业务库 `sdp_biz`（默认 `sdp_biz`）与结果库 `sdp_result`（默认 `sdp_result`），首次启动自动建库建表；按需求建表默认落在结果库。
+- **部署环境与组件**：所有中间件连接一律由环境变量注入（`application.yml` 默认仅指向本机且无内置账号密码）；生产使用 `platform/deploy/.env.production.example` 并替换全部 `CHANGE_ME`、执行 `chmod 600 .env`；MySQL 账号需具备建库/建表/ALTER/INDEX/REFERENCES/TRIGGER 权限；Redis 支持 ACL `REDIS_USERNAME`/`REDIS_PASSWORD`；RabbitMQ 支持 `MQ_VHOST`（队列/交换机自动声明）；MinIO 桶首次使用时自动创建。详见 `platform/deploy/README.md` §2。
+- **关键安全配置**：生产必须覆盖 `JWT_SECRET`、`SDP_CRYPTO_KEY`、`SDP_AGENT_TOKEN`、数据库 / Redis / RabbitMQ / MinIO / 采集结果库凭据；`SDP_CRYPTO_KEY` 变更后已加密的数据源凭据将无法解密，请谨慎变更并提前备份。`SDP_SEED_DEMO=false` 关闭演示数据初始化（容器编排默认 `false`），`SDP_LOG_LEVEL` 控制日志级别（生产建议 `info`）。
+- **降级开关**：`SDP_REDIS_ENABLED=false`（进程内锁）、`SDP_MQ_ENABLED=false`（ 进程内异步）、`SDP_MINIO_ENABLED=false`（导出/附件落本地 `/app/data` 或 `./data`）。
+- **迭代二配置**：告警渠道 `SDP_ALERT_WEBHOOK_URL` / `SDP_ALERT_EMAIL_URL` / `SDP_ALERT_IM_URL` / `SDP_ALERT_TICKET_URL`（未配置的渠道通知记为「未配置」）、通知重试 `SDP_ALERT_NOTIFY_*`；开放 API `SDP_OPENAPI_SKEW_SECONDS` / `SDP_OPENAPI_NONCE_TTL_SECONDS` / `SDP_OPENAPI_IDEMPOTENCY_TTL_HOURS` / `SDP_OPENAPI_DEBUG_BASE_URL`；Webhook `SDP_WEBHOOK_MAX_ATTEMPTS` / `SDP_WEBHOOK_INITIAL_DELAY_MS` / `SDP_WEBHOOK_POLL_MS` / `SDP_WEBHOOK_TIMEOUT_SECONDS`；质量阈值 `SDP_QUALITY_THRESHOLD`。
+- **迭代三配置（Agent 独立服务）**：`SDP_AGENT_TOKEN`（平台 `/api/v1/ai-tools/**` 与 `agent-service` 共用的服务令牌，两边必须一致；同时用作站内用户上下文透传的 HMAC 签名密钥，平台侧未配置时接口返回 503、令牌无效 401）、`SDP_AGENT_DAILY_TOKEN_LIMIT`（平台侧单日单需求 Token 配额，默认 200000，0 不限；Redis 不可用降级本地计数）、站内 AI 助手代理 `SDP_AGENT_SERVICE_ENABLED`（默认 `true`，置 `false` 关闭 `/api/v1/agent/**` 入口）/ `AGENT_SERVICE_BASE_URL`（本地默认 `http://127.0.0.1:3080`，容器内 `http://agent-service:3080`）/ `SDP_AGENT_SERVICE_TIMEOUT_MS`（单次生成/对话请求默认 `120000`）/ `SDP_AGENT_STREAM_TIMEOUT_MS`（SSE 流超时，映射 `sdp.agent-service.stream-timeout-ms`，默认 `300000`，与 Nginx `/api/` 300s 读超时对齐）、`AGENT_PORT`（服务监听端口，容器内固定 3080 且不映射宿主端口）、`SDP_PLATFORM_BASE_URL`（容器内 `http://sdp-back:8080`）、`AGENT_MODEL` / `AGENT_LIGHT_MODEL` / `AGENT_MODEL_BASE_URL` / `AGENT_MODEL_API_KEY`（未配置则 Harness 禁用走降级）/ `AGENT_MODEL_TIMEOUT_MS` / `AGENT_MODEL_MAX_RETRIES` / `AGENT_CHAT_TIMEOUT_MS`（对话流式模型超时，默认 120000）/ `AGENT_CHAT_MAX_ROUNDS`（单轮工具循环上限，默认 6）/ `AGENT_QUOTA_ENABLED` / `AGENT_QUOTA_ESTIMATE_TOKENS` / `AGENT_PROMPT_VERSION` / `AGENT_SKILL_VERSION` / `AGENT_HTTP_TIMEOUT_MS`。剩余事项与演进路线见 Phase2.5 文档 §13 与 `platform/agent-service/README.md`。

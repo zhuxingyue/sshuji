@@ -1,0 +1,33 @@
+# ===== 依赖、构建产物与本地临时文件（不入库）=====
+node_modules/
+dist/
+target/
+*.tsbuildinfo
+*.log
+.tmp/
+.DS_Store
+
+# ===== IDE =====
+.idea/
+*.iml
+.vscode/
+
+# ===== 环境配置（含密钥与地址，禁止入库；模板 .env.example / .env.production.example 保留）=====
+.env
+**/.env
+.env.local
+platform/deploy/.env
+platform/agent-service/.env
+*.env.bak*
+.env.bak*
+
+# ===== 本地运行时数据（附件/导出降级目录）=====
+platform/sdp-back/data/
+**/data/
+logs/
+
+# ===== 离线镜像/发布包产物 =====
+*.tar
+*.tar.gz
+*.tgz
+sdp-images-*.tar*

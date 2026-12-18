@@ -1,0 +1,212 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 200
+
+spring:
+  application:
+    name: sdp-back
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  # ===== 业务库 sdp_biz（主线，SchemaMigrator 管理） =====
+  # 连接信息一律由环境变量注入；默认仅指向本机且不内置任何真实账号密码
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DB:sdp_biz}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&createDatabaseIfNotExist=true&rewriteBatchedStatements=true
+    username: ${MYSQL_USER:}
+    password: ${MYSQL_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 10000
+      pool-name: biz-pool
+
+  # ===== 迁移策略 =====
+  # 目标库 MySQL 5.7.33；Flyway Community 9.x 起不再支持 5.7，
+  # 由 com.company.sdp.config.SchemaMigrator 按 V{n}__*.sql 顺序执行并记录 schema_history_*。
+  quartz:
+    job-store-type: jdbc
+    # false 时只不自动启动调度（用于运维排查），JobDetail 仍可注册
+    auto-startup: ${SDP_QUARTZ_ENABLED:true}
+    jdbc:
+      # QRTZ_* 由迁移脚本 V2 创建，避免 Spring 重复初始化
+      initialize-schema: never
+    properties:
+      org.quartz.scheduler.instanceName: SdpScheduler
+      org.quartz.scheduler.instanceId: AUTO
+      # 双数据源场景由 QuartzConfig 注入 bizDataSource，必须使用 Spring 提供的 LocalDataSourceJobStore
+      org.quartz.jobStore.class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
+      org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
+      org.quartz.jobStore.tablePrefix: QRTZ_
+      org.quartz.jobStore.isClustered: true
+      org.quartz.jobStore.clusterCheckinInterval: 20000
+      org.quartz.jobStore.acquireTriggersWithinLock: true
+      org.quartz.threadPool.threadCount: 20
+
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      # 支持 Redis 6+ ACL 用户名/密码（无认证实例留空即可）
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+      connect-timeout: 2s
+      lettuce:
+        pool:
+          max-active: 8
+
+  rabbitmq:
+    host: ${MQ_HOST:127.0.0.1}
+    port: ${MQ_PORT:5672}
+    username: ${MQ_USER:}
+    password: ${MQ_PASSWORD:}
+    # 虚拟主机（默认 /）；队列与交换机由应用启动时自动声明
+    virtual-host: ${MQ_VHOST:/}
+    connection-timeout: 3s
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 5
+
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: input
+      logic-delete-field: isDeleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      # 生产可按需置 never；后端默认仅绑定本机回环，经 Nginx 只暴露 /api/
+      show-details: ${SDP_HEALTH_SHOW_DETAILS:always}
+
+logging:
+  level:
+    root: ${SDP_LOG_LEVEL:info}
+    com.company.sdp: ${SDP_LOG_LEVEL:info}
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
+
+# ===== 平台自定义配置 =====
+sdp:
+  # 启动初始化：内置账号（首次启动幂等创建，上线后请立即修改初始密码）；演示数据可在生产环境置 false 关闭
+  bootstrap:
+    seed-demo: ${SDP_SEED_DEMO:true}
+
+  # 结果库（业务库之外物理分离，启动时由 SchemaMigrator 执行迁移）
+  result-datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_RESULT_DB:sdp_result}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true&rewriteBatchedStatements=true
+    username: ${MYSQL_USER:}
+    password: ${MYSQL_PASSWORD:}
+
+  # JWT 签名密钥：必须由环境变量注入（至少 32 字节随机串），未配置时启动失败，不提供内置默认值
+  jwt:
+    secret: ${JWT_SECRET}
+    expire-minutes: ${JWT_EXPIRE_MINUTES:120}
+
+  # 凭据加密密钥（AES-256，生产必须用环境变量注入，长度 32）；未配置时启动失败，不提供内置默认值
+  crypto:
+    key: ${SDP_CRYPTO_KEY}
+
+  redis:
+    # 分布式锁/幂等：Redis 不可用时置 false，自动降级为进程内实现
+    enabled: ${SDP_REDIS_ENABLED:true}
+
+  # 数据服务（SERVICE）默认对接的采集执行服务地址（collection_execute_service）
+  collection-service:
+    base-url: ${COLLECTION_SERVICE_BASE_URL:http://127.0.0.1:5600}
+    # 采集执行服务结果库（只读）：SERVICE 触发采集完成后按结果表映射增量读取真实采集数据
+    result-db:
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      url: jdbc:mysql://${COLLECTION_DB_HOST:127.0.0.1}:${COLLECTION_DB_PORT:3306}/${COLLECTION_DB_NAME:data_center}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      username: ${COLLECTION_DB_USER:}
+      password: ${COLLECTION_DB_PASSWORD:}
+    # 等待采集服务后台任务完成的超时时间（秒）
+    wait-timeout-seconds: ${COLLECTION_WAIT_TIMEOUT_SECONDS:1800}
+    # 轮询采集任务状态的间隔（秒）
+    poll-interval-seconds: ${COLLECTION_POLL_INTERVAL_SECONDS:3}
+
+  mq:
+    # 任务投递：true 走 RabbitMQ（含 TTL 重试队列），false 使用进程内异步执行
+    enabled: ${SDP_MQ_ENABLED:true}
+
+  worker:
+    thread-count: ${SDP_WORKER_THREADS:8}
+    max-preview-rows: 200
+    max-fetch-rows: ${SDP_MAX_FETCH_ROWS:1000}
+    quality-threshold: ${SDP_QUALITY_THRESHOLD:90}
+    retry-delay-cap-seconds: ${SDP_RETRY_DELAY_CAP:30}
+
+  minio:
+    enabled: ${SDP_MINIO_ENABLED:true}
+    endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}
+    access-key: ${MINIO_ACCESS_KEY:}
+    secret-key: ${MINIO_SECRET_KEY:}
+    bucket-export: ${MINIO_BUCKET_EXPORT:sdp-export}
+    bucket-archive: ${MINIO_BUCKET_ARCHIVE:sdp-archive}
+    bucket-attachment: ${MINIO_BUCKET_ATTACHMENT:sdp-attachment}
+    region: us-east-1
+
+  cors:
+    allowed-origins: ${SDP_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+
+  # 迭代二：告警通知渠道与送达重试
+  alert:
+    channels:
+      webhook-url: ${SDP_ALERT_WEBHOOK_URL:}
+      email-url: ${SDP_ALERT_EMAIL_URL:}
+      im-url: ${SDP_ALERT_IM_URL:}
+      ticket-url: ${SDP_ALERT_TICKET_URL:}
+    notify:
+      max-attempts: ${SDP_ALERT_NOTIFY_MAX_ATTEMPTS:3}
+      initial-delay-ms: ${SDP_ALERT_NOTIFY_INITIAL_DELAY_MS:15000}
+      poll-ms: ${SDP_ALERT_NOTIFY_POLL_MS:15000}
+
+  # 迭代二：开放 API（HMAC 验签、防重放、幂等）
+  openapi:
+    timestamp-skew-seconds: ${SDP_OPENAPI_SKEW_SECONDS:300}
+    nonce-ttl-seconds: ${SDP_OPENAPI_NONCE_TTL_SECONDS:300}
+    idempotency-ttl-hours: ${SDP_OPENAPI_IDEMPOTENCY_TTL_HOURS:24}
+    debug-base-url: ${SDP_OPENAPI_DEBUG_BASE_URL:http://127.0.0.1:${server.port:8080}}
+
+  # 迭代三：Agent 服务工具接口（/api/v1/ai-tools/**）服务令牌；空则拒绝调用（503）
+  agent-tools:
+    token: ${SDP_AGENT_TOKEN:}
+    # 单日单需求（scope=demandId）Token 配额；0 表示不限制；Redis 不可用时降级本地计数
+    daily-token-limit: ${SDP_AGENT_DAILY_TOKEN_LIMIT:200000}
+
+  # 迭代三：站内 AI 助手代理（/api/v1/agent/** → agent-service；不直接暴露 agent-service）
+  agent-service:
+    enabled: ${SDP_AGENT_SERVICE_ENABLED:true}
+    base-url: ${AGENT_SERVICE_BASE_URL:http://127.0.0.1:3080}
+    # 单次生成最长等待时间（毫秒）
+    timeout-ms: ${SDP_AGENT_SERVICE_TIMEOUT_MS:120000}
+    # SSE 流式对话超时（毫秒），需与 Nginx /api/ proxy_read_timeout（300s）对齐
+    stream-timeout-ms: ${SDP_AGENT_STREAM_TIMEOUT_MS:300000}
+
+  # 迭代二：Webhook 结果事件投递
+  webhook:
+    max-attempts: ${SDP_WEBHOOK_MAX_ATTEMPTS:5}
+    initial-delay-ms: ${SDP_WEBHOOK_INITIAL_DELAY_MS:15000}
+    poll-ms: ${SDP_WEBHOOK_POLL_MS:10000}
+    timeout-seconds: ${SDP_WEBHOOK_TIMEOUT_SECONDS:5}

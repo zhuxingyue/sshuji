@@ -1,0 +1,866 @@
+<template>
+  <div class="page">
+    <SdPageHeader title="数据源管理" subtitle="注册数据源、连通性测试与健康态跟踪">
+      <template #actions>
+        <el-button v-if="user.hasPerm('source:manage')" type="primary" :icon="Plus" @click="openCreate()">注册数据源</el-button>
+      </template>
+    </SdPageHeader>
+
+    <div class="page-card">
+      <div class="toolbar">
+        <el-select v-model="query.sourceType" placeholder="全部类型" clearable style="width: 180px" @change="search">
+          <el-option v-for="t in SOURCE_TYPES" :key="t.value" :label="`${t.label} ${t.value}`" :value="t.value" />
+        </el-select>
+        <el-input v-model="query.keyword" placeholder="名称 / source_id" clearable style="width: 240px" @keyup.enter="search" />
+        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+        <el-button :icon="RefreshLeft" @click="reset">重置</el-button>
+      </div>
+
+      <SdStateView :loading="loading" :error="!!error" :error-text="error" :empty="!loading && !list.length" empty-text="暂无数据源" @retry="load">
+        <el-table :data="list" stripe>
+          <el-table-column prop="sourceId" label="source_id" width="160">
+            <template #default="{ row }">
+              <el-link type="primary" class="mono" @click="$router.push(`/sources/${row.sourceId}`)">{{ row.sourceId }}</el-link>
+            </template>
+          </el-table-column>
+          <el-table-column prop="sourceName" label="名称" min-width="170" show-overflow-tooltip />
+          <el-table-column label="类型" width="130">
+            <template #default="{ row }">
+              <el-tag size="small" :type="sourceTypeTag(row.sourceType)">{{ sourceTypeLabel(row.sourceType) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="健康态" width="100">
+            <template #default="{ row }"><SdStatusTag :status="row.healthStatus || '未知'" type="source" /></template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }"><SdStatusTag :status="row.status" type="source" /></template>
+          </el-table-column>
+          <el-table-column label="Robots" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="robotsTag(robotsResultOf(row))">{{ robotsResultOf(row) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="创建人" width="110" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.ownerName || row.ownerId || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="限流" width="120">
+            <template #default="{ row }">{{ row.rateLimit }} 次/秒 · ≥{{ row.minInterval }}s</template>
+          </el-table-column>
+          <el-table-column prop="lastProbeTime" label="最近探测" width="170" />
+          <el-table-column label="操作" width="250" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="user.hasPerm('source:manage') && user.canOperateOwner(row.ownerId)"
+                link
+                :loading="probing === row.sourceId"
+                @click="probe(row)"
+              >
+                测试
+              </el-button>
+              <el-button
+                v-if="user.hasPerm('source:manage') && user.canOperateOwner(row.ownerId)"
+                link
+                :loading="robotsChecking === row.sourceId"
+                @click="checkRobots(row)"
+              >
+                Robots 校验
+              </el-button>
+              <el-button v-if="user.hasPerm('source:manage') && user.canOperateOwner(row.ownerId)" link @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="user.hasPerm('source:manage') && user.canOperateOwner(row.ownerId)" link type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="pager">
+          <el-pagination
+            v-model:current-page="query.page"
+            v-model:page-size="query.pageSize"
+            :total="total"
+            layout="total, prev, pager, next"
+            @change="load"
+          />
+        </div>
+      </SdStateView>
+    </div>
+
+    <el-dialog v-model="dialog.visible" :title="dialog.editing ? '编辑数据源' : '注册数据源'" width="720px" destroy-on-close>
+      <el-form ref="formRef" :model="form" label-width="110px" :rules="rules">
+        <el-form-item label="数据源名称" prop="sourceName">
+          <el-input v-model="form.sourceName" placeholder="例如：CRM 业务库" />
+        </el-form-item>
+        <el-form-item label="类型" prop="sourceType">
+          <el-radio-group v-model="form.sourceType" :disabled="dialog.editing" class="type-group" @change="applyTemplate">
+            <el-radio-button v-for="t in SOURCE_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="限流策略">
+          <el-space>
+            <span>每秒</span>
+            <el-input-number v-model="form.rateLimit" :min="1" :max="1000" controls-position="right" style="width: 110px" />
+            <span>次，最小间隔</span>
+            <el-input-number v-model="form.minInterval" :min="0" :max="3600" controls-position="right" style="width: 110px" />
+            <span>秒</span>
+          </el-space>
+        </el-form-item>
+
+        <!-- 文件：配置本地目录，采集时读取目录下文本文件 -->
+        <template v-if="form.sourceType === 'FILE'">
+          <el-form-item label="本地目录地址" prop="fileDir">
+            <el-input v-model="form.fileDir" class="mono" placeholder="例如：/data/import/shop 或 D:\data\import" />
+            <div class="muted tip">
+              填写平台后端可直接访问的本地目录绝对路径；采集时自动读取目录下的 CSV / TSV / TXT 文件，按下方解析配置解析后写入采集结果。
+            </div>
+          </el-form-item>
+          <el-form-item label="解析配置">
+            <el-space wrap>
+              <span>分隔符</span>
+              <el-input v-model="form.delimiter" style="width: 130px" placeholder="自动（CSV=, TSV=TAB）" />
+              <span>编码</span>
+              <el-select v-model="form.encoding" style="width: 110px">
+                <el-option label="UTF-8" value="UTF-8" />
+                <el-option label="GBK" value="GBK" />
+              </el-select>
+              <el-checkbox v-model="form.hasHeader">首行为表头</el-checkbox>
+            </el-space>
+            <div class="muted tip">
+              分隔符留空时按文件扩展名自动识别；目录内多个文件按文件名顺序依次读取，每个文件独立解析表头。
+            </div>
+          </el-form-item>
+        </template>
+
+        <!-- 数据服务：对接已开发的采集执行服务 -->
+        <template v-else-if="form.sourceType === 'SERVICE'">
+          <el-form-item label="采集服务地址" required>
+            <el-input v-model="form.serviceBaseUrl" class="mono" placeholder="例如：http://127.0.0.1:5600" />
+            <div class="muted tip">已开发的采集执行服务（collection_execute_service）地址，需平台后端可直接访问。</div>
+          </el-form-item>
+          <el-form-item label="采集平台" required>
+            <el-select v-model="form.servicePlatform" placeholder="选择采集平台" style="width: 100%" @change="onServicePlatformChange">
+              <el-option v-for="p in serviceCatalog.platforms" :key="p.platform" :label="`${p.name}（${p.platform}）`" :value="p.platform">
+                <span>{{ p.name }}</span>
+                <span class="muted" style="float: right">{{ p.platform }}</span>
+              </el-option>
+            </el-select>
+            <div v-if="currentServicePlatform?.description" class="muted tip">{{ currentServicePlatform.description }}</div>
+          </el-form-item>
+          <el-form-item label="采集接口" required>
+            <el-select v-model="form.serviceEndpoint" placeholder="选择采集接口" style="width: 100%" @change="onServiceActionChange">
+              <el-option v-for="a in currentServiceActions" :key="a.endpoint" :label="`${a.name}（${a.endpoint}）`" :value="a.endpoint">
+                <span>{{ a.name }}</span>
+                <span class="muted" style="float: right">{{ a.endpoint }}</span>
+              </el-option>
+            </el-select>
+            <div v-if="currentServiceAction" class="muted tip">
+              {{ currentServiceAction.description }} · 状态接口：<span class="mono">{{ currentServiceAction.statusPath }}</span>
+            </div>
+          </el-form-item>
+          <el-form-item label="结果表" required>
+            <el-select
+              v-model="form.serviceResultTables"
+              placeholder="选择采集服务结果表（可多选）"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              style="width: 100%"
+              @change="onServiceResultTablesChange"
+            >
+              <el-option
+                v-for="t in currentServiceResultTables"
+                :key="t.table"
+                :label="`${t.name || t.table}（${t.table}）`"
+                :value="t.table"
+              >
+                <span>{{ t.name || t.table }}</span>
+                <span class="muted" style="float: right">{{ t.table }}</span>
+              </el-option>
+            </el-select>
+            <div class="muted tip">可勾选一张或多张结果表；触发采集后只触发一次并等待后台任务完成，再按各表增量字段分别增量读取新增行，经字段映射写入平台采集结果表。</div>
+          </el-form-item>
+          <el-form-item v-if="form.serviceResultTables.length" label="增量字段">
+            <div class="service-table-grid">
+              <div v-for="t in form.serviceResultTables" :key="t" class="service-table-item">
+                <span class="service-table-name mono">{{ t }}</span>
+                <el-input v-model="form.serviceTableColumns[t]" class="mono" placeholder="默认 id（自增主键）" />
+              </div>
+            </div>
+            <div class="muted tip">每张结果表独立配置增量字段，按该字段对比上次水位增量读取，首次执行只拉取本次触发后新增的数据；留空则使用结果表默认增量字段。</div>
+          </el-form-item>
+          <el-form-item v-if="currentServiceActionParams.length" label="采集参数">
+            <div class="param-grid">
+              <div v-for="p in currentServiceActionParams" :key="p.name" class="param-item">
+                <div class="param-label">{{ p.label }}<span v-if="p.required" class="req-mark">*</span></div>
+                <el-input v-model="form.serviceParams[p.name]" :placeholder="p.placeholder" clearable />
+              </div>
+            </div>
+            <div class="muted tip">参数以查询参数（GET query）透传给采集服务，留空则不传。</div>
+          </el-form-item>
+          <el-form-item v-if="!serviceCatalog.platforms.length" label=" ">
+            <el-alert type="warning" :closable="false" title="采集服务目录加载失败，请刷新页面重试" />
+          </el-form-item>
+        </template>
+
+        <!-- 自动化脚本：AI 形式预留 -->
+        <template v-else-if="form.sourceType === 'AI_SCRIPT'">
+          <el-form-item label="预留说明">
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              title="自动化脚本（AI 形式）为预留能力"
+              description="当前已预留数据源类型与配置入口，后续迭代将接入 AI 生成采集脚本、沙箱执行与结果落库；可先保存配置模板占位。"
+            />
+          </el-form-item>
+          <el-form-item label="脚本配置">
+            <el-input v-model="form.connConfigText" type="textarea" :rows="7" class="mono" spellcheck="false" />
+            <div class="muted tip">
+              示例：<span class="mono">{ "mode": "AI", "goal": "描述采集目标与输出字段", "script": "" }</span>，敏感字段仍由后端加密脱敏。
+            </div>
+          </el-form-item>
+        </template>
+
+        <!-- 数据库 / 接口：配置 JSON -->
+        <template v-else>
+          <el-form-item label="连接配置">
+            <el-input v-model="form.connConfigText" type="textarea" :rows="8" class="mono" spellcheck="false" />
+            <div class="muted tip">
+              凭据由后端 AES 加密存储；前端只提交配置，不回显明文。
+              <template v-if="form.sourceType === 'DB'">
+                DB 示例：<span class="mono">{ "url": "jdbc:mysql://host:3306/db", "username": "u", "password": "p", "sql": "SELECT ..." }</span>
+              </template>
+              <template v-else>
+                API 示例：<span class="mono">{ "baseUrl": "https://api.example.com", "url": "/v1/orders", "method": "GET", "headers": {}, "listPath": "data.list" }</span>
+              </template>
+            </div>
+          </el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { Plus, RefreshLeft, Search } from '@element-plus/icons-vue'
+import SdPageHeader from '@/components/SdPageHeader.vue'
+import SdStateView from '@/components/SdStateView.vue'
+import SdStatusTag from '@/components/SdStatusTag.vue'
+import { http, type PageResult } from '@/utils/request'
+import { SOURCE_TYPES, sourceTypeLabel, sourceTypeTag } from '@/utils/sourceType'
+import { useUserStore } from '@/stores/user'
+
+interface ServiceParamDef {
+  name: string
+  label: string
+  placeholder?: string
+  required?: boolean
+}
+
+interface ServiceResultTableDef {
+  table: string
+  name?: string
+  incrementalColumn?: string
+}
+
+interface ServiceActionDef {
+  action: string
+  name: string
+  endpoint: string
+  statusPath: string
+  description?: string
+  params: ServiceParamDef[]
+  resultTables?: ServiceResultTableDef[]
+}
+
+interface ServicePlatformDef {
+  platform: string
+  name: string
+  description?: string
+  actions: ServiceActionDef[]
+}
+
+const user = useUserStore()
+const loading = ref(false)
+const saving = ref(false)
+const error = ref('')
+const list = ref<any[]>([])
+const total = ref(0)
+const probing = ref('')
+const robotsChecking = ref('')
+const query = reactive({ page: 1, pageSize: 10, keyword: '', sourceType: '' })
+const dialog = reactive({ visible: false, editing: false })
+const formRef = ref<FormInstance>()
+const serviceCatalog = reactive<{ defaultBaseUrl: string; platforms: ServicePlatformDef[] }>({
+  defaultBaseUrl: '',
+  platforms: []
+})
+
+const DEFAULT_TEMPLATES: Record<string, any> = {
+  DB: { url: 'jdbc:mysql://<db-host>:3306/<db-name>?useSSL=false&serverTimezone=Asia/Shanghai', username: '<db-user>', password: '', sql: 'SELECT 1' },
+  API: { baseUrl: 'https://example.com/api', url: '/v1/orders', method: 'GET', headers: {}, listPath: 'data.list' },
+  AI_SCRIPT: { mode: 'AI', goal: '描述采集目标与输出字段', model: 'gpt-4.1', script: '' }
+}
+
+const form = reactive<any>({
+  sourceId: '',
+  sourceName: '',
+  sourceType: 'DB',
+  rateLimit: 5,
+  minInterval: 3,
+  connConfigText: JSON.stringify(DEFAULT_TEMPLATES.DB, null, 2),
+  fileDir: '',
+  delimiter: '',
+  encoding: 'UTF-8',
+  hasHeader: true,
+  serviceBaseUrl: '',
+  servicePlatform: '',
+  serviceEndpoint: '',
+  serviceResultTables: [] as string[],
+  serviceTableColumns: {} as Record<string, string>,
+  serviceParams: {} as Record<string, string>
+})
+
+const rules = {
+  sourceName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }],
+  sourceType: [{ required: true, message: '请选择类型', trigger: 'change' }],
+  fileDir: [
+    {
+      validator: (_rule: any, value: any, callback: any) => {
+        if (form.sourceType === 'FILE' && !String(value || '').trim()) {
+          return callback(new Error('请输入本地目录地址'))
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
+  connConfigText: [
+    {
+      validator: (_rule: any, value: any, callback: any) => {
+        if (form.sourceType === 'FILE' || form.sourceType === 'SERVICE') return callback()
+        if (!value || !String(value).trim()) return callback(new Error('请填写连接配置 JSON'))
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ]
+}
+
+const currentServicePlatform = computed(() =>
+  serviceCatalog.platforms.find((p) => p.platform === form.servicePlatform)
+)
+const currentServiceActions = computed(() => currentServicePlatform.value?.actions || [])
+const currentServiceAction = computed(() =>
+  currentServiceActions.value.find((a) => a.endpoint === form.serviceEndpoint)
+)
+const currentServiceActionParams = computed(() => currentServiceAction.value?.params || [])
+const currentServiceResultTables = computed(() => currentServiceAction.value?.resultTables || [])
+
+async function loadServiceCatalog() {
+  try {
+    const data = await http.get<any>('/sources/service-catalog')
+    serviceCatalog.defaultBaseUrl = data?.defaultBaseUrl || ''
+    serviceCatalog.platforms = data?.platforms || []
+  } catch {
+    serviceCatalog.platforms = []
+  }
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await http.get<PageResult<any>>('/sources', {
+      page: query.page,
+      pageSize: query.pageSize,
+      keyword: query.keyword || undefined,
+      sourceType: query.sourceType || undefined
+    })
+    list.value = data.list
+    total.value = data.total
+  } catch (e: any) {
+    error.value = e?.message || '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function search() {
+  query.page = 1
+  load()
+}
+
+function reset() {
+  query.keyword = ''
+  query.sourceType = ''
+  search()
+}
+
+function resetFileFields() {
+  form.fileDir = ''
+  form.delimiter = ''
+  form.encoding = 'UTF-8'
+  form.hasHeader = true
+}
+
+function resetServiceFields() {
+  form.serviceBaseUrl = serviceCatalog.defaultBaseUrl || ''
+  form.servicePlatform = ''
+  form.serviceEndpoint = ''
+  form.serviceResultTables = []
+  form.serviceTableColumns = {}
+  form.serviceParams = {}
+}
+
+function syncServiceParams() {
+  const next: Record<string, string> = {}
+  for (const p of currentServiceActionParams.value) {
+    next[p.name] = form.serviceParams?.[p.name] || ''
+  }
+  form.serviceParams = next
+}
+
+function defaultColumnOf(table: string) {
+  const matched = currentServiceResultTables.value.find((t) => t.table === table)
+  return matched?.incrementalColumn || 'id'
+}
+
+function syncServiceTableColumns() {
+  const next: Record<string, string> = {}
+  for (const t of form.serviceResultTables) {
+    next[t] = form.serviceTableColumns?.[t] ?? ''
+  }
+  form.serviceTableColumns = next
+}
+
+function applyServiceResultDefaults(force = false) {
+  const tables = currentServiceResultTables.value
+  if (!tables.length) {
+    if (force) {
+      form.serviceResultTables = []
+      form.serviceTableColumns = {}
+    }
+    return
+  }
+  if (force || !form.serviceResultTables.length) {
+    form.serviceResultTables = [tables[0].table]
+  }
+  syncServiceTableColumns()
+  for (const t of form.serviceResultTables) {
+    if (!form.serviceTableColumns[t]) form.serviceTableColumns[t] = defaultColumnOf(t)
+  }
+}
+
+function onServiceResultTablesChange(values: string[]) {
+  form.serviceResultTables = (values || []).filter((t) => !!String(t || '').trim())
+  syncServiceTableColumns()
+  for (const t of form.serviceResultTables) {
+    if (!form.serviceTableColumns[t]) form.serviceTableColumns[t] = defaultColumnOf(t)
+  }
+}
+
+function initServiceDefaults() {
+  if (!form.serviceBaseUrl) form.serviceBaseUrl = serviceCatalog.defaultBaseUrl || ''
+  if (!form.servicePlatform && serviceCatalog.platforms.length) {
+    form.servicePlatform = serviceCatalog.platforms[0].platform
+  }
+  const actions = currentServiceActions.value
+  if (!form.serviceEndpoint && actions.length) {
+    form.serviceEndpoint = actions[0].endpoint
+  }
+  syncServiceParams()
+  applyServiceResultDefaults(!form.serviceResultTables.length)
+}
+
+function onServicePlatformChange() {
+  const actions = currentServiceActions.value
+  form.serviceEndpoint = actions.length ? actions[0].endpoint : ''
+  form.serviceResultTables = []
+  form.serviceTableColumns = {}
+  syncServiceParams()
+  applyServiceResultDefaults(true)
+}
+
+function onServiceActionChange() {
+  form.serviceResultTables = []
+  form.serviceTableColumns = {}
+  syncServiceParams()
+  applyServiceResultDefaults(true)
+}
+
+function applyTemplate() {
+  if (form.sourceType === 'FILE') {
+    resetFileFields()
+  } else if (form.sourceType === 'SERVICE') {
+    resetServiceFields()
+    if (serviceCatalog.platforms.length) initServiceDefaults()
+    else loadServiceCatalog().then(() => initServiceDefaults())
+  } else {
+    form.connConfigText = JSON.stringify(DEFAULT_TEMPLATES[form.sourceType] || {}, null, 2)
+  }
+}
+
+function openCreate() {
+  dialog.editing = false
+  dialog.visible = true
+  Object.assign(form, {
+    sourceId: '',
+    sourceName: '',
+    sourceType: 'DB',
+    rateLimit: 5,
+    minInterval: 3,
+    connConfigText: JSON.stringify(DEFAULT_TEMPLATES.DB, null, 2),
+    serviceBaseUrl: serviceCatalog.defaultBaseUrl || '',
+    servicePlatform: '',
+    serviceEndpoint: '',
+    serviceResultTables: [],
+    serviceTableColumns: {},
+    serviceParams: {}
+  })
+  resetFileFields()
+}
+
+function configObject(raw: any): any {
+  let cfg = raw
+  // 列表/详情接口返回的是 JSON 字符串，需先解成对象后才能在编辑框里重新序列化
+  if (typeof cfg === 'string') {
+    try {
+      cfg = JSON.parse(cfg)
+    } catch {
+      cfg = {}
+    }
+  }
+  if (typeof cfg === 'string') return configObject(cfg)
+  return cfg && typeof cfg === 'object' ? cfg : {}
+}
+
+function findPlatformByEndpoint(endpoint: string): string {
+  if (!endpoint) return ''
+  for (const p of serviceCatalog.platforms) {
+    if (p.actions.some((a) => a.endpoint === endpoint)) return p.platform
+  }
+  return ''
+}
+
+function parseResultTablesConfig(list: any): any[] {
+  if (Array.isArray(list)) return list
+  if (typeof list === 'string' && list.trim()) {
+    try {
+      const parsed = JSON.parse(list)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+function loadServiceResultTablesFromConfig(cfg: any) {
+  const tables: string[] = []
+  const columns: Record<string, string> = {}
+  for (const item of parseResultTablesConfig(cfg?.resultTables)) {
+    const table = typeof item === 'string' ? item : item?.table
+    const key = String(table || '').trim()
+    if (!key || tables.includes(key)) continue
+    tables.push(key)
+    columns[key] =
+      item && typeof item === 'object' && item.incrementalColumn ? String(item.incrementalColumn) : ''
+  }
+  if (!tables.length && cfg?.resultTable) {
+    const key = String(cfg.resultTable).trim()
+    if (key) {
+      tables.push(key)
+      columns[key] = cfg.incrementalColumn ? String(cfg.incrementalColumn) : ''
+    }
+  }
+  form.serviceResultTables = tables
+  form.serviceTableColumns = columns
+}
+
+function openEdit(row: any) {
+  dialog.editing = true
+  dialog.visible = true
+  const cfg = configObject(row.connConfig)
+  Object.assign(form, {
+    sourceId: row.sourceId,
+    sourceName: row.sourceName,
+    sourceType: row.sourceType,
+    rateLimit: row.rateLimit,
+    minInterval: row.minInterval,
+    connConfigText: '',
+    fileDir: '',
+    delimiter: '',
+    encoding: 'UTF-8',
+    hasHeader: true,
+    serviceBaseUrl: '',
+    servicePlatform: '',
+    serviceEndpoint: '',
+    serviceResultTables: [],
+    serviceTableColumns: {},
+    serviceParams: {}
+  })
+  if (row.sourceType === 'FILE') {
+    form.fileDir = cfg.path || cfg.url || ''
+    form.delimiter = cfg.delimiter === undefined ? '' : String(cfg.delimiter)
+    form.encoding = cfg.encoding || 'UTF-8'
+    form.hasHeader = !(cfg.hasHeader === false || cfg.hasHeader === 'false')
+  } else if (row.sourceType === 'SERVICE') {
+    form.serviceBaseUrl = cfg.baseUrl || ''
+    form.serviceEndpoint = cfg.endpoint || ''
+    loadServiceResultTablesFromConfig(cfg)
+    form.serviceParams = cfg.params && typeof cfg.params === 'object' ? { ...cfg.params } : {}
+    form.servicePlatform = cfg.platform || findPlatformByEndpoint(cfg.endpoint) || ''
+    if (!serviceCatalog.platforms.length) {
+      loadServiceCatalog().then(() => {
+        if (!form.servicePlatform) form.servicePlatform = findPlatformByEndpoint(form.serviceEndpoint)
+        syncServiceParams()
+        applyServiceResultDefaults(false)
+      })
+    } else {
+      if (!form.servicePlatform) form.servicePlatform = findPlatformByEndpoint(form.serviceEndpoint)
+      syncServiceParams()
+      applyServiceResultDefaults(false)
+    }
+  } else {
+    form.connConfigText = JSON.stringify(cfg, null, 2)
+  }
+}
+
+function buildFileConfig(): any | null {
+  const dir = String(form.fileDir || '').trim()
+  if (!dir) {
+    ElMessage.error('请输入本地目录地址')
+    return null
+  }
+  return {
+    path: dir,
+    delimiter: form.delimiter || '',
+    encoding: form.encoding || 'UTF-8',
+    hasHeader: form.hasHeader ? 'true' : 'false'
+  }
+}
+
+function buildServiceConfig(): any | null {
+  const baseUrl = String(form.serviceBaseUrl || '').trim().replace(/\/+$/, '')
+  if (!baseUrl) {
+    ElMessage.error('请填写采集服务地址')
+    return null
+  }
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    ElMessage.error('采集服务地址需以 http:// 或 https:// 开头')
+    return null
+  }
+  if (!form.servicePlatform) {
+    ElMessage.error('请选择采集平台')
+    return null
+  }
+  if (!form.serviceEndpoint) {
+    ElMessage.error('请选择采集接口')
+    return null
+  }
+  const action = currentServiceAction.value
+  if (!action) {
+    ElMessage.error('采集接口未在服务目录中找到，请重新选择')
+    return null
+  }
+  const tables: string[] = []
+  for (const raw of form.serviceResultTables || []) {
+    const t = String(raw || '').trim()
+    if (!t || tables.includes(t)) continue
+    if (!/^[A-Za-z0-9_]+$/.test(t)) {
+      ElMessage.error('结果表名只能包含字母、数字和下划线')
+      return null
+    }
+    tables.push(t)
+  }
+  if (!tables.length) {
+    ElMessage.error('请选择或填写采集服务结果表')
+    return null
+  }
+  const resultTables: any[] = []
+  for (const t of tables) {
+    const col = String(form.serviceTableColumns?.[t] || '').trim()
+    if (col && !/^[A-Za-z0-9_]+$/.test(col)) {
+      ElMessage.error(`结果表 ${t} 的增量字段只能包含字母、数字和下划线`)
+      return null
+    }
+    resultTables.push({ table: t, incrementalColumn: col || undefined })
+  }
+  const params: Record<string, string> = {}
+  for (const p of action.params) {
+    const value = String(form.serviceParams?.[p.name] ?? '').trim()
+    if (!value) {
+      if (p.required) {
+        ElMessage.error(`请填写采集参数：${p.label}`)
+        return null
+      }
+      continue
+    }
+    params[p.name] = value
+  }
+  return {
+    baseUrl,
+    platform: form.servicePlatform,
+    platformName: currentServicePlatform.value?.name || '',
+    endpoint: action.endpoint,
+    statusPath: action.statusPath,
+    resultTable: resultTables[0].table,
+    incrementalColumn: resultTables[0].incrementalColumn,
+    resultTables,
+    params
+  }
+}
+
+async function save() {
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) return
+  let connConfig: any
+  if (form.sourceType === 'FILE') {
+    connConfig = buildFileConfig()
+    if (!connConfig) return
+  } else if (form.sourceType === 'SERVICE') {
+    connConfig = buildServiceConfig()
+    if (!connConfig) return
+  } else {
+    try {
+      connConfig = configObject(JSON.parse(form.connConfigText))
+      if (!connConfig || typeof connConfig !== 'object' || Array.isArray(connConfig)) {
+        throw new Error('not an object')
+      }
+    } catch {
+      ElMessage.error('连接配置必须是合法的 JSON 对象')
+      return
+    }
+  }
+  saving.value = true
+  try {
+    const payload: any = {
+      sourceName: form.sourceName,
+      sourceType: form.sourceType,
+      connConfig,
+      rateLimit: form.rateLimit,
+      minInterval: form.minInterval,
+      status: '启用'
+    }
+    if (dialog.editing) {
+      await http.put(`/sources/${form.sourceId}`, payload)
+      ElMessage.success('已保存')
+    } else {
+      const created = await http.post<any>('/sources', payload)
+      ElMessage.success(`数据源已注册：${created.sourceId}`)
+    }
+    dialog.visible = false
+    load()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function probe(row: any) {
+  probing.value = row.sourceId
+  try {
+    const res = await http.post<any>(`/sources/${row.sourceId}/test`)
+    if (res.ok) ElMessage.success(`连通正常（${res.latencyMs}ms）：${res.message || ''}`)
+    else ElMessage.error(res.message || '连通性测试失败')
+    load()
+  } finally {
+    probing.value = ''
+  }
+}
+
+/** FR-08 Robots 遵从：仅网页/接口类（API）数据源需校验，其余类型直接视为「不适用」 */
+function robotsResultOf(row: any) {
+  if (row.robotsResult && row.robotsResult !== '未校验') return row.robotsResult
+  return row.sourceType === 'API' ? '未校验' : '不适用'
+}
+
+function robotsTag(result: string) {
+  if (result === '允许') return 'success'
+  if (result === '禁止') return 'danger'
+  if (result === '未校验') return 'warning'
+  return 'info'
+}
+
+async function checkRobots(row: any) {
+  robotsChecking.value = row.sourceId
+  try {
+    const res = await http.post<any>(`/sources/${row.sourceId}/robots-check`)
+    if (res.result === '禁止') ElMessage.error(`Robots 禁止采集：${res.detail || ''}`)
+    else if (res.result === '允许') ElMessage.success(`Robots 允许采集：${res.detail || ''}`)
+    else ElMessage.warning(`${res.result}：${res.detail || ''}`)
+    load()
+  } finally {
+    robotsChecking.value = ''
+  }
+}
+
+async function remove(row: any) {
+  await ElMessageBox.confirm(`确认删除数据源「${row.sourceName}」？删除后不可恢复。`, '删除确认', { type: 'warning' })
+  await http.delete(`/sources/${row.sourceId}`)
+  ElMessage.success('已删除')
+  load()
+}
+
+onMounted(() => {
+  loadServiceCatalog()
+  load()
+})
+</script>
+
+<style scoped>
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.type-group {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.tip {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.param-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  width: 100%;
+}
+.param-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.param-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.req-mark {
+  color: var(--el-color-danger);
+  margin-left: 2px;
+}
+.service-table-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.service-table-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.service-table-name {
+  flex: 0 0 200px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
