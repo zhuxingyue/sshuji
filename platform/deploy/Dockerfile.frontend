@@ -11,7 +11,8 @@ RUN npm config set registry ${NPM_REGISTRY} \
     && npm config set fetch-timeout 600000
 
 COPY sdp-front/package.json sdp-front/package-lock.json* ./
-RUN npm ci --include=dev --no-audit --no-fund \
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=dev --no-audit --no-fund --prefer-offline \
     && test -x node_modules/.bin/vite
 
 COPY sdp-front/ ./
