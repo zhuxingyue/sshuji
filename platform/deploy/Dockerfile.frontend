@@ -11,8 +11,10 @@ RUN npm config set registry ${NPM_REGISTRY} \
     && npm config set fetch-timeout 600000
 
 COPY sdp-front/package.json sdp-front/package-lock.json* ./
+# 优先使用镜像源；镜像源拉取失败（CDN 超时/不可达）时回退官方源重试
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --include=dev --no-audit --no-fund --prefer-offline \
+    (npm ci --include=dev --no-audit --no-fund --prefer-offline \
+      || npm ci --include=dev --no-audit --no-fund --prefer-offline --registry=https://registry.npmjs.org) \
     && test -x node_modules/.bin/vite
 
 COPY sdp-front/ ./

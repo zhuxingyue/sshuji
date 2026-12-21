@@ -3,10 +3,11 @@ set -euo pipefail
 
 # 数据采集平台镜像构建/离线导出脚本
 # 用法：
-#   ./release.sh [版本号] [--platform linux/amd64] [--save 输出tar路径] [--no-save]
+#   ./release.sh [版本号] [--platform linux/amd64] [--save 输出tar路径] [--no-save] [--npm-registry 前端npm源]
 # 示例：
 #   ./release.sh 1.0.0 --platform linux/amd64 --save ./sdp-images-1.0.0.tar
 # 说明：构建上下文固定为 platform 目录，脚本内已自动处理，可在任意目录调用。
+#       前端 npm 源默认用 Dockerfile.frontend 内的镜像源，可用 --npm-registry 覆盖（如 https://registry.npmjs.org）。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -15,9 +16,10 @@ VERSION="1.0.0"
 TARGET_PLATFORM=""
 SAVE_PATH=""
 NO_SAVE="false"
+NPM_REGISTRY=""
 
 usage() {
-  sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '4,9p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -41,6 +43,14 @@ while [[ $# -gt 0 ]]; do
     --no-save)
       NO_SAVE="true"
       shift
+      ;;
+    --npm-registry)
+      if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+        echo "--npm-registry 需要参数（如 https://registry.npmjs.org）" >&2
+        exit 1
+      fi
+      NPM_REGISTRY="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -79,7 +89,11 @@ docker "${BUILD_ARGS[@]}" \
   "${PLATFORM_DIR}"
 
 echo "==> 构建前端镜像 sdp/sdp-front:${VERSION}"
-docker "${BUILD_ARGS[@]}" \
+FRONT_BUILD_ARGS=("${BUILD_ARGS[@]}")
+if [[ -n "${NPM_REGISTRY}" ]]; then
+  FRONT_BUILD_ARGS+=(--build-arg "NPM_REGISTRY=${NPM_REGISTRY}")
+fi
+docker "${FRONT_BUILD_ARGS[@]}" \
   -f "${SCRIPT_DIR}/Dockerfile.frontend" \
   -t "sdp/sdp-front:${VERSION}" \
   "${PLATFORM_DIR}"
