@@ -1,9 +1,18 @@
 # ===== 构建阶段：Vite 打包（构建上下文为 采集平台/platform） =====
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /build
 
+# 国内镜像源 + 拉取重试/超时（Docker 构建容器不继承宿主机 npm 配置）
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm config set registry ${NPM_REGISTRY} \
+    && npm config set fetch-retries 5 \
+    && npm config set fetch-retry-mintimeout 20000 \
+    && npm config set fetch-retry-maxtimeout 120000 \
+    && npm config set fetch-timeout 600000
+
 COPY sdp-front/package.json sdp-front/package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+RUN npm ci --include=dev --no-audit --no-fund \
+    && test -x node_modules/.bin/vite
 
 COPY sdp-front/ ./
 RUN npm run build
