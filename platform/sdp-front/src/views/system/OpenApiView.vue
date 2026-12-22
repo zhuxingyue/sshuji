@@ -165,10 +165,43 @@
               </el-col>
             </el-row>
             <el-form-item label="请求路径" required>
-              <el-input v-model="debugForm.path" placeholder="/open-api/v1/demands" class="mono" />
+              <el-autocomplete
+                v-model="debugForm.path"
+                :fetch-suggestions="searchEndpoints"
+                value-key="path"
+                placeholder="选择接口路径，或直接输入 /open-api/..."
+                class="endpoint-select mono"
+                @select="onEndpointSelect"
+              >
+                <template #default="{ item }">
+                  <span class="mono">{{ item.method }} {{ item.path }}</span>
+                  <span class="muted" style="margin-left: 8px">{{ item.desc }}</span>
+                </template>
+              </el-autocomplete>
+              <div v-if="selectedEndpoint" class="endpoint-tip">
+                <div class="muted">接口说明：{{ selectedEndpoint.desc }}</div>
+                <div v-if="selectedEndpoint.params?.length" class="muted">
+                  参数模板：{{ selectedEndpoint.params.join('、') }}（带 * 为必填，空值参数不会发送）
+                </div>
+                <div v-if="selectedPathVars.length" class="muted">
+                  路径参数：{{ selectedPathVars.join('、') }}，在下方填写后自动替换路径中的占位符（也可直接在路径框内修改）
+                </div>
+              </div>
+            </el-form-item>
+            <el-form-item
+              v-for="name in selectedPathVars"
+              :key="`path-param-${name}`"
+              :label="`路径参数 ${name}`"
+              required
+            >
+              <el-input
+                v-model="pathParamValues[name]"
+                :placeholder="`请输入 ${name}（替换路径中的 {${name}}）`"
+                class="path-param-input mono"
+              />
             </el-form-item>
             <el-form-item label="查询参数">
-              <el-input v-model="debugForm.query" type="textarea" :rows="2" placeholder='JSON 对象，如 {"page": 1, "pageSize": 5}' class="mono" />
+              <el-input v-model="debugForm.query" type="textarea" :rows="3" placeholder='JSON 对象，如 {"page": 1, "pageSize": 5}；值留空的参数不会发送' class="mono" />
             </el-form-item>
             <el-form-item label="请求体">
               <el-input v-model="debugForm.body" type="textarea" :rows="3" placeholder="JSON（GET 可留空）" class="mono" />
@@ -267,7 +300,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Promotion, Refresh } from '@element-plus/icons-vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
@@ -305,6 +338,85 @@ const debugForm = reactive({
 })
 const debugging = ref(false)
 const debugResult = ref<any>(null)
+
+const endpoints = computed<any[]>(() => (Array.isArray(docs.value?.endpoints) ? docs.value.endpoints : []))
+const selectedEndpoint = computed<any>(() => endpoints.value.find((ep: any) => ep.path === debugForm.path) || null)
+const selectedPathVars = computed<string[]>(() => pathVarsOf(debugForm.path))
+const pathParamValues = reactive<Record<string, string>>({})
+
+watch(
+  selectedPathVars,
+  (names) => {
+    for (const key of Object.keys(pathParamValues)) {
+      if (!names.includes(key)) delete pathParamValues[key]
+    }
+    for (const name of names) {
+      if (pathParamValues[name] === undefined) pathParamValues[name] = ''
+    }
+  },
+  { immediate: true }
+)
+
+const PARAM_DEFAULT_VALUES: Record<string, any> = { page: 1, pageSize: 5 }
+
+/** 提取路径中的 {xxx} 占位参数名 */
+function pathVarsOf(path?: string): string[] {
+  const vars: string[] = []
+  String(path || '').replace(/\{(\w+)\}/g, (_, name) => {
+    vars.push(name)
+    return ''
+  })
+  return vars
+}
+
+/** 按接口定义生成查询参数模板：路径占位参数不进入 query，分页参数给默认值，其余留空待填 */
+function buildQueryTemplate(ep: any): Record<string, any> {
+  const tpl: Record<string, any> = {}
+  const pathVars = new Set(pathVarsOf(ep?.path))
+  for (const raw of ep?.params || []) {
+    const name = String(raw).replace(/\*$/, '')
+    if (!name || pathVars.has(name)) continue
+    tpl[name] = name in PARAM_DEFAULT_VALUES ? PARAM_DEFAULT_VALUES[name] : ''
+  }
+  return tpl
+}
+
+/** 接口路径下拉建议（按方法/路径/说明模糊匹配） */
+function searchEndpoints(queryString: string, cb: (items: any[]) => void) {
+  const q = (queryString || '').trim().toLowerCase()
+  const items = endpoints.value
+    .filter((ep: any) => !q || `${ep.method} ${ep.path} ${ep.desc || ''}`.toLowerCase().includes(q))
+    .map((ep: any) => ({ ...ep }))
+  cb(items)
+}
+
+/** 选择接口路径后：同步方法并按路径参数模板填充查询参数（支持手动修改） */
+function onEndpointSelect(item: any) {
+  const path = typeof item === 'string' ? item : item?.path ?? item?.value
+  const ep = endpoints.value.find((entry: any) => entry.path === path)
+  if (!ep) return
+  debugForm.path = ep.path
+  debugForm.method = String(ep.method || 'GET').toUpperCase()
+  const tpl = buildQueryTemplate(ep)
+  debugForm.query = Object.keys(tpl).length ? JSON.stringify(tpl, null, 2) : ''
+  debugForm.body = ''
+  for (const key of Object.keys(pathParamValues)) delete pathParamValues[key]
+  for (const name of pathVarsOf(ep.path)) pathParamValues[name] = ''
+}
+
+/** 将路径中的 {xxx} 占位符用填写的路径参数替换，返回实际请求路径与缺失的参数名 */
+function buildActualPath(): { path: string; missing: string[] } {
+  const missing: string[] = []
+  const path = debugForm.path.trim().replace(/\{(\w+)\}/g, (_, name) => {
+    const value = (pathParamValues[name] ?? '').trim()
+    if (!value) {
+      missing.push(name)
+      return `{${name}}`
+    }
+    return encodeURIComponent(value)
+  })
+  return { path, missing }
+}
 
 function isExpired(expireTime?: string) {
   if (!expireTime) return false
@@ -460,10 +572,27 @@ async function runDebug() {
     ElMessage.warning('调试路径必须以 /open-api/ 开头')
     return
   }
+  const actual = buildActualPath()
+  if (actual.missing.length) {
+    ElMessage.warning(`请填写路径参数：${actual.missing.join('、')}`)
+    return
+  }
+  if (/[{}]/.test(actual.path)) {
+    ElMessage.warning('请求路径包含非法的 {} 占位符，请检查')
+    return
+  }
   let query: any = undefined
   if (debugForm.query.trim()) {
     try {
-      query = JSON.parse(debugForm.query)
+      const parsed = JSON.parse(debugForm.query)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        ElMessage.warning('查询参数必须是合法 JSON 对象')
+        return
+      }
+      const cleaned = Object.fromEntries(
+        Object.entries(parsed).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+      )
+      if (Object.keys(cleaned).length) query = cleaned
     } catch {
       ElMessage.warning('查询参数必须是合法 JSON 对象')
       return
@@ -483,7 +612,7 @@ async function runDebug() {
     debugResult.value = await http.post('/openapi/debug', {
       appKey: debugForm.appKey,
       method: debugForm.method,
-      path: debugForm.path.trim(),
+      path: actual.path,
       query,
       body,
       requestId: debugForm.requestId.trim() || undefined
@@ -531,6 +660,18 @@ onMounted(reloadAll)
 }
 .debug-form {
   max-width: 900px;
+}
+.endpoint-select {
+  width: 100%;
+}
+.path-param-input {
+  width: 360px;
+}
+.endpoint-tip {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .debug-summary {
   display: flex;

@@ -29,12 +29,16 @@ export const AI_SKILLS: AiSkill[] = [
     icon: 'ChatDotRound',
     chips: [
       { label: '平台采集主流程', prompt: '平台的标准采集主流程和各角色职责是什么？' },
+      { label: 'Webhook 接入说明', prompt: 'Webhook 结果订阅怎么用？回调地址怎么填，签名如何计算，投递失败怎么重试？' },
+      { label: '开放 API 接入说明', prompt: '开放 API 怎么接入？凭据怎么创建，签名怎么计算，在线调试失败怎么排查？' },
+      { label: 'SSO 接入说明', prompt: '企业 SSO 怎么接入？OIDC 配置和回调地址怎么填，roleMap 角色映射与登录失败怎么排查？' },
       { label: '我的待办审批', prompt: '查看当前待办审批数量和明细' },
       { label: '最近数据质量', prompt: '分析一下最近的数据质量情况' }
     ],
     tips: [
       '回答基于工具查询到的真实数据，查不到会如实说明',
       '可查询需求、数据源、任务、结果、质量、告警、审批与审计',
+      'Webhook 订阅、开放 API 等平台使用问题可查询内置知识库',
       '涉及写操作会先弹出确认卡片，点击确认后才执行'
     ]
   },
@@ -135,7 +139,10 @@ const CONTEXT_PAGE_LABELS: Record<string, string> = {
   quality: '质量治理',
   alerts: '监控告警',
   audit: '审计日志',
-  knowledge: '平台知识'
+  knowledge: '平台知识',
+  webhook: 'Webhook 推送',
+  openapi: '开放 API',
+  sso: 'SSO 接入'
 }
 
 export function contextLabel(context?: AiContext | null): string {
@@ -178,5 +185,8 @@ export function resolveContextFromRoute(route: { path: string; query?: Record<st
   if (path === '/governance/quality') return { type: 'quality' }
   if (path === '/monitor/alerts') return { type: 'alerts' }
   if (path === '/compliance/audit') return { type: 'audit' }
+  if (path === '/system/webhooks') return { type: 'webhook' }
+  if (path === '/system/openapi') return { type: 'openapi' }
+  if (path === '/system/sso') return { type: 'sso' }
   return null
 }

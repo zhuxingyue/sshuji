@@ -1385,7 +1385,7 @@ public class AgentToolService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("query", q);
         out.put("items", top);
-        out.put("note", top.isEmpty() ? "知识库未命中，可换个关键词（如：主流程、数据源、技术映射、任务、权限）" : "");
+        out.put("note", top.isEmpty() ? "知识库未命中，可换个关键词（如：主流程、数据源、技术映射、任务、权限、Webhook、开放 API）" : "");
         return out;
     }
 
@@ -1442,7 +1442,43 @@ public class AgentToolService {
                     "AI 助手提供独立工作台（/ai）和全局右侧抽屉，按角色提供技能。可查询需求/数据源/任务/执行/结果/质量/告警/审批/审计/平台知识；"
                             + "创建数据源、关联数据源、补全映射、创建任务、触发任务为高危操作，必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"},
             new String[]{"数据源样例字段", "样例,字段,schema,脱敏,get_source_schema",
-                    "get_source_schema 会读取数据源配置并对 DB/FILE/API 类型拉取少量样例行，推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。"}
+                    "get_source_schema 会读取数据源配置并对 DB/FILE/API 类型拉取少量样例行，推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。"},
+            new String[]{"Webhook 结果订阅", "webhook,订阅,回调地址,签名密钥,HMAC,X-SDP-Signature,result.ready,webhook.test,投递,投递记录,重试,补偿,待人工处理,推送",
+                    "Webhook 结果订阅位于「系统 → Webhook 推送」（/system/webhooks，权限 webhook:manage，默认管理员与采集执行者拥有；管理员可管理全部订阅，其他用户只能维护本人创建的订阅并查看其投递记录），页面含订阅管理、投递记录、使用说明三个标签页。"
+                            + "用途：采集任务成功落库后平台主动 POST 推送 result.ready 事件（仅此一种可订阅业务事件，webhook.test 仅用于测试），与开放 API 的拉取方式互补；载荷只含采集结果摘要，不含明细，明细需通过开放 API GET /open-api/v1/results 拉取。"
+                            + "使用步骤：1) 准备接收端点：回调地址由接收方自行提供并开发接收接口，须为 http:// 或 https:// 开头、长度不超过 512，且能从 sdp-back 容器出网访问，接收 POST JSON 并返回 HTTP 2xx；"
+                            + "2) 新建订阅：填写订阅名称、回调地址、订阅事件 result.ready、状态；自定义密钥可留空（系统自动生成 whsec_ 开头的签名密钥）或填入接收端已有密钥；"
+                            + "3) 密钥仅在创建或重置时明文展示一次，需立即复制给接收端（加密存储，加密依赖 SDP_CRYPTO_KEY，变更该密钥会导致历史订阅密钥无法解密）；重置密钥后旧密钥立即失效；"
+                            + "4) 连通性测试：订阅列表点「测试」会向回调地址发送一条 webhook.test 事件（仅尝试 1 次），返回 ok/status/responseCode/error；"
+                            + "5) 投递记录页可按订阅、事件（result.ready/webhook.test）、状态筛选，展开行可看 Payload、响应码、最近错误、下次重试时间，未成功的记录可点「重试」人工补偿。"
+                            + "投递协议：HTTP POST，Content-Type application/json;charset=UTF-8，User-Agent SDP-Webhook/1.0；请求头 X-SDP-Event 事件类型、X-SDP-Delivery 投递 ID（重试复用，建议接收端据此做幂等去重）、X-SDP-Timestamp 毫秒时间戳、X-SDP-Signature 签名。"
+                            + "签名算法：X-SDP-Signature = hex(HMAC_SHA256(secret, X-SDP-Timestamp + \".\" + 原始请求体字符串))，请求体必须使用原始原文，不能重新格式化或重新序列化。"
+                            + "result.ready 载荷字段：event、deliveryId、timestamp、demandId、demandName、jobId、jobName、batchNo、traceId、rowCount、validCount、duplicateCount、invalidCount、qualityScore、qualityPassed、collectTime。"
+                            + "成功与重试：接收端返回 HTTP 2xx 记为「成功」并更新订阅最近成功投递时间；非 2xx、网络异常或超时（默认 5 秒）记为「失败」；定时任务默认启动延迟 15 秒、每 10 秒轮询到期记录，按指数退避 30 秒 × 2^(n-1) 重试、封顶 10 分钟，默认最多 5 次（配置项 SDP_WEBHOOK_MAX_ATTEMPTS、SDP_WEBHOOK_POLL_MS、SDP_WEBHOOK_INITIAL_DELAY_MS、SDP_WEBHOOK_TIMEOUT_SECONDS）；"
+                            + "达到最大次数转「待人工处理」并触发 P2 告警规则 ar_webhook_fail；投递状态为待投递/成功/失败/待人工处理；订阅停用或删除后其未完成投递转「待人工处理」，且仅启用的订阅会接收新事件；已成功的投递不能重试，人工重试会清零尝试次数并立即重新投递。"
+                            + "排查提示：HTTP 401 多为接收端仍用旧密钥验签；连接超时/拒绝检查网络可达性、端口与 TLS 证书；非 2xx 按接收端返回内容排查。注意告警中心的 WEBHOOK 通知渠道（SDP_ALERT_WEBHOOK_URL）与本模块无关。页面「使用说明」标签页提供完整接入指南与 Node.js/Java/Python 验签示例。"},
+            new String[]{"开放 API 接入与调试", "开放API,openapi,open-api,AppKey,appKey,AppSecret,appSecret,凭据,X-App-Key,X-Timestamp,X-Nonce,X-Signature,X-Request-Id,签名,HMAC,在线调试,接口文档,限流,QPS,配额,幂等,40101,42901",
+                    "开放 API 位于「系统 → 开放 API」（/system/openapi，权限 openapi:manage，默认仅管理员拥有），页面含凭据管理、接口文档、在线调试三个标签页，面向外部下游系统提供只读 REST 接口（拉取方式，与 Webhook 推送互补），网关前缀 /open-api/v1，不开放给内网 JWT 用户，仅由 OpenApiAuthFilter 按 API Key + HMAC 签名守卫。"
+                            + "凭据管理：新建凭据需填名称，可设 QPS 限制（1~10000，默认 10）、调用配额（默认 0 表示不限）、过期时间；系统生成 App Key（ak_ 开头）与 App Secret（sk_ 开头），App Secret 仅在创建或重置时一次性明文展示，列表与日志永不回显，加密存储（依赖 SDP_CRYPTO_KEY）；支持编辑名称/QPS/配额/过期时间、启停、重置密钥（旧密钥立即失效）、删除，操作均写审计（module=openapi）。"
+                            + "签名规范：每个请求必须携带 X-App-Key、X-Timestamp（毫秒时间戳，允许偏差 ±300 秒）、X-Nonce（随机串，300 秒内不可重复防重放）、X-Signature；可选 X-Request-Id 为幂等键，相同请求 24 小时内直接回放首次响应。"
+                            + "待签名字符串 canonicalString 由 method、path、timestamp、nonce、sha256Hex(rawBody) 依次用换行符拼接；X-Signature = hex(HMAC_SHA256(AppSecret, canonicalString))。path 为不含查询串的请求路径（如 /open-api/v1/demands），GET 请求 rawBody 为空字符串，其 SHA-256 为 e3b0c442...b855。"
+                            + "端点清单（均 GET）：/open-api/v1/demands 分页查询采集需求（page、pageSize、status、keyword）；/open-api/v1/demands/{demandId} 需求详情（含字段清单、映射、结果表）；/open-api/v1/results 分页查询采集结果（必填 demandId，支持 keyset 游标 lastTime、lastId，可选 tableKey、start、end、pageSize）；/open-api/v1/quality/latest 最近批次质量（必填 demandId）；/open-api/v1/quality/rules 质量规则（可选 demandId）；/open-api/v1/jobs/{jobId} 任务详情；/open-api/v1/jobs/{jobId}/logs 任务执行日志（page、pageSize），pageSize 上限 200。"
+                            + "错误码：40001 参数校验失败；40101 缺少签名头/凭据无效/时间戳超窗/Nonce 重放/签名不匹配/凭据过期；40301 凭据已停用；40401 资源不存在；42901 超出 QPS 限制或调用配额已用尽；50001 服务内部错误。"
+                            + "接口文档标签页展示签名规范、请求头、端点、错误码及 cURL/JavaScript/Python 示例；在线调试标签页选择凭据与接口路径（支持路径占位参数如 {demandId} 填写替换，查询参数可模板填充后手动修改），由服务端用已保存凭据的密钥签名后实际请求开放 API 网关（目标基址来自 SDP_OPENAPI_DEBUG_BASE_URL，默认 http://127.0.0.1:8080 即容器内自连），返回请求头、状态码、响应体与耗时并记录审计。调试路径必须以 /open-api/ 开头，方法限 GET/POST/PUT/DELETE/PATCH。"
+                            + "部署后在线调试失败的常见原因：SDP_OPENAPI_DEBUG_BASE_URL 被改成不可达地址（容器内应保持 http://127.0.0.1:8080）；Nginx 未配置 /open-api/ 反向代理导致外部无法直接访问开放 API；SDP_CRYPTO_KEY 变更导致凭据密钥解密失败；调试 path 带查询串导致签名不一致（path 不含 ? 及之后参数）；凭据已停用/过期、超出 QPS 或配额、X-Request-Id 幂等键复用。"},
+            new String[]{"企业 SSO 接入", "SSO,单点登录,OIDC,IdP,授权码,authorizeUrl,tokenUrl,userInfoUrl,clientId,clientSecret,roleMap,autoProvision,defaultRole,redirect_uri,state,SAML,单点登出,回调地址",
+                    "企业 SSO 接入位于「系统 → SSO 接入」（/system/sso，仅管理员 ROLE_ADMIN 可见与维护，管理端接口 /api/v1/sso/** 需 ROLE_ADMIN；登录入口接口 /api/v1/auth/sso/** 公开）。当前仅支持 OIDC 授权码流程，SAML 为配置占位（在线登录暂未开放）；SSO 登录与本地账号密码登录并存可切换，所有管理操作与登录写审计（module=auth）。"
+                            + "配置步骤：1) 向企业 IdP 申请 OIDC 客户端，获取 Client ID、Client Secret 以及 authorizeUrl 授权端点、tokenUrl 令牌端点、userInfoUrl 用户信息端点；"
+                            + "2) 新增提供方：填提供方名称、协议类型 OIDC、Issuer、Client ID、Client Secret（加密存储且列表不回显，编辑时留空表示保持原密钥不变）、启用开关与扩展配置 JSON，弹窗提供「填入 OIDC 模板」与「填入角色映射示例」；启用 OIDC 必须配置 authorizeUrl、tokenUrl、userInfoUrl，否则保存或启用被拦截；"
+                            + "3) 登记回调地址：格式为站点 origin + /sso-callback/ + providerId（前端路由 /sso-callback/:providerId），providerId 保存时生成（sso_ 开头），保存后在列表底部与编辑弹窗显示；需把该地址登记为 IdP 的 redirect_uri，协议、域名、端口、路径必须完全一致；"
+                            + "4) 启用后登录页「企业单点登录」展示入口（公开接口 GET /api/v1/auth/sso/providers 仅返回已启用提供方的 providerId、providerName、providerType），点击后跳转 IdP 授权并在回调页完成登录。"
+                            + "扩展配置字段：authorizeUrl 授权端点（必填）、tokenUrl 令牌端点（必填）、userInfoUrl 用户信息端点（必填）、scope 授权范围默认 openid profile email、usernameClaim 用户名 claim 默认 preferred_username、defaultRole 自动建号默认角色 ID（默认 r_submitter）、autoProvision 是否自动建号（默认 true）、roleMap 角色映射对象（IdP 角色/组 → 平台角色 ID）、logoutUrl 单点登出地址、redirectUrl 备用回调地址。"
+                            + "登录流程：POST /api/v1/auth/sso/{providerId}/authorize 生成随机 state（Redis 存储 sdp:sso:state:{state}，10 分钟有效且一次性消费，Redis 不可用降级进程内缓存）并返回拼接好的 authorizeUrl（response_type=code、client_id、redirect_uri、scope、state），浏览器整页跳转 IdP；"
+                            + "IdP 回调 /sso-callback/:providerId 后前端调用 GET /api/v1/auth/sso/{providerId}/callback（code、state），后端校验 state 归属与有效期后以 application/x-www-form-urlencoded POST tokenUrl（grant_type=authorization_code、code、client_id、client_secret、redirect_uri，连接超时 5 秒、请求超时 10 秒）换取 access_token，再携带 Bearer access_token GET userInfoUrl。"
+                            + "账号与角色：用户名按 usernameClaim（默认 preferred_username）取值，依次回退 preferred_username、username、email、sub，缺失报「SSO 用户信息缺少用户名标识」；sso_subject = {providerId}:{sub 或 username}，先按 sso_subject 再按 username 匹配本地账号；未匹配且 autoProvision=true 时自动建号（随机密码不可本地登录、用户名重名加 _1/_2 后缀、姓名取 name/nickname/preferred_username/username，审计 sso_provision），autoProvision=false 时提示「SSO 账号尚未开通，请联系管理员」；已有本地账号首次 SSO 登录会绑定 sso_subject，已停用账号拒绝登录；"
+                            + "角色仅在自动建号时分配：读取用户信息 roles（其次 groups，数组或逗号/空白分隔）按顺序匹配 roleMap 中角色 ID 存在者 → 未命中用 defaultRole（默认 r_submitter）→ 再不可用回退系统第一个角色；"
+                            + "成功后签发平台 JWT（有效期同本地登录，由 JWT_EXPIRE_MINUTES 决定），写审计 sso_login；单点登出接口 GET /api/v1/auth/sso/{providerId}/logout-url（配置 logoutUrl 时返回带 post_logout_redirect_uri 的地址，未配置则仅清除本地登录态）。"
+                            + "常见排查：登录页无入口说明提供方未启用；IdP 报 redirect_uri 不合法检查回调地址与浏览器 origin 是否一致；state 校验失败或过期说明超时（10 分钟）、重复刷新或跨实例时 Redis 不可用；换取令牌失败检查 Client ID/Secret、tokenUrl 可达性与 IdP 返回的 error_description；变更 SDP_CRYPTO_KEY 后 clientSecret 无法解密需重新填写；SAML 提供方无法在线登录。页面「使用说明」标签页有完整文档。"}
     );
 
     private DemandApi.Snapshot requireDemand(String demandId) {
