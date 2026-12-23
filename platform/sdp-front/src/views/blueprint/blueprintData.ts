@@ -15,6 +15,25 @@
  * 已落地；采集执行闭环、角色能力深化、对话配额/会话治理、RAG 与评测、AI 脚本沙箱与自动化采集独立服务仍在演进。
  * AI 脚本与自动化执行规划：围绕「AI 脚本开发工作台 → 静态检查与样例测试 → 沙箱试运行与自修复 →
  * 审批与版本治理 → 自动化编排与运行自愈」补齐 M4 演进能力；最终在远期演进形成受审批/沙箱约束的端到端自动采集流水线。
+ * 能力边界扩展规划（Phase2.5 §13.6）：agent-service 固定为 AI 编排与交互入口，执行/检索/编码能力经平台
+ * 动态工具目录与独立执行服务（沙箱/浏览器/检索/MCP 网关）扩展；沙箱只产出标准化结果包（Result Envelope），
+ * 进入平台的数据必须经平台唯一受控入库入口（复用 CollectExecutor 映射/去重/质量/加密/水位/审计约束链），无旁路。
+ * 沙箱按分布式多服务设计（Phase2.5 §13.6.5）：无状态接入层多副本 + 按 python/node/browser 能力分池的可水平扩展 Worker 池，
+ * 分布式任务队列、租约心跳与宕机重派、跨节点幂等、分布式并发/目标源限流与滚动升级优雅排空。
+ * 迭代五规划（Phase2.6，M4.5）：数据源四层拆分（凭证/连接/采集参数/参数变量）、凭证中心与引用保护；
+ * 需求 1:N 绑定数据源（demand_source）与 A 方案「每源一任务」（任务 1:1 绑定单源，结果按源分表，
+ * 水位/去重/质量/告警按源独立，同源并发连接级限流）；凭证中心与沙箱凭据托管联动。
+ * 未来演进规划（Phase2.7，蓝图 M6~M10 / 迭代六~迭代十）：数据消费与运营闭环（数据服务/订阅/Sink/语义层/NL2SQL/对账/消费度量）、
+ * 采集规模化与运行可靠性（触发中心/回填重放/执行器扩展/SLA/止血/值班升级/可观测）、治理智能与合规深化
+ * （敏感发现/质量 DSL/Schema Drift/数据标准/生命周期/审计防篡改/KMS/国密信创）、生态扩展与平台化
+ * （连接器插件/边缘探针/配置即代码/审批流/协作订阅/计量配额/模板市场）、AI 治理与智能深化（治理控制台/多模态/
+ * 数据合成/智能推荐/对账归因/运维助手）；FUTURE 实时化、资产目录、多租户与湖仓保持不变。
+ * 容量与高性能演进规划（Phase2.8，蓝图 M11~M13 / 迭代十一~迭代十三）：面向千亿级结果行、千万级业务元数据、
+ * 千万级 QPS 峰值、多租户同步、长期保留秒级可查与毫秒级延迟：容量底座与多租户（租户分级/业务元数据分片与
+ * 读写分离/结果逻辑表与统一分区大表/Kafka 写入缓冲与异步双写/去重分层/权限决策缓存与脱敏投影/审计流式化）、
+ * 千亿湖仓与极速访问服务（湖仓统一存储与查询/列存 MPP与物化/统一查询网关与查询预算/多级结果缓存/推送优先分流/
+ * Kafka 消息化流出/数据资产目录）、云上托管与单元化弹性（云托管组件抽象/单元化多活/边缘缓存与快照静态化/
+ * 弹性扩缩与容量门禁/租户成本分摊 FinOps/私有化轻量降级档）；FUTURE 保留 CDC 实时采集、端到端自动采集流水线与受控能力生态。
  */
 
 export type CapStatus = 'done' | 'doing' | 'planned'
@@ -72,7 +91,7 @@ export const MODULES: ModuleInfo[] = [
   { key: 'M6', name: '开放 API', fr: 'FR-06', icon: 'Connection', tone: 'teal', desc: '签名鉴权、限流幂等、文档门户' },
   { key: 'M7', name: '自动化采集', fr: 'FR-12', icon: 'MagicStick', tone: 'pink', desc: '脚本开发工作台、双视图配置器与自动化执行编排' },
   { key: 'AI', name: '智能体底座', fr: 'FR-05', icon: 'Cpu', tone: 'purple', desc: '对话式工作台、多 Agent 流水线、脚本/配置生成与自动化编排助手' },
-  { key: 'SB', name: '沙箱执行器', fr: 'FR-05/12', icon: 'Box', tone: 'orange', desc: '双运行时隔离、依赖安全准入、网络白名单与凭据托管' }
+  { key: 'SB', name: '沙箱执行器', fr: 'FR-05/12', icon: 'Box', tone: 'orange', desc: '双运行时隔离、依赖安全准入、网络白名单、凭据托管与通用任务/浏览器执行' }
 ]
 
 export const STAGES: StageInfo[] = [
@@ -118,8 +137,17 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代四',
     weeks: '6-8 周',
     status: 'planned',
-    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）',
-    criteria: ['AU-01~09 全通过', 'AI 脚本经试运行、审批后在沙箱自动执行', '自动化编排发布/启停/回滚可审计', '沙箱隔离验收通过']
+    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库',
+    criteria: ['AU-01~09 全通过', 'AI 脚本经试运行、审批后在沙箱自动执行', '自动化编排发布/启停/回滚可审计', '沙箱隔离验收通过', '扩展能力经平台动态工具目录接入，沙箱/AI 产出仅经受控入库入口落表', '沙箱多实例水平扩展与节点宕机任务恢复验收通过']
+  },
+  {
+    key: 'M4.5',
+    name: 'M4.5 数据源通用化与多源任务',
+    iteration: '迭代五',
+    weeks: '3-4 周',
+    status: 'planned',
+    goal: '数据源拆为凭证/连接/采集参数/参数变量四层（凭证独立维护与引用、同一连接按需求关联改参数复用）；需求可关联多个数据源并按 A 方案「每源一任务」执行，结果按源分表、治理按源独立',
+    criteria: ['同一凭证/连接可被多个数据源与需求复用，关联时改采集参数即可采集，无需新建数据源', '凭证明文不落库不进日志，API 嵌套 headers 与数据服务认证统一由凭证中心注入', '需求多源绑定后各源任务独立成功/失败/水位/告警，结果按源分表且映射不串', '存量单源需求与旧配置双读兼容不回退']
   },
   {
     key: 'M5',
@@ -131,13 +159,85 @@ export const STAGES: StageInfo[] = [
     criteria: ['稳定观察期无 P1/P2', '连续 7 天稳定运行']
   },
   {
+    key: 'M6',
+    name: 'M6 数据消费与运营闭环',
+    iteration: '迭代六',
+    weeks: '4-6 周',
+    status: 'planned',
+    goal: '把采集结果从“可查可导出”升级为可发布、可订阅、可对账、可度量的数据产品：数据服务与订阅授权、结果 Sink 反向同步、语义层与自然语言查询、跨源对账、消费价值度量',
+    criteria: ['结果表可发布为受控服务并按订阅/配额/脱敏授权', 'Sink 投递幂等可补偿且不影响入库主链路', '自然语言查询只读、越权与注入 100% 拦截', '对账差异可定位到主键并联动告警']
+  },
+  {
+    key: 'M7',
+    name: 'M7 采集规模化与运行可靠性',
+    iteration: '迭代七',
+    weeks: '4-6 周',
+    status: 'planned',
+    goal: '支撑任务与数据量增长：统一触发中心、回填/重放、执行器水平扩展与优先级 SLA、全局止血开关、值班升级与通知偏好、外部可观测接入',
+    criteria: ['多触发器幂等去重且可追溯', '回填/重放不损坏增量水位且不重复落库', '多执行器不重复执行且节点宕机可恢复', '未确认告警可按升级链触达，全局暂停可控可审计']
+  },
+  {
+    key: 'M8',
+    name: 'M8 治理智能与合规深化',
+    iteration: '迭代八',
+    weeks: '5-7 周',
+    status: 'planned',
+    goal: '从人工配置规则走向自动发现与全生命周期合规：敏感发现、质量规则 DSL 与异常检测、Schema 变更影响与修复建议、数据标准、生命周期归档与合规删除、审计防篡改、外部 KMS/国密与信创适配',
+    criteria: ['敏感字段自动发现建议准确且人工确认后生效', '源结构变更可定位受影响对象并生成修复草稿', '到期数据按策略归档/删除且可追溯', '密钥可轮换且国密/信创环境主链路验证通过']
+  },
+  {
+    key: 'M9',
+    name: 'M9 生态扩展与平台化',
+    iteration: '迭代九',
+    weeks: '5-7 周',
+    status: 'planned',
+    goal: '开放连接器插件 SDK 与边缘采集探针、DataOps 配置即代码与环境发布、可配置审批流、协作订阅与消息中心、计量计费配额、模板与行业方案市场',
+    criteria: ['新增连接器/探针不改主流程且受签名与审计约束', '配置包不含明文凭据且可校验回滚', '审批流多级/会签/条件路由可配置', '用量可核对、配额生效、模板安装仅生成草稿']
+  },
+  {
+    key: 'M10',
+    name: 'M10 AI 治理与智能深化',
+    iteration: '迭代十',
+    weeks: '4-6 周',
+    status: 'planned',
+    goal: '把 AI 能力做成可控、可审计、可成本运营的组织级智能：AI 治理控制台与模型路由、多模态采集辅助、测试数据合成、需求/映射智能推荐、对账归因与运维助手',
+    criteria: ['模型路由/成本分摊/红线策略可审计', '多模态产物仅经结果包受控入库', '合成数据不可还原真实个体', '所有 AI 建议均为草稿且人工确认后生效']
+  },
+  {
+    key: 'M11',
+    name: 'M11 容量底座与多租户',
+    iteration: '迭代十一',
+    weeks: '6-8 周',
+    status: 'planned',
+    goal: '面向千亿结果行、千万级业务元数据与千万 QPS 峰值打底座：多租户隔离与租户分级、业务元数据分片与读写分离、结果逻辑表与统一分区大表、IngestService 前置 Kafka 写入缓冲与异步双写、去重分层、权限决策缓存与脱敏投影、审计流式化',
+    criteria: ['跨租户访问 0 放行，租户配额与分片路由生效', '千万级需求/字段元数据下 CRUD 与查询 p99 < 100ms', '物理结果表数量可控，存量结果表双读兼容且分区裁剪生效', '峰值 10 万行/秒写入不阻塞主链路，端到端可见 < 1s，缓存/点查 p99 < 50ms，源站 1 万 QPS 压测通过']
+  },
+  {
+    key: 'M12',
+    name: 'M12 千亿湖仓与极速访问服务',
+    iteration: '迭代十二',
+    weeks: '8-10 周',
+    status: 'planned',
+    goal: '湖仓统一存储与查询、列存 MPP 与物化视图、统一查询网关与查询预算、多级结果缓存与租户作用域键、推送优先消费分流、Kafka 消息化流出与数据资产目录：支撑千亿行长期保留、冷热统一秒级查询与热点毫秒级响应',
+    criteria: ['10^11 行长期保留可查且冷热统一无需恢复等待', '热点/物化查询 p99 毫秒级，复杂查询保底 P95 秒级', '可推送场景 90%+ 走推送，源站回源受控', '多租户并发隔离压测通过，列存/湖仓/缓存故障自动回退']
+  },
+  {
+    key: 'M13',
+    name: 'M13 云上托管与单元化弹性',
+    iteration: '迭代十三',
+    weeks: '8-12 周',
+    status: 'planned',
+    goal: '云上托管组件抽象与迁移、单元化与多可用区多活、边缘缓存与快照静态化、弹性扩缩与容量门禁、租户成本分摊 FinOps、私有化轻量降级交付档：支撑千万 QPS 峰值与多租户规模化运营',
+    criteria: ['千万 QPS 峰值模拟下 ≥99.9% 命中边缘/缓存/推送，源站回源 ≤ 1 万 QPS', '同可用区缓存 p99 毫秒级，租户级 RTO/RPO 达标', '压测门禁不达标阻断发布，弹性扩缩生效', '成本可按租户核算，私有化轻量档回归通过并可升级迁移']
+  },
+  {
     key: 'FUTURE',
     name: '远期演进',
     iteration: 'PRD 11.x 扩展',
     weeks: '按需评估',
     status: 'planned',
-    goal: '核心稳定后再启动：实时化、资产化与多租户',
-    criteria: ['核心链路稳定性达标后评估启动']
+    goal: '核心稳定与规模达标后再启动：CDC 实时采集、端到端自动采集流水线与受控能力生态（第三方技能/MCP/连接器）；此前 multi-tenant、lakehouse、kafka-stream、asset-catalog 已由 M11~M13 承接',
+    criteria: ['核心链路稳定性与容量达标后评估启动']
   }
 ]
 
@@ -427,15 +527,126 @@ export const CAPABILITIES: Capability[] = [
     key: 'source-type-registry',
     name: '数据源类型注册表与 SourceApi 收口',
     moduleKey: 'M2',
-    stageKey: 'M4',
+    stageKey: 'M4.5',
     status: 'planned',
     fr: 'FR-07',
     progress: 0,
-    desc: '数据源模块解耦：以类型注册表统一 DB/API/FILE/SERVICE 能力，收口适配接口与连接配置单一事实源，为 AI 全类型 schema、凭据安全托管与自动化沙箱服务打底。',
-    points: ['按 source_type 注册适配器与能力声明（schema/采样/执行/配置表单）', '收口 SourceApi，消除服务层对具体适配器与 SourceMapper 的直读', '连接配置单一事实源与配置版本校验', '全类型 schema 推断与凭据安全表单/托管（对话不收集明文凭据）'],
+    desc: '数据源模块解耦：以类型注册表统一 DB/FILE/API/SERVICE/AI_SCRIPT 能力，声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities，收口适配接口与连接配置单一事实源，驱动后端校验、前端动态表单与 AI schema。',
+    points: [
+      '按 source_type 注册适配器与能力声明（schema/采样/执行/配置表单）',
+      '类型注册表声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities',
+      '收口 SourceApi，消除服务层对具体适配器与 SourceMapper 的直读',
+      '连接配置单一事实源与配置版本校验；GET /api/v1/source-types 与 /sources/{id}/schema 下发元数据',
+      '全类型 schema 推断与凭据安全表单/托管（对话不收集明文凭据）',
+      '外部数据连接器（SaaS/消息/对象存储/第三方 MCP 数据源）按注册表扩展，AI 只读连接器沿用同一能力声明'
+    ],
     deps: ['source-service'],
-    acceptance: '新增数据源类型不改业务主流程；AI 与采集执行均经统一注册表获取 schema/能力',
-    api: 'GET/POST /api/v1/sources（后续按注册表暴露类型能力）'
+    acceptance: '新增数据源类型不改业务主流程；前端表单、后端校验、AI schema 与采集执行均由统一注册表驱动',
+    api: 'GET /api/v1/source-types · GET /api/v1/sources/{id}/schema · GET/POST /api/v1/sources'
+  },
+  {
+    key: 'credential-vault',
+    name: '凭证中心与引用保护',
+    moduleKey: 'M2',
+    stageKey: 'M4.5',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '账号、密码、Token、AK/SK 与认证头从数据源连接配置中抽出独立维护：按 authType 声明加密字段（复用 AES-256/GCM），掩码回显、可复用、可轮换、被引用时禁止删除；修复 API 嵌套 headers 明文落库与数据服务无认证注入。',
+    points: [
+      '独立 credential 表与 m2credential 模块：authType（NONE/DB_PASSWORD/BASIC/BEARER/API_KEY/AK_SK/SERVICE_TOKEN/CUSTOM_HEADERS/OAUTH2 预留）',
+      '按 authType 声明敏感字段加密与掩码回显，编辑回传 ****** 保留旧密文',
+      '凭证列表/详情仅返回摘要，支持 rotate 轮换与 usages 反查引用方',
+      '被数据源引用时禁止删除；创建/更新/轮换/绑定/解绑/引用测试均审计且不记明文',
+      '与入站 api_credential 不复用；远期作为 sandbox-credential-vault 平台统一出站凭证事实源',
+      '统一 AuthInjector：Basic/Bearer/API_KEY/自定义头/Service Token 注入 API 与数据服务请求'
+    ],
+    deps: ['source-type-registry'],
+    api: 'GET/POST /api/v1/credentials · POST /api/v1/credentials/{id}/rotate · GET /api/v1/credentials/{id}/usages',
+    acceptance: '同一凭证可被多个数据源引用，删除被引用凭证被拦截，更新凭证后无需改数据源即可生效；接口/日志/审计/前端无明文凭据，嵌套 headers 敏感键落库为 ENC(...)'
+  },
+  {
+    key: 'source-config-layers',
+    name: '数据源四层拆分与通用配置',
+    moduleKey: 'M2',
+    stageKey: 'M4.5',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '数据源连接配置拆为「连接定位 / 凭证引用 / 默认采集参数」：同一数据库、接口、文件、数据服务只需注册一次连接，不同需求在关联时按类型 bindingKeys 白名单覆盖 sql/table/path/url/endpoint/params 等采集参数即可采集，无需复制新建数据源。',
+    points: [
+      'conn_config 瘦身为连接定位；启用 credential_ref；新增 default_config 与 config_version',
+      'SourceTypeRegistry 声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities，驱动校验、表单与 AI schema',
+      '运行时合并顺序：connection < credential 展开 < default_config < 绑定 source_config < 系统变量注入，白名单禁止覆盖连接与凭证键',
+      '兼容双读旧 conn_config 整包，编辑保存或迁移后归一；保持 SourceAdapter.fetch(config, maxRows) SPI 不变',
+      'test(id, bindingParams) 区分连接探测与带参试运行；Robots 校验按绑定目标；File rootPath 规范化防路径穿越'
+    ],
+    deps: ['source-type-registry', 'credential-vault'],
+    api: 'GET /api/v1/source-types · GET /api/v1/sources/{id}/schema',
+    acceptance: '同一连接可在不同需求填不同采集参数正常采集，无需新建数据源；绑定参数不能覆盖连接/凭证键；旧数据双读兼容不回退'
+  },
+  {
+    key: 'param-variables',
+    name: '参数变量与模板解析',
+    moduleKey: 'M2',
+    stageKey: 'M4.5',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '采集参数支持参数变量模板：系统变量（now/today/watermark/lastSuccessTime/batchNo/maxRows/page）由执行期注入，业务变量（shopId/bizDate/tenantId 等）随数据类型在 bindingSchema 中声明定义、在需求关联时填值。',
+    points: [
+      '系统变量由执行上下文与水位自动注入',
+      '业务变量定义随类型注册表 bindingSchema 下发，前端动态渲染变量表单与必填校验',
+      'ParamTemplateResolver 统一解析模板，SQL 参数化/标识符白名单与 HTTP 编码防注入',
+      '变量缺失、引用明文凭据或越界取值即报错，失败不执行采集',
+      '执行期变量快照写入执行日志与 trace，便于回放排障'
+    ],
+    deps: ['source-config-layers'],
+    api: 'GET /api/v1/source-types（含 variables 定义） · PUT /api/v1/demands/{id}/source-bindings/{bindingId}',
+    acceptance: '同连接不同需求可传不同变量值正确采集；必填变量缺失被拦截；SQL 注入/路径穿越/请求注入字符不生效'
+  },
+  {
+    key: 'demand-multi-source',
+    name: '需求多源绑定与参数配置',
+    moduleKey: 'M1',
+    stageKey: 'M4.5',
+    status: 'planned',
+    fr: 'FR-01/07',
+    progress: 0,
+    desc: '一个需求可 1:N 绑定多个数据源（demand_source），每条绑定含 source_key、采集参数与变量值；在关联弹窗中按 bindingSchema 填写参数、可试运行校验，映射完整性与需求状态按绑定派生。',
+    points: [
+      '新增 demand_source（demand_id/source_id/source_key/source_config/sort_no/status）',
+      'SdDemandSourceDialog 支持多源绑定与按类型自定义参数/变量表单、必填校验与默认值预填',
+      '已绑定列表支持编辑采集参数、更换源、解绑（校验任务与映射）与关联前试运行',
+      'bindSource/change 接收绑定参数，白名单校验，拒绝连接/凭证键与缺失必填变量',
+      '存量 collect_demand.source_id/source_config 回填为默认绑定，单源需求行为不回退'
+    ],
+    deps: ['source-config-layers', 'param-variables'],
+    route: '/demands',
+    api: 'PUT /api/v1/demands/{id}/source-bindings/{bindingId} · GET /api/v1/demands/{id}',
+    acceptance: '同一需求可绑定多个数据源并各自保存参数变量；绑定参数越权/缺变量被拦截；存量单源需求展示与执行不回退'
+  },
+  {
+    key: 'job-multi-source',
+    name: '多源任务执行与结果归属（A 方案）',
+    moduleKey: 'M8',
+    stageKey: 'M4.5',
+    status: 'planned',
+    fr: 'FR-03',
+    progress: 0,
+    desc: '按 A 方案实现「需求 1:N 源、任务 1:1 源」：每个数据源绑定对应一个独立采集任务，执行上下文从需求唯一源改为任务绑定源；多源由多任务 + DAG/Cron 编排，各源独立成功/失败/水位/告警，结果按源分表复用多结果表机制。',
+    points: [
+      'collect_job 新增 demand_source_id / source_key，建任务指定需求+绑定源，source_id 冗余保留',
+      'CollectExecutor 执行上下文改读任务绑定与四层合并配置；多轮排空天然按任务隔离',
+      '结果表按源分表（table_key = source_key[__原 tableKey]），复用 V11 多结果表建表与映射机制',
+      '水位 watermark_store、去重 scope、质量评分按源独立；单源失败不影响其他源',
+      'timeline 冲突检测按绑定源；同源并发任务接入连接级分布式限流（rate_limit/min_interval 真正生效）',
+      '告警/Webhook/执行日志/审计/监控看板带源标识；AI 工具按绑定源查询 schema 与试运行'
+    ],
+    deps: ['demand-multi-source', 'exec-log', 'schedule-timeline', 'concurrency'],
+    route: '/jobs',
+    api: 'POST /api/v1/jobs（指定 demandSourceId） · GET /api/v1/jobs/{id}/logs',
+    acceptance: '同一需求绑定 2+ 数据源后各源任务独立成功/失败/重试/水位/告警，结果分表且映射不串；同需求不同源任务不误报冲突，同源并发受限流约束；存量单源需求行为不回退'
   },
   {
     key: 'rate-limit',
@@ -833,15 +1044,22 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     key: 'template-market',
-    name: '采集模板市场',
+    name: '采集模板与行业方案市场',
     moduleKey: 'M7',
-    stageKey: 'FUTURE',
+    stageKey: 'M9',
     status: 'planned',
     fr: 'FR-12',
     progress: 0,
-    desc: '沉淀常用数据源采集模板，一键实例化为需求与任务。',
-    points: ['模板上架与版本', '一键实例化', '模板使用度量'],
-    deps: ['dual-view']
+    desc: '沉淀常用采集模板与行业/场景方案包（连接注释 + 需求模板 + 脚本/映射草稿 + 质量规则 + 数据服务），版本与兼容性声明；一键安装到指定环境/租户并生成草稿，人工确认后生效，与 AI 能力目录互通。',
+    points: [
+      '模板/方案包上架审核、版本与兼容性声明',
+      '一键安装到环境/租户并生成需求/映射/任务草稿（不直接发布执行）',
+      '安装/升级/卸载可回滚，使用度量与评分',
+      '配置包不携带明文凭据，凭据仅引用 credentialId 或导入时人工补录',
+      '与 ai-capability-ecosystem 能力目录互通'
+    ],
+    deps: ['dual-view', 'source-type-registry', 'credential-vault', 'approval'],
+    acceptance: '模板安装只生成草稿不直接生效；升级/卸载可回滚；无明文凭据'
   },
   {
     key: 'automation-orchestration',
@@ -1045,6 +1263,78 @@ export const CAPABILITIES: Capability[] = [
     acceptance: '对话用量可控可审计，会话可治理且断线可恢复'
   },
   {
+    key: 'ai-capability-hub',
+    name: 'AI 能力编排入口与动态工具目录',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: 'agent-service 固定为 AI 编排与交互入口；平台维护统一动态工具目录（内置工具 + 沙箱执行 + 检索 + MCP 外部工具），风险等级与按角色/技能的工具白名单由平台服务端强制，长任务统一异步协议。',
+    points: [
+      '平台工具目录接口：名称、JSON Schema、label、风险等级（普通/高危）、是否需确认、按角色/技能白名单',
+      'agent-service 从静态 registry 改为内置 + 动态目录合并，服务端强校验白名单与确认策略',
+      '长任务统一 submit → status → result artifact 异步协议与进度事件，不占对话工具同步超时',
+      'agent-service 不加载第三方代码、不持凭据、不直连外部或数据库'
+    ],
+    deps: ['ai-assistant', 'sandbox-service', 'source-type-registry'],
+    acceptance: '新增执行/检索/编码能力仅通过平台工具目录接入；越权或未授权工具调用 100% 被服务端拦截并审计'
+  },
+  {
+    key: 'ai-mcp-skill-gateway',
+    name: '平台 MCP 网关与第三方技能注册表',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '在 sdp-back 建设 MCP 网关与第三方技能注册表：MCP Server/技能安装须管理员审批、版本与哈希锁定并可扫描停用；外部工具默认按高危确认，凭据由平台托管；提示词+工具白名单型技能优先，含可执行代码的技能一律进沙箱。',
+    points: [
+      'MCP Server 注册表（地址/鉴权/启用工具/风险等级/超时/限流）与统一执行代理',
+      '外部工具描述与返回结果视为不可信输入，截断、脱敏并防提示词注入',
+      '第三方技能注册表：版本/哈希锁定、审批安装、灰度启用与一键停用',
+      '含可执行代码的技能与第三方依赖一律进沙箱，平台不直接执行'
+    ],
+    deps: ['ai-capability-hub'],
+    acceptance: '未审批或超范围的 MCP/技能不可用；凭据不落入 agent-service 或模型；工具越权与注入用例全部拦截'
+  },
+  {
+    key: 'ai-result-ingest',
+    name: 'AI 与沙箱结果受控落库',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '定义统一结果包（schema + 结构化 rows + artifact 引用 + 水位提示）与平台唯一受控入库入口 IngestService，复用 CollectExecutor 映射/去重/质量/加密/水位/审计约束链，AI 与沙箱不直连业务库或结果表。',
+    points: [
+      '结果包契约：schema、行数/大小限制、artifact sha256/TTL、预览行脱敏',
+      '抽取公共 IngestPipeline：FieldMappingEngine → DedupService → QualityChecker → MaskingService 加密 → ResultTableService/ResultRepository 500 行分片 → 水位/元数据 touch → Webhook',
+      '来源标注 exec_type=ai_generated，幂等键 traceId + artifact sha256，重复提交不重复写入',
+      '入库前校验用户归属、需求生效与映射完整性；异常行标记 row_status，临时产物入库后按 TTL 回收'
+    ],
+    deps: ['ai-capability-hub', 'sandbox-task-protocol', 'mapping-complete', 'dedup', 'quality-score', 'classify-level', 'watermark'],
+    acceptance: '任何 AI/沙箱产出只能经 IngestService 写入结果表；字段白名单、类型校验、去重、质量评分、机密字段加密、水位单调与审计全链路生效，无旁路'
+  },
+  {
+    key: 'ai-external-connectors',
+    name: '外部数据连接器与 AI 只读检索',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/07',
+    progress: 0,
+    desc: '扩展检索与外部数据连接：内置知识、网页/浏览器检索与外部数据源连接器统一以只读工具接入平台；凭据托管、域名/数据源白名单、限量脱敏与用途/出境约束沿用平台合规。',
+    points: [
+      '外部连接器（SaaS/消息/对象存储/第三方 MCP 数据源）按数据源类型注册表扩展',
+      'AI 只读连接器工具：凭据托管、限时限行、参数化防注入、返回前脱敏',
+      '检索结果可溯源；需要持久化时转结果包走 IngestService',
+      '对外连接受白名单、Robots 与用途/共享/出境约束'
+    ],
+    deps: ['ai-capability-hub', 'source-type-registry', 'sandbox-network'],
+    acceptance: '检索结果可溯源且限量脱敏；对外连接均经白名单与凭据托管，无明文凭据外泄'
+  },
+  {
     key: 'ai-script-studio',
     name: 'AI 脚本开发工作台',
     moduleKey: 'AI',
@@ -1147,10 +1437,29 @@ export const CAPABILITIES: Capability[] = [
       '端到端编排状态机（解析→配置/脚本→测试→审批→发布→监控→复盘）',
       '按 source_type 路由专精 Agent 与 RAG 知识增强',
       '失败自动降级/回滚与人工接管机制',
+      '执行/检索/编码能力经平台动态工具目录按风险分级接入，结果只经受控入库入口落表',
       '采集成功率、耗时与 Token 成本看板'
     ],
     deps: ['ai-automation-copilot', 'automation-orchestration', 'ai-script-sandbox', 'ai-chat-governance'],
     acceptance: '全流程可审计、可中断、可回滚；审批与沙箱红线不放宽'
+  },
+  {
+    key: 'ai-capability-ecosystem',
+    name: '受控能力生态（技能/MCP/连接器）',
+    moduleKey: 'AI',
+    stageKey: 'FUTURE',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '在审批、沙箱、动态工具目录与受控落库成熟后，开放受治理的第三方技能/MCP/外部连接器生态：上架审核、签名与版本锁定、按租户/角色订阅与配额、灰度启用与一键停用，与采集模板市场和数据资产目录联动。',
+    points: [
+      '第三方技能/MCP/连接器上架审核、签名、版本锁定与扫描',
+      '按租户/角色订阅与配额、灰度启用与一键停用',
+      '与采集模板市场、数据资产目录联动形成能力目录',
+      '所有能力执行与产出继续受沙箱、确认与受控入库约束'
+    ],
+    deps: ['ai-mcp-skill-gateway', 'ai-result-ingest', 'template-market'],
+    acceptance: '任何第三方能力上架须审核与沙箱验证；按需启用、可审计可回滚'
   },
 
   // ===== 沙箱执行器 =====
@@ -1176,7 +1485,7 @@ export const CAPABILITIES: Capability[] = [
     fr: 'FR-12',
     progress: 0,
     desc: '沙箱出网仅允许数据源白名单，配合 NetworkPolicy/iptables 兜底。',
-    points: ['出网白名单', 'NetworkPolicy/iptables', '违规访问告警'],
+    points: ['出网白名单', 'NetworkPolicy/iptables', '违规访问告警', '内网/元数据地址（SSRF）拦截与浏览器抓取 Robots 校验（规划）'],
     deps: ['sandbox-runtime'],
     acceptance: '白名单外访问 100% 被拒绝并告警'
   },
@@ -1188,13 +1497,15 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-12',
     progress: 0,
-    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合。',
+    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合；同时作为执行/检索/编码能力扩展的统一运行底座，只产出结果包、不直连业务库或结果表；支持接入层多副本 + Worker 池水平扩展的多实例集群部署。',
     points: [
       '独立服务接入与平台受控工具/服务令牌通信（不直连业务库）',
       'Python/Node 双运行时、CPU/内存/时长/磁盘限额与产物回收',
       '出网白名单 + NetworkPolicy/iptables 兜底与违规告警',
       '异步任务队列、状态回调、幂等重试与演练/生产环境隔离',
-      '联动 AI_SCRIPT 审批后执行、自动化编排与数据源类型注册表'
+      '联动 AI_SCRIPT 审批后执行、自动化编排与数据源类型注册表',
+      '通用任务协议与结果包输出，落库统一交平台受控入库入口（IngestService）',
+      '无状态接入层多副本 + 按运行时/能力分池的 Worker 池，支持水平扩缩容、滚动升级与优雅排空'
     ],
     deps: ['sandbox-runtime', 'sandbox-network', 'sandbox-dependency-policy'],
     acceptance: '沙箱逃逸与白名单外访问全部拦截；独立服务不可用不影响采集主链路'
@@ -1225,15 +1536,89 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-07/12',
     progress: 0,
-    desc: '自动化任务运行时按数据源与任务签发短期凭据/令牌，只读注入沙箱环境，脚本、模型与日志均不接触明文凭据，任务结束即回收。',
+    desc: '自动化任务运行时按数据源与任务签发短期凭据/令牌，只读注入沙箱环境，脚本、模型与日志均不接触明文凭据，任务结束即回收；平台数据源凭证中心（credential-vault）为统一出站凭证事实源，沙箱按 credentialId 签发不接触原始密文。',
     points: [
       '任务级短期凭据/令牌签发与最小权限授予',
       '环境变量或只读文件注入，日志自动脱敏',
       '运行结束/超时/失败即时回收与轮换',
-      '与凭据安全表单及 source_type 注册表联动'
+      '与数据源凭证中心（credential-vault）及 source_type 注册表联动，按 credentialId 签发短期只读凭据'
     ],
-    deps: ['sandbox-runtime', 'sandbox-network', 'source-type-registry'],
+    deps: ['sandbox-runtime', 'sandbox-network', 'source-type-registry', 'credential-vault'],
     acceptance: '脚本与日志中无明文凭据；凭据仅任务期内有效'
+  },
+  {
+    key: 'sandbox-task-protocol',
+    name: '沙箱任务协议与结果产物区',
+    moduleKey: 'SB',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '沙箱服务统一异步任务协议（submit → status → result artifact）与标准化结果包输出；大结果写对象存储临时区并带 sha256/TTL，小结果限量预览返回；不直连业务库/结果库，入库统一交平台 IngestService。',
+    points: [
+      'submit/status/cancel/result 异步协议：回调或轮询 + 幂等 + 超时 + 取消',
+      '结果包（Result Envelope）：schema、rowCount、artifact 引用、previewRows、watermarkHint',
+      '对象存储临时产物区、按 TTL 回收与入库后清理',
+      '执行阶段与 artifact hash/行数写入 trace 与审计'
+    ],
+    deps: ['sandbox-runtime', 'sandbox-service'],
+    acceptance: '长任务可追踪、可取消、可幂等重试；沙箱产物不直接写入任何业务/结果表'
+  },
+  {
+    key: 'sandbox-cluster',
+    name: '沙箱集群化与多实例弹性',
+    moduleKey: 'SB',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '沙箱按无状态接入层（多副本）+ 可水平扩展 Worker 池 + 共享存储 + 持久任务状态部署；按 python/node/browser 能力分池独立伸缩，节点不保留本地会话或产物，支持滚动升级与优雅排空。',
+    points: [
+      '接入层与执行层分离：任务提交/查询/取消/回调接口无状态可多副本',
+      '按运行时分池（python/node/browser），独立镜像、资源规格与配额，各池可独立扩缩容',
+      '任务状态落共享存储（DB/Redis）、产物落 MinIO 临时区，Worker 不落本地盘',
+      'K8s Deployment/HPA 或 Compose scale/多主机部署；滚动升级先停领新任务再优雅排空',
+      '每任务独立容器/会话隔离，节点间通信与队列访问走服务令牌/内网隔离'
+    ],
+    deps: ['sandbox-service', 'sandbox-runtime'],
+    acceptance: '多实例水平扩展时任务不丢不重；节点重启/滚动升级期间在途任务可恢复或重派；沙箱不可用不影响采集主链路'
+  },
+  {
+    key: 'sandbox-scheduler',
+    name: '分布式任务调度与租约恢复',
+    moduleKey: 'SB',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '沙箱任务经分布式队列调度：按能力标签路由、优先级与公平调度、租约心跳与宕机重派（at-least-once）、跨节点幂等、分布式并发配额与目标源限流、死信告警及跨节点 trace 聚合。',
+    points: [
+      '任务队列（RabbitMQ/专用队列）承接提交/重试/死信，带 task_id、trace_id、优先级与租户/用户配额',
+      '能力标签路由到对应 Worker 池；调试/演练/生产隔离队列与优先级，队列水位触发背压',
+      'Worker 领取任务获取 TTL 租约并周期心跳，超时/宕机租约过期后由其他节点重派',
+      '结果幂等键 task_id + attempt + artifact.sha256，重复提交/重派不重复落库；超最大重试进死信并告警',
+      '全局/租户/用户/单任务并发配额与分布式信号量（Redis）；对同一目标域名/数据源分布式限速；取消/超时 watchdog 跨节点传播'
+    ],
+    deps: ['sandbox-service', 'sandbox-task-protocol', 'sandbox-network'],
+    acceptance: '节点宕机后任务可被其他节点恢复且不重复落库；并发/限流在多实例下仍严格生效；跨节点可按 task_id/trace_id 追溯'
+  },
+  {
+    key: 'sandbox-browser',
+    name: '浏览器驱动与受控网页检索',
+    moduleKey: 'SB',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '在沙箱独立服务中提供 Playwright/Chromium 浏览器执行能力（独立镜像、独立浏览器池与资源限额），以受控工具形式接入；域名白名单、SSRF/内网防护、Robots 校验、页面内容视为不可信输入，截图/提取结果脱敏留存并可转结果包入库。',
+    points: [
+      '独立浏览器镜像与容器隔离（CPU/内存/时长/会话上限），浏览器池独立扩缩容',
+      '域名白名单 + 内网/元数据地址拦截 + Robots 校验',
+      '页面内容/下载物按不可信输入处理，防提示词注入与超限',
+      '提取结果结构化摘要回传，持久化需转结果包走受控入库'
+    ],
+    deps: ['sandbox-task-protocol', 'sandbox-cluster', 'sandbox-network', 'sandbox-credential-vault'],
+    acceptance: '白名单外/内网访问全部拦截；浏览器产物不直接落库且可审计'
   },
 
   // ===== 远期演进 =====
@@ -1241,13 +1626,20 @@ export const CAPABILITIES: Capability[] = [
     key: 'kafka-stream',
     name: 'Kafka 消息化流出',
     moduleKey: 'M6',
-    stageKey: 'FUTURE',
+    stageKey: 'M12',
     status: 'planned',
-    fr: 'PRD 11.2',
+    fr: 'FR-06',
     progress: 0,
-    desc: '结果以事件流方式推送给下游，替代轮询拉取。',
-    points: ['Topic 规划与分区', '至少一次投递', '消费位点监控'],
-    deps: ['openapi-auth']
+    desc: '结果变更以事件流方式推送给下游（替代轮询拉取）：按租户/订阅/数据类型分 Topic 与分区，至少一次投递、有序、位点监控与重放，受订阅授权与数据范围约束。',
+    points: [
+      'Topic/分区规划（租户/订阅/数据类型）与保留策略',
+      '至少一次投递、断点续读、位点监控与重放',
+      '订阅授权与数据范围/脱敏投影校验，越权主题不可消费',
+      '积压/延迟指标与告警联动'
+    ],
+    deps: ['openapi-auth', 'data-subscription', 'result-sink', 'ingest-buffer'],
+    api: 'GET /api/v1/streams/topics · GET /api/v1/streams/consumer-offsets',
+    acceptance: '下游可订阅并断点续读；越权主题不可消费；位点与积压可监控'
   },
   {
     key: 'cdc',
@@ -1265,37 +1657,1079 @@ export const CAPABILITIES: Capability[] = [
     key: 'asset-catalog',
     name: '数据资产目录',
     moduleKey: 'M4',
-    stageKey: 'FUTURE',
+    stageKey: 'M12',
     status: 'planned',
-    fr: 'PRD 11.3',
+    fr: 'FR-09',
     progress: 0,
-    desc: '以结果表为资产单元编目，支撑检索、申请与服务化。',
-    points: ['资产编目与检索', '资产申请流程', '服务化接口'],
-    deps: ['lineage']
+    desc: '以逻辑结果表/湖表为资产单元编目，挂接语义层、血缘、质量与分级，支撑检索、申请、服务化、资产健康评分与租户可见范围。',
+    points: [
+      '资产编目与全文/语义检索，挂接语义层/血缘/质量/分级',
+      '资产申请与授权联动（审批/订阅）',
+      '服务化接口与资产健康评分',
+      '租户可见范围，租户仅见授权资产'
+    ],
+    deps: ['lineage', 'lakehouse', 'semantic-layer'],
+    api: 'GET /api/v1/assets · POST /api/v1/assets/{id}/apply',
+    acceptance: '资产可检索、可申请、可追溯血缘；租户仅见授权资产'
   },
   {
     key: 'multi-tenant',
     name: '多租户精细授权',
     moduleKey: 'M3',
-    stageKey: 'FUTURE',
+    stageKey: 'M11',
     status: 'planned',
-    fr: 'PRD 11.3',
+    fr: 'FR-04',
     progress: 0,
-    desc: '租户隔离与配额，支持多部门独立运营同一平台。',
-    points: ['租户维度隔离', '资源配额', '跨租户共享审批'],
-    deps: ['data-perm', 'sso']
+    desc: '租户维度全链路隔离与配额，支持多部门/多租户独立运营同一平台与跨租户共享审批：业务元数据、结果、缓存、消息、密钥与审计均带 tenant_id。',
+    points: [
+      '租户维度隔离（元数据/结果/缓存/消息/KMS 密钥/审计）',
+      '资源配额与限流，租户分级（池化/专属单元）',
+      '跨租户共享审批与留痕',
+      '存量数据按默认租户回填，跨租户访问 0 放行'
+    ],
+    deps: ['data-perm', 'sso', 'metering-billing'],
+    api: 'GET/POST /api/v1/tenants · 租户上下文由 JWT 声明与请求头校验',
+    acceptance: '平台全部业务表与结果表带 tenant_id 且查询默认带租户条件；跨租户共享须审批留痕；存量数据按默认租户回填'
   },
   {
     key: 'lakehouse',
     name: '湖仓一体与隐私计算',
     moduleKey: 'BASE',
-    stageKey: 'FUTURE',
+    stageKey: 'M12',
     status: 'planned',
     fr: 'PRD 11.4',
     progress: 0,
-    desc: '面向大规模数据沉淀的湖仓形态与隐私计算能力，属长期架构演进。',
-    points: ['湖仓存储分层', '隐私计算对接', '资源池化'],
-    deps: ['cdc', 'asset-catalog']
+    desc: '基于对象存储（S3/MinIO 兼容）+ 开放表格式（Iceberg/Paimon）的统一湖仓：长期保留全部历史结果、冷热统一查询、分区/列统计/压缩与快照时间旅行；隐私计算预留。',
+    points: [
+      '开放表格式与对象存储，长期保留千亿历史结果',
+      '分区裁剪/列统计/压缩，冷热统一查询无需恢复等待',
+      '快照与时间旅行，支持重算与回溯',
+      '隐私计算预留；湖仓故障不影响热链路与采集'
+    ],
+    deps: ['result-shared-table', 'ingest-buffer', 'base-minio'],
+    api: 'GET /api/v1/lakehouse/tables',
+    acceptance: '10^11 行长期保留可查；冷热统一查询无需恢复等待；对象存储/湖仓故障不影响热链路'
+  },
+
+  // ===== 迭代六 M6：数据消费与运营闭环（Phase2.7）=====
+  {
+    key: 'data-service-publish',
+    name: '数据服务发布与查询端点',
+    moduleKey: 'M6',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '将结果表发布为受控查询服务：字段/筛选/排序白名单、分页与最大行数、QPS/日配额、JSON/CSV 返回；版本化发布/下线/变更走审批，复用行级数据范围、字段级脱敏与机密字段默认遮蔽。',
+    points: [
+      '发布向导：选表/字段白名单/筛选与排序白名单/返回格式/配额',
+      'draft → 待审批 → 已发布 → 已下线 版本化管理，发布/下线/变更走审批并留痕',
+      '调用鉴权复用开放 API 签名与配额，文档/调试复用接口文档门户',
+      '机密字段默认全员遮蔽且不可通过服务参数绕过，调用全量审计可按调用方与 trace_id 检索'
+    ],
+    deps: ['result-query', 'data-perm', 'openapi-auth', 'approval'],
+    api: 'GET/POST /api/v1/data-services · POST /api/v1/data-services/{id}/submit|publish|offline · POST /data-service/v1/{serviceKey}/query',
+    acceptance: '未授权字段/行不可见，机密字段不明文返回；超配额被限流；下线后旧链接立即失效；调用可审计'
+  },
+  {
+    key: 'data-subscription',
+    name: '数据订阅与授权',
+    moduleKey: 'M6',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '下游按结果表或数据服务提交订阅申请（用途、期限、字段范围、消费方式），审批通过后签发只读订阅令牌，支持续期、吊销与到期自动失效，并统计订阅用量。',
+    points: [
+      '订阅申请：用途/期限/字段范围/消费方式（API/导出/推送）',
+      '审批通过签发只读订阅令牌（哈希存储），到期自动失效与续期/吊销',
+      '订阅范围校验与越权拦截，续期/吊销/访问全留审计',
+      '我的订阅 / 订阅审批 / 订阅方管理与用量统计'
+    ],
+    deps: ['data-service-publish', 'openapi-auth', 'approval'],
+    api: 'GET/POST /api/v1/subscriptions · POST /api/v1/subscriptions/{id}/approve|reject|renew|revoke · GET /api/v1/subscriptions/usage',
+    acceptance: '到期/吊销后访问立即失效；超字段范围或超用途被拒并留审计；续期/吊销全留痕'
+  },
+  {
+    key: 'result-sink',
+    name: '结果 Sink 与反向同步',
+    moduleKey: 'M6',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '把结果表/批次变更同步到外部目标（数仓、BI、业务库、对象存储、第三方 API）：配置映射、批量/增量、幂等键、失败重试退避、死信与人工补偿；写方向连接复用类型注册表与凭证中心。',
+    points: [
+      'Sink 配置：目标类型/连接/凭证引用/字段映射/批量与增量模式',
+      '批次投递幂等键与断点续传，失败退避重试与人工补偿',
+      '投递记录与指标可查；Sink 不可用不影响入库主链路与质量结果',
+      '写方向连接复用 source-type-registry 与 credential-vault，不落明文凭据'
+    ],
+    deps: ['credential-vault', 'source-type-registry', 'webhook'],
+    api: 'GET/POST /api/v1/result-sinks · POST /api/v1/result-sinks/{id}/test|retry · GET /api/v1/result-sinks/deliveries',
+    acceptance: '断点续传与幂等键保证不重复投递；失败可重试/人工补偿；不影响入库主链路'
+  },
+  {
+    key: 'semantic-layer',
+    name: '语义层与指标口径',
+    moduleKey: 'M4',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '在结果表上维护业务语义模型：维度、指标（聚合口径/公式）、业务描述、字典引用与指标可见范围，版本化并审核；供数据服务、对账与自然语言查询共用同一口径。',
+    points: [
+      '语义模型：维度、指标口径/公式、单位、可见范围',
+      '版本化与审核发布，变更留痕',
+      '数据服务与 ai-data-qa 共用同一语义定义，避免各处重复写 SQL 与口径不一致',
+      '指标可关联数据标准字典（迭代八）'
+    ],
+    deps: ['result-table-1to1', 'field-mapping'],
+    api: 'GET/POST /api/v1/semantic-models · POST /api/v1/semantic-models/{id}/publish',
+    acceptance: '指标口径可版本化与审核；数据服务与自然语言查询口径一致'
+  },
+  {
+    key: 'ai-data-qa',
+    name: '自然语言查询结果表',
+    moduleKey: 'AI',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '在 AI 工作台/角色技能中新增“问数据”：自然语言转基于语义层的只读查询计划，校验表/字段/权限/脱敏后受限执行，返回表格/图表与 SQL 解释；只读、限量、限时并全量审计。',
+    points: [
+      '自然语言 → 语义层 → 只读查询计划，展示 SQL 解释与依据',
+      '表/字段/行级权限与脱敏在服务端强制执行，机密字段不明文返回',
+      '作为 ai-capability-hub 工具接入，复用用户身份签名透传与 maskForAgent',
+      '只读、行数/耗时上限，越权与 SQL/提示词注入用例纳入 ai-eval 评测集'
+    ],
+    deps: ['semantic-layer', 'ai-assistant', 'ai-capability-hub', 'data-perm'],
+    route: '/ai',
+    api: 'POST /api/v1/agent/data-qa',
+    acceptance: '越权字段/行、SQL 注入与提示词注入全部拦截；生成查询可追溯到语义模型；结果与人工查询一致'
+  },
+  {
+    key: 'data-reconciliation',
+    name: '跨源对账',
+    moduleKey: 'M4',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '定义对账任务（源 A vs 源 B / 结果表 vs 源系统），支持主键/指标/容差、抽样或全量与调度执行；输出差异汇总、差异率与可定位到主键/字段的差异明细，超阈值告警并可生成补采或修复草稿。',
+    points: [
+      '对账任务：左右对象、匹配主键、指标、容差、抽样/全量与调度',
+      '运行记录与差异趋势，差异明细定位到主键与字段',
+      '失败/超阈值告警，可生成补采或修复草稿（人工确认后执行）',
+      '结果可复算，支持接入结果表/数据服务/源系统'
+    ],
+    deps: ['result-query', 'watermark', 'quality-score', 'exec-log'],
+    api: 'GET/POST /api/v1/reconciliations · POST /api/v1/reconciliations/{id}/run · GET /api/v1/reconciliations/{id}/runs',
+    acceptance: '差异可定位到主键与字段；容差可配置；对账结果可复算并与告警联动'
+  },
+  {
+    key: 'consumption-insight',
+    name: '采集价值与消费度量',
+    moduleKey: 'M5',
+    stageKey: 'M6',
+    status: 'planned',
+    fr: 'FR-10',
+    progress: 0,
+    desc: '统计结果表/数据服务/订阅/导出/API 调用的使用度，识别高频资产与闲置需求，输出采集量、存储与调用成本及需求 ROI 参考，支撑需求优先级与资源回收建议。',
+    points: [
+      '按需求/数据源/角色统计使用度（查询、导出、API 调用、订阅）',
+      '高频资产与闲置需求识别，资源回收建议仅建议不自动删除',
+      '采集量/存储/调用成本与消耗趋势',
+      '工作台新增“数据价值”看板'
+    ],
+    deps: ['trace', 'audit-log', 'openapi-auth'],
+    api: 'GET /api/v1/insights/consumption · GET /api/v1/dashboard/value',
+    acceptance: '按需求/数据源/角色可查看使用度；闲置建议有数据依据且不自动删除'
+  },
+
+  // ===== 迭代七 M7：采集规模化与运行可靠性（Phase2.7）=====
+  {
+    key: 'trigger-center',
+    name: '统一触发中心',
+    moduleKey: 'M8',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-03',
+    progress: 0,
+    desc: '在 Cron/手动/DAG/需求生效之外补齐文件到达、MQ/Kafka 消息、HTTP API 与 Webhook 回调触发；统一幂等键、优先级、触发审计与来源追溯，触发后仍走既有审批/映射/限流/暂停校验。',
+    points: [
+      '触发器类型：Cron、手动、DAG 上游完成、需求生效、文件到达、MQ/Kafka 消息、HTTP API、Webhook 回调',
+      '触发幂等键去重与时间窗，重复触发不重复执行',
+      '触发器启停、灰度与签名校验，拒绝原因可追溯',
+      '与 automation-orchestration 触发器规划统一'
+    ],
+    deps: ['cron-quartz', 'dag-orchestration', 'manual-run', 'automation-orchestration'],
+    api: 'GET/POST /api/v1/triggers · POST /api/v1/triggers/{key}/fire · POST /api/v1/triggers/{key}/pause|resume',
+    acceptance: '重复触发按幂等键去重；触发来源与拒绝原因可追溯；停用后不再触发'
+  },
+  {
+    key: 'backfill-replay',
+    name: '回填、重跑与重放',
+    moduleKey: 'M8',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-03',
+    progress: 0,
+    desc: '支持时间区间、业务主键集合与失败批次三种回填模式：自动拆片、限并发限速、独立回填水位或指定时间窗（不回退正式水位），失败批次一键重放，进度与差异明细可查。',
+    points: [
+      '回填模式：时间区间 / 业务主键集合 / 失败批次重放',
+      '自动分片 + 并发与速率上限，可暂停/恢复/取消',
+      '独立回填水位或指定时间窗，不破坏正式水位单调性',
+      '复用去重与幂等保证不重复落库；失败分片可单独重跑'
+    ],
+    deps: ['watermark', 'job-multi-source', 'retry-policy', 'exec-log'],
+    api: 'GET/POST /api/v1/backfills · POST /api/v1/backfills/{id}/pause|resume|cancel · POST /api/v1/jobs/{id}/replay',
+    acceptance: '回填/重放不损坏增量水位、不产生重复行；大批量回填限速可控；失败分片可重跑'
+  },
+  {
+    key: 'executor-scaling',
+    name: '执行器水平扩展与任务分片',
+    moduleKey: 'M8',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-03',
+    progress: 0,
+    desc: '主采集执行器多实例消费（消费组/租约/分区键）、任务级优先级队列、死信中心与人工重投、队列水位与背压监控；分布式锁/幂等扩展至多实例。',
+    points: [
+      '执行器多实例消费：消费组/租约/分区键，同任务不重复执行',
+      '任务级优先级队列与背压（队列水位触发限流/拒绝）',
+      '死信消息集中管理、失败原因与人工重投（幂等）',
+      '执行器实例心跳与状态监控、节点宕机任务恢复/重派'
+    ],
+    deps: ['base-mq', 'concurrency', 'exec-log'],
+    api: 'GET /api/v1/ops/workers · GET /api/v1/ops/dlq · POST /api/v1/ops/dlq/{id}/replay',
+    acceptance: '多实例下同一任务不重复执行；节点宕机任务可恢复或重派；优先级队列生效；死信可重投且审计'
+  },
+  {
+    key: 'sla-priority',
+    name: 'SLA 与优先级调度',
+    moduleKey: 'M8',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-03',
+    progress: 0,
+    desc: '需求/任务配置数据时效 SLA（如每日 08:00 前完成）、优先级（P0~P2）、截止时间与超时策略；调度器按优先级与截止时间排序，SLA 风险提前预警并统计达成率。',
+    points: [
+      '需求/任务级 SLA 目标时间、时区、优先级与预警提前量',
+      '调度排序综合优先级与截止时间，SLA 临近提前预警',
+      'SLA 达成率看板与未达成记录',
+      '与值班升级/通知中心联动'
+    ],
+    deps: ['cron-quartz', 'schedule-timeline', 'alert-center'],
+    api: 'GET/PUT /api/v1/sla/demands/{id} · GET /api/v1/sla/overview',
+    acceptance: '高优先级/SLA 临近任务先执行；SLA 未达成或将超时预警并记录；达成率可统计'
+  },
+  {
+    key: 'ops-kill-switch',
+    name: '全局止血与降级开关',
+    moduleKey: 'M8',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-10',
+    progress: 0,
+    desc: '一键暂停某数据源/某数据源类型/某队列/全部调度，支持维护窗口与计划停采；集中管理 AI/沙箱/MQ/MinIO/通知渠道降级开关并提示影响面；恢复需二次确认，操作全审计。',
+    points: [
+      '暂停粒度：数据源 / 数据源类型 / 队列 / 全部调度，在途任务策略（等待/取消）',
+      '维护窗口与计划停采（按数据源/时间段）',
+      '降级开关集中管理与影响面提示，恢复二次确认',
+      '暂停/恢复/降级全审计并可追溯到操作人'
+    ],
+    deps: ['cron-quartz', 'manual-run', 'concurrency'],
+    api: 'GET/PUT /api/v1/ops/switches · POST /api/v1/ops/pause|resume · GET/POST /api/v1/ops/maintenance-windows',
+    acceptance: '暂停期间不触发新执行；在途任务策略生效；所有操作审计可追溯'
+  },
+  {
+    key: 'alert-escalation',
+    name: '值班表与告警升级',
+    moduleKey: 'M5',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-10',
+    progress: 0,
+    desc: '按团队维护值班表；告警未确认按升级链（间隔升级到上级/值班负责人/强提醒）触达，与既有认领、静默窗口、收敛规则和多渠道通知联动，升级与确认全留痕。',
+    points: [
+      '团队值班表与轮值',
+      '告警升级链：未确认按间隔逐级升级，已确认/关闭不重复升级',
+      '与静默窗口、收敛规则、多渠道通知优先级明确',
+      '升级/确认/关闭全程留痕'
+    ],
+    deps: ['alert-channel', 'alert-center'],
+    api: 'GET/POST /api/v1/oncall/schedules · GET/POST /api/v1/alerts/escalations',
+    acceptance: '未确认告警按升级链触达；已确认/关闭不重复升级；升级路径可追溯'
+  },
+  {
+    key: 'notify-hub',
+    name: '通知模板与用户偏好中心',
+    moduleKey: 'M5',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-10',
+    progress: 0,
+    desc: '统一通知模板（邮件/IM/Webhook/站内）与变量渲染，用户/角色订阅偏好与免打扰，通知渠道健康与送达率看板，支持 IM 卡片交互（审批、认领、确认执行/回填）。',
+    points: [
+      '通知模板管理：渠道/场景/标题正文模板/版本',
+      '用户/角色订阅偏好与免打扰（与规则静默窗口明确优先级）',
+      '通知渠道健康与送达率看板',
+      'IM 卡片交互：审批/认领/确认执行/确认回填'
+    ],
+    deps: ['alert-channel', 'webhook'],
+    api: 'GET/POST /api/v1/notify/templates · GET/PUT /api/v1/notify/preferences · GET /api/v1/notify/health',
+    acceptance: '偏好生效且与静默/升级优先级有明确规则；模板版本化不改写历史通知'
+  },
+  {
+    key: 'observe-otel',
+    name: '外部可观测接入',
+    moduleKey: 'BASE',
+    stageKey: 'M7',
+    status: 'planned',
+    fr: 'FR-10',
+    progress: 0,
+    desc: '补齐 base-observe 外部接入能力：Micrometer/Prometheus 指标端点、OpenTelemetry Trace（任务/批次/工具调用/沙箱阶段）导出、JSON 日志带 trace_id、Grafana 示例大盘与告警规则，外部 traceId 与平台 trace 关联。',
+    points: [
+      'Prometheus 指标端点与核心业务指标（任务/批次/告警/队列/沙箱/Token）',
+      'OpenTelemetry Trace 导出，阶段与平台 trace 对齐',
+      'JSON 日志携带 trace_id 与关键业务字段',
+      'Grafana 示例大盘与告警规则模板，导出失败不影响主链路'
+    ],
+    deps: ['base-observe', 'trace'],
+    api: 'GET /actuator/prometheus',
+    acceptance: 'Prometheus 可采集核心指标并定位到 traceId；导出失败不影响主链路'
+  },
+
+  // ===== 迭代八 M8：治理智能与合规深化（Phase2.7）=====
+  {
+    key: 'sensitive-discovery',
+    name: '敏感数据自动发现',
+    moduleKey: 'M2',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-08',
+    progress: 0,
+    desc: '对数据源样例/结果表按字段类型、正则、关键字、字典与可选模型抽样识别敏感类型（手机号/身份证/银行卡/邮箱/地址/账号等），自动建议分级与脱敏规则，人工确认后生效；扫描任务可调度，报告可导出并忽略误报。',
+    points: [
+      '抽样识别：正则/关键字/字典/模型多策略与置信度',
+      '自动建议分级与脱敏规则，人工确认后写入 desensitize_rule / security_level',
+      '扫描任务调度、发现报告与误报忽略（记录依据）',
+      '报告与样例摘要不落明文、不越权'
+    ],
+    deps: ['classify-level', 'desensitize', 'source-probe'],
+    api: 'GET/POST /api/v1/compliance/discovery · POST /api/v1/compliance/discovery/{id}/run|confirm',
+    acceptance: '扫描不泄露明文；确认后分级/脱敏规则生效并审计；误报可忽略并记录依据'
+  },
+  {
+    key: 'quality-rule-dsl',
+    name: '质量规则 DSL 与异常检测',
+    moduleKey: 'M4',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '质量规则支持受控表达式/SQL 模板（只读、行数与超时限制、参数化），新增跨批次异常检测（同比/环比波动、新鲜度/延迟、完整性、唯一性）；规则版本化、试跑与影响评估，异常自动生成质量事件并可隔离批次。',
+    points: [
+      '规则 DSL：受控表达式 / 只读 SQL 模板，参数化与超时/行数限制',
+      '跨批次异常检测：同比/环比波动、新鲜度/延迟、完整性、唯一性',
+      '规则版本化、试跑与影响评估；阈值可调、误报可标记',
+      '越界触发告警/隔离，异常证据可追溯'
+    ],
+    deps: ['quality-board', 'quality-rule'],
+    api: 'GET/POST /api/v1/quality/rules · GET /api/v1/quality/anomalies',
+    acceptance: '规则可试跑与版本化；异常检测阈值可调、误报可标记；越界触发告警/隔离且有证据'
+  },
+  {
+    key: 'schema-drift-insight',
+    name: 'Schema 变更影响与映射修复建议',
+    moduleKey: 'M4',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '定时或执行前比对源 schema 指纹，识别新增/删除/类型变化；基于血缘列出受影响映射/结果表/数据服务/订阅/Sink，生成映射修复与需求变更申请草稿（人工确认后走审批）并自动告警。',
+    points: [
+      'Schema 快照与指纹比对：新增/删除/类型变化',
+      '基于 lineage 输出受影响对象（映射/结果表/数据服务/订阅/Sink）',
+      '生成映射修复与需求变更草稿，不自动生效',
+      '结构变更自动告警，忽略/确认留审计'
+    ],
+    deps: ['lineage', 'source-probe', 'mapping-complete'],
+    api: 'GET /api/v1/governance/schema-drift · POST /api/v1/governance/schema-drift/{id}/draft-fix',
+    acceptance: '结构变更可发现并定位受影响对象；修复草稿不自动生效；忽略/确认有审计'
+  },
+  {
+    key: 'data-standard',
+    name: '数据标准与字典',
+    moduleKey: 'M4',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '字段标准、数据字典/码表、单位与取值约束维护并版本化；字段映射、质量规则与语义层可引用标准，输出标准符合度评估，字典变更通知受影响对象。',
+    points: [
+      '字段标准与版本管理（类型、格式、取值范围、单位）',
+      '数据字典/码表维护与启停',
+      '映射/质量规则/语义指标引用标准，标准符合度评估',
+      '字典变更通知受影响对象并留审计'
+    ],
+    deps: ['field-mapping', 'quality-rule', 'semantic-layer'],
+    api: 'GET/POST /api/v1/governance/standards · GET/POST /api/v1/governance/dictionaries',
+    acceptance: '结果字段可关联标准；不符合标准能被质量规则检出；字典更新有审计与通知'
+  },
+  {
+    key: 'data-lifecycle',
+    name: '数据生命周期、归档与合规删除',
+    moduleKey: 'M1',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-02/08',
+    progress: 0,
+    desc: '结果表分区归档策略（冷数据转归档存储/压缩/降表）、保留期策略（按需求/分级/租户）、到期自动清理或审批删除；合规删除支持删除前导出验证与不可篡改凭证，归档联动对象存储。',
+    points: [
+      '保留期与归档策略：按需求/分级/租户，先归档后删除',
+      '到期自动清理或人工审批删除，删除前导出与校验',
+      '合规删除（需求归档连带、被遗忘权申请）留不可篡改凭证',
+      '清理不影响未到期数据与在线查询'
+    ],
+    deps: ['result-table-1to1', 'audit-log'],
+    api: 'GET/POST /api/v1/lifecycle/policies · POST /api/v1/lifecycle/deletions · GET /api/v1/lifecycle/archives',
+    acceptance: '到期数据按策略归档/删除且可追溯；删除经过审批与凭证留存；不影响未到期数据'
+  },
+  {
+    key: 'audit-integrity',
+    name: '审计防篡改与合规证据包',
+    moduleKey: 'M2',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-08',
+    progress: 0,
+    desc: '审计日志哈希链/签名校验，按批次生成证据包（导出/解密/删除/发布/回填等关键操作），可选外部 WORM/对象存储归档；提供校验接口与合规报告导出（按时间/对象/操作人）。',
+    points: [
+      '审计日志哈希链（prev_hash/entry_hash）与签名校验',
+      '关键操作证据包生成与离线校验',
+      '可选外部 WORM/对象存储归档',
+      '合规报告导出（按时间/对象/操作人），导出本身留审计'
+    ],
+    deps: ['audit-log'],
+    api: 'GET /api/v1/audits/verify · POST /api/v1/audits/evidence · GET /api/v1/audits/report',
+    acceptance: '任何篡改可被校验发现；证据包可离线校验；报告导出有审计且不泄露明文'
+  },
+  {
+    key: 'kms-key-rotation',
+    name: '外部 KMS 与密钥轮换',
+    moduleKey: 'M2',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-07/08',
+    progress: 0,
+    desc: '抽象 KeyProvider（本地 SDP_CRYPTO_KEY / 外部 KMS/Vault），信封加密（DEK 加密数据、KEK 由 KMS 管理），密钥版本化、轮换与后台重加密任务；兼容存量 ENC(...) 双读迁移，KMS 不可用按策略降级或阻断并告警。',
+    points: [
+      'KeyProvider 抽象与外部 KMS/Vault 对接',
+      '信封加密与密钥版本化、轮换、重加密任务（可续跑、进度可查）',
+      '兼容存量 ENC(...) 双读与渐进迁移',
+      'KMS 故障可观测并有处置路径，明文凭据仍零外泄'
+    ],
+    deps: ['credential-vault', 'classify-level'],
+    api: 'GET/POST /api/v1/system/crypto-keys · POST /api/v1/system/crypto-keys/{id}/rotate',
+    acceptance: '轮换期间旧数据可读、重加密可续跑；KMS 故障可观测；明文凭据零外泄'
+  },
+  {
+    key: 'crypto-sm-compat',
+    name: '国密与信创适配',
+    moduleKey: 'BASE',
+    stageKey: 'M8',
+    status: 'planned',
+    fr: 'FR-07/08',
+    progress: 0,
+    desc: '国密算法支持（SM2/SM3/SM4 可配置用于凭据加密、签名与摘要）；国产数据库（达梦/人大金仓等）方言与迁移脚本兼容、国产 OS/中间件/CPU 适配清单与验证脚本、离线安装包与部署文档。',
+    points: [
+      '国密 SM2/SM3/SM4 可配置加密/签名/摘要',
+      '国产数据库方言、迁移脚本与分页/DDL 兼容',
+      '国产 OS/中间件/CPU 适配清单与自检脚本',
+      '离线安装包与部署文档'
+    ],
+    deps: ['base-dualds', 'kms-key-rotation', 'base-deploy'],
+    api: 'GET /actuator/health',
+    acceptance: '信创环境跑通登录、需求→采集→入库→导出主链路与迁移；国密配置下存量数据可兼容解密或迁移'
+  },
+
+  // ===== 迭代九 M9：生态扩展与平台化（Phase2.7）=====
+  {
+    key: 'connector-plugin-sdk',
+    name: '连接器插件 SDK 与扩展包',
+    moduleKey: 'M2',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '在类型注册表上开放连接器插件 SPI：插件包声明连接 schema、能力（fetch/probe/sink）、配置模板与依赖，支持签名校验、版本锁定、启停、沙箱验证与审计；内置扩展 MQ、对象存储、NoSQL、GraphQL，并支持 OpenAPI 契约导入与接口变更检测。',
+    points: [
+      '插件 SPI：连接 schema / 能力声明（fetch/probe/sink）/ 配置模板 / 依赖',
+      '签名校验、版本锁定、启停、升级与沙箱验证，卸载升级全审计且不影响存量绑定',
+      '内置扩展 MQ（Kafka/RabbitMQ）、对象存储（S3/OSS/MinIO）、NoSQL、GraphQL',
+      'OpenAPI/Swagger 契约导入生成连接配置与接口变更检测'
+    ],
+    deps: ['source-type-registry', 'credential-vault'],
+    api: 'GET/POST /api/v1/connectors/plugins · POST /api/v1/connectors/plugins/{id}/enable|disable|upgrade',
+    acceptance: '新增连接器不改业务主流程；签名/版本校验失败拒绝加载；卸载与升级审计且不影响存量绑定'
+  },
+  {
+    key: 'edge-collector',
+    name: '边缘采集探针',
+    moduleKey: 'M2',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: 'FR-07/12',
+    progress: 0,
+    desc: '面向平台无法直达的内网数据源：轻量探针以一次性注册令牌 + 双向认证注册，平台受控下发任务（poll/长轮询），探针本地执行 DB/文件/API 适配并回传标准化结果包，复用沙箱任务协议与结果入库的幂等与约束链；不持有平台业务库凭据、不直连结果库。',
+    points: [
+      '一次性注册令牌 + 双向认证注册，探针心跳/健康/版本管理与吊销',
+      '平台受控下发任务（poll/长轮询 + 租约），探针本地适配 DB/文件/API',
+      '结果包复用 sandbox-task-protocol 与 ai-result-ingest 的唯一入库与幂等约束',
+      '探针失联/越权/篡改任务被拒并告警，吊销立即失效'
+    ],
+    deps: ['sandbox-task-protocol', 'ai-result-ingest', 'source-type-registry', 'credential-vault'],
+    api: 'GET/POST /api/v1/edge-probes · POST /api/v1/edge-probes/{id}/revoke · POST /api/v1/edge-probes/{id}/poll|result',
+    acceptance: '内网数据源可采集且结果只经平台入库；失联/越权/篡改被拒并告警；吊销立即失效'
+  },
+  {
+    key: 'dataops-config-as-code',
+    name: '配置即代码与环境发布',
+    moduleKey: 'BASE',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: '工程效能',
+    progress: 0,
+    desc: '需求/数据源/任务/映射/质量规则/数据服务导出为版本化配置包（YAML/JSON），CLI/API 做静态校验（映射完整性、审批状态、合规与迁移兼容），支持 Git 同步、环境间发布单、差异对比与回滚；配置包不含凭证明文。',
+    points: [
+      '导出/导入版本化配置包（YAML/JSON），内容哈希校验',
+      '静态校验：映射完整性、审批状态、合规与迁移兼容',
+      'Git 仓库同步、环境间发布单、差异对比与回滚',
+      '配置包仅引用 credentialId 或占位符，导入时人工补录/选择凭证'
+    ],
+    deps: ['demand-register', 'source-config-layers', 'base-cicd'],
+    api: 'POST /api/v1/config-packages/validate|import|export · GET/POST /api/v1/config-releases',
+    acceptance: '导出包无明文凭据；校验拦截缺映射/越权引用；发布失败可回滚且审计'
+  },
+  {
+    key: 'approval-workflow-config',
+    name: '可配置审批流',
+    moduleKey: 'M3',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: 'FR-11',
+    progress: 0,
+    desc: '审批流程模板与节点配置：多级审批、会签/或签、条件路由（敏感级别/用途/数据量/类型）、加签/转交/委托、超时提醒与自动流转（高敏不自动通过）；需求/脚本/数据服务/订阅/合规删除复用统一流程引擎，流程版本化，旧实例按旧版本流转。',
+    points: [
+      '流程模板：多级、会签/或签、条件路由、加签/转交/委托',
+      '超时提醒与自动流转（高敏不自动通过）、代理审批',
+      '需求/脚本/数据服务/订阅/合规删除复用统一流程引擎',
+      '流程版本化，旧实例按旧版本流转，全过程留痕'
+    ],
+    deps: ['approval', 'rbac'],
+    api: 'GET/POST /api/v1/approval-flows · POST /api/v1/approval-flows/{id}/publish',
+    acceptance: '条件路由正确；多级/会签/委托可流转；全过程留痕且与既有审批记录兼容'
+  },
+  {
+    key: 'collaboration-hub',
+    name: '协作与订阅',
+    moduleKey: 'M1',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: 'FR-01',
+    progress: 0,
+    desc: '需求评论/@提醒、关注与动态订阅、变更通知；收藏/模板/批量 Excel 导入；需求间依赖关系（结果引用/前置需求）；站内消息中心与未读提醒。',
+    points: [
+      '需求评论/@ 提醒、评论与依赖变更留审计',
+      '关注与动态订阅、变更通知，用户可关闭不关心的通知',
+      '收藏/模板/批量 Excel 导入，需求间依赖（结果引用/前置需求）',
+      '站内消息中心与未读提醒'
+    ],
+    deps: ['demand-register', 'notify-hub'],
+    api: 'GET/POST /api/v1/demands/{id}/comments · POST /api/v1/demands/{id}/subscribe · GET /api/v1/messages',
+    acceptance: '@ 与关注触发通知；评论与依赖变更留审计；用户可关闭不关心的通知'
+  },
+  {
+    key: 'metering-billing',
+    name: '计量、配额与成本分摊',
+    moduleKey: 'M3',
+    stageKey: 'M9',
+    status: 'planned',
+    fr: 'FR-04',
+    progress: 0,
+    desc: '统一计量任务执行次数、拉取行数、存储占用、API 调用、Token 消耗与沙箱时长；租户/部门/需求维度配额与超限策略（拒绝/降级/审批扩容）；成本看板与分摊报表，对接 multi-tenant 与既有 ai-quota。',
+    points: [
+      '统一计量：执行次数、拉取行数、存储占用、API 调用、Token、沙箱时长',
+      '租户/部门/需求维度配额与超限策略（拒绝/降级/审批扩容）',
+      '用量可按执行日志/存储/调用记录核对，报表可导出',
+      '成本看板与分摊报表，对接 multi-tenant 与 ai-quota'
+    ],
+    deps: ['ai-quota', 'audit-log', 'trace'],
+    api: 'GET /api/v1/metering/usage · GET /api/v1/metering/cost · GET/POST /api/v1/quotas',
+    acceptance: '用量可按执行日志/存储/调用记录核对；超限策略生效；报表可导出'
+  },
+
+  // ===== 迭代十 M10：AI 治理与智能深化（Phase2.7）=====
+  {
+    key: 'ai-governance-console',
+    name: 'AI 治理控制台',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '模型清单与路由策略（按数据敏感级/成本/任务类型选择模型或私有化模型）；调用与 Token 成本按部门/需求分摊；红线策略（禁输出内容/禁工具/数据范围）；提示词与技能版本发布、回滚；评测报告与灰度门禁看板。',
+    points: [
+      '模型清单与路由策略：按敏感级/成本/任务类型选模或私有化模型',
+      '调用与 Token 成本按部门/需求分摊，报表可核对',
+      '红线策略：禁输出内容、禁工具、数据范围，敏感数据不发给未批准模型',
+      '提示词/技能版本发布与回滚，评测报告与灰度门禁看板'
+    ],
+    deps: ['ai-agent', 'ai-assistant', 'ai-quota', 'ai-eval'],
+    route: '/ai',
+    api: 'GET/POST /api/v1/ai-governance/models|policies · GET /api/v1/ai-governance/cost · GET /api/v1/ai-governance/eval-reports',
+    acceptance: '路由策略与红线可审计；敏感数据不发给未批准模型；成本报表可核对；提示词/技能可版本回滚'
+  },
+  {
+    key: 'ai-multimodal-ingest',
+    name: '多模态采集辅助',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05/12',
+    progress: 0,
+    desc: '在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 sandbox-browser）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 IngestService 入库。',
+    points: [
+      'ai-capability-hub 新增 parse_document / extract_table / vision_crawl 等工具',
+      '解析输出结构化行与字段映射草稿，人工校对后生效',
+      '不可信文件/页面内容隔离与防提示词注入',
+      '持久化只经结果包与平台唯一入库入口'
+    ],
+    deps: ['sandbox-browser', 'sandbox-task-protocol', 'ai-result-ingest', 'ai-capability-hub'],
+    acceptance: '恶意文件/注入内容被隔离；OCR/表格结果可人工校对；持久化只经结果包与唯一入库入口'
+  },
+  {
+    key: 'ai-data-synthesis',
+    name: '测试数据合成与演练数据集',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '基于结果表 schema、脱敏规则与样本分布生成仿真数据（保留分布但不可还原真实个体），用于脚本 dry-run、沙箱演练、联调与演示；合成数据标记来源、带保留期与自动清理。',
+    points: [
+      '按结果表 schema 与脱敏规则生成仿真数据，保留分布不可还原真实个体',
+      '不越权引用敏感原值，仅用于测试/演练环境',
+      '合成数据标记来源，带保留期与到期自动清理',
+      '用于脚本 dry-run、沙箱演练与联调演示'
+    ],
+    deps: ['desensitize', 'classify-level', 'script-test-harness'],
+    api: 'POST /api/v1/ai/synth-datasets · GET /api/v1/ai/synth-datasets',
+    acceptance: '合成数据不还原真实个体、不越权引用敏感原值；到期自动清理；仅用于测试/演练环境'
+  },
+  {
+    key: 'ai-recommendation',
+    name: '需求/映射/规则智能推荐',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '基于历史需求、模板市场、血缘与质量记录，推荐可复用数据源/采集参数/映射/质量规则/语义指标；语义相似需求检索（升级关键词查重）；生成需求规范草稿与测试用例草稿，全部人工确认。',
+    points: [
+      '推荐可复用数据源/采集参数/映射/质量规则/语义指标',
+      '语义相似需求检索，升级既有关键词查重',
+      '需求规范草稿与测试用例草稿，推荐可溯源到历史依据与置信度',
+      '不自动写入任何业务对象，均需人工确认'
+    ],
+    deps: ['ai-rag', 'lineage', 'template-market'],
+    acceptance: '推荐可溯源到历史依据与置信度；不自动写入任何业务对象'
+  },
+  {
+    key: 'ai-reconcile-copilot',
+    name: '对账与异常归因助手',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05/09',
+    progress: 0,
+    desc: '在 data-reconciliation 基础上自动解释差异（字段映射/时区/去重/源系统延迟/脚本逻辑），给出补采、修复、质量规则建议草稿；引用真实行/批次/日志证据，人工确认后执行。',
+    points: [
+      '差异归因：字段映射、时区、去重、源系统延迟、脚本逻辑',
+      '给出补采/修复/质量规则建议草稿，引用真实行/批次/日志证据',
+      '归因必须有证据引用、不臆造；建议均为草稿',
+      '执行走确认卡片与审计，可回溯关联原对账批次'
+    ],
+    deps: ['data-reconciliation', 'trace', 'ai-assistant'],
+    acceptance: '归因必须有证据引用、不臆造；建议均为草稿；执行后可回溯原对账批次'
+  },
+  {
+    key: 'ai-ops-runbook',
+    name: '智能运维助手与 Runbook',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05/10',
+    progress: 0,
+    desc: '对话式只读运维查询（任务健康、SLA、队列、告警、死信）与受控操作草稿（暂停/恢复/重试/回填/切换模型路由）；运维 Runbook 知识库（与 ai-rag 合并）；高危运维动作需二次确认与双人复核。',
+    points: [
+      '只读运维查询：任务健康、SLA、队列、告警、死信',
+      '受控操作草稿：暂停/恢复/重试/回填/切换模型路由',
+      'Runbook 知识库与 ai-rag 合并',
+      '高危动作二次确认 + 双人复核 + 全量审计，无自动生产变更'
+    ],
+    deps: ['ai-capability-hub', 'ops-kill-switch', 'alert-escalation'],
+    acceptance: '高危动作双人确认并全量审计；AI 不可用不影响运维手工操作；无自动生产变更'
+  },
+
+  // ===== 迭代十一 M11：容量底座与多租户（Phase2.8）=====
+  {
+    key: 'tenant-isolation',
+    name: '多租户隔离与租户分级',
+    moduleKey: 'M3',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: 'FR-04',
+    progress: 0,
+    desc: '租户模型与成员/角色、租户分级（池化/专属单元）与分片路由、租户维度配额/限流/缓存命名空间、每租户 KMS 密钥；跨租户共享走审批留痕，全链路 tenant_id 校验与默认拒绝。',
+    points: [
+      '租户模型、成员与角色，JWT 声明 + 请求头校验 + MyBatis 拦截器兜底',
+      '租户分级（池化/专属单元）与分片路由，专属/池化可切换',
+      '租户维度配额、限流与缓存命名空间',
+      '每租户 KMS 密钥；跨租户访问 0 放行与越权审计'
+    ],
+    deps: ['multi-tenant', 'rbac', 'data-perm', 'audit-log'],
+    api: 'GET/POST /api/v1/tenants · POST /api/v1/tenants/{id}/suspend|upgrade',
+    acceptance: '跨租户访问 0 放行；租户配额超限按策略拒绝/降级并审计；专属/池化路由可按租户切换；存量数据按默认租户回填且查询兼容'
+  },
+  {
+    key: 'metadata-sharding',
+    name: '业务元数据分片与读写分离',
+    moduleKey: 'BASE',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: '基础设施',
+    progress: 0,
+    desc: '业务库按 tenant_id + hash(demand_id) 分片（可选云托管分布式 MySQL），读写分离 + 热点元数据缓存，支撑千万级需求/字段/映射/任务元数据；分片键与路由表对 MyBatis 透明，支持在线扩容迁移与双读校验。',
+    points: [
+      '分片键与路由表对 MyBatis 透明',
+      '读写分离与主从一致性读（写后读走主库/会话粘滞）',
+      '热点元数据缓存与变更失效',
+      '在线扩容迁移与双读校验'
+    ],
+    deps: ['base-dualds', 'demand-register', 'base-redis'],
+    api: 'GET /api/v1/system/sharding/status',
+    acceptance: '10^7 元数据下常规 CRUD/查询 p99 < 100ms；分片后存量查询兼容；主从延迟不破坏一致性读语义'
+  },
+  {
+    key: 'result-shared-table',
+    name: '结果逻辑表与统一分区大表',
+    moduleKey: 'M1',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: 'FR-01/02',
+    progress: 0,
+    desc: '取消「一需求一物理表」硬约束：result_table_meta 保持逻辑表映射，物理上收敛为按 tenant_id + demand_id + collect_time 分区的统一热表与湖表，超大热需求保留独立热分区；老表 r_<demandId> 双读兼容并在线迁移。',
+    points: [
+      '逻辑表到物理表路由，DDL 不再随需求数增长',
+      '统一分区热表（tenant_id + demand_id + collect_time）与分区滚动',
+      '超大热需求独立热分区，其余共享大表',
+      '存量 r_<demandId> 双读兼容与在线迁移校验'
+    ],
+    deps: ['result-table-1to1', 'field-mapping', 'result-query', 'result-export'],
+    api: 'GET /api/v1/result-tables/{tableKey}/storage',
+    acceptance: '千万级需求下物理表数量可控（常数级/租户级）；存量结果表双读一致；分区裁剪生效且按月分区滚动不停机'
+  },
+  {
+    key: 'ingest-buffer',
+    name: '写入缓冲与异步双写',
+    moduleKey: 'BASE',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: '基础设施',
+    progress: 0,
+    desc: 'IngestService 唯一受控入库入口前置 Kafka 写入缓冲：按 tenant/demand 分区、批次幂等（traceId + batchNo）、批量落库、背压与死信；异步双写热 MySQL 与湖表，位点与积压可观测，下游故障不阻塞采集主链路。',
+    points: [
+      'Kafka Topic/分区键（tenant/demand）与批次幂等、重放',
+      '批量落库、背压与失败重试、死信',
+      '热 MySQL 与湖表异步双写及位点监控',
+      '端到端可见 < 1s（热表 + 快照）'
+    ],
+    deps: ['base-mq', 'ai-result-ingest', 'watermark', 'dedup'],
+    api: 'GET /api/v1/monitor/ingest-buffer',
+    acceptance: '峰值 10 万行/秒持续写入不阻塞主链路；重复投递不重复落库；湖表/热表任一故障可恢复且不丢数据'
+  },
+  {
+    key: 'dedup-tiering',
+    name: '去重分层与幂等下沉',
+    moduleKey: 'M1',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: 'FR-02',
+    progress: 0,
+    desc: '去重从 biz 库单表 1:1 登记升级为分层：批次幂等优先，去重表按时间分区 + TTL 清理，可选布隆过滤/唯一约束下沉到目标存储；避免结果行与去重记录同步膨胀，清理不影响幂等正确性。',
+    points: [
+      '批次幂等（traceId + batchNo）优先',
+      '去重表按时间分区与 TTL 清理',
+      '布隆过滤/唯一索引下沉（可选）',
+      '幂等可重放，清理与分区滚动不阻塞写入'
+    ],
+    deps: ['dedup', 'watermark', 'result-shared-table', 'ingest-buffer'],
+    api: 'GET /api/v1/system/dedup/stats',
+    acceptance: '千亿结果不产生等量业务库去重记录；重复数据仍被拦截；清理与分区滚动不影响幂等正确性'
+  },
+  {
+    key: 'policy-decision-cache',
+    name: '权限决策缓存与脱敏投影',
+    moduleKey: 'M3',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: 'FR-04/08',
+    progress: 0,
+    desc: '行级/字段级数据权限与脱敏决策结果缓存（租户/角色/用户/资源作用域键，含权限版本），写侧预计算多套脱敏投影，读侧按投影访问；权限/脱敏变更事件广播失效，越权与绕过检测审计。',
+    points: [
+      '决策缓存键与 TTL/权限版本失效',
+      '多套脱敏投影预计算与口径一致性',
+      '权限/脱敏变更事件广播失效',
+      '越权与绕过检测审计，跨租户/跨角色缓存不可复用'
+    ],
+    deps: ['data-perm', 'rbac', 'desensitize', 'data-service-publish'],
+    api: 'GET /api/v1/data-perm/decisions/cache-stats',
+    acceptance: '高 QPS 下鉴权/脱敏不逐行回退数据库；权限变更后缓存及时失效；越权 0 放行'
+  },
+  {
+    key: 'audit-streaming',
+    name: '审计流式化与分层留存',
+    moduleKey: 'M2',
+    stageKey: 'M11',
+    status: 'planned',
+    fr: 'FR-08',
+    progress: 0,
+    desc: '控制面（审批/权限/配置/凭证/租户变更）保留全量哈希链审计；数据面访问审计走流式写入 + 聚合/采样与指标化，避免千万 QPS 下逐条落 MySQL；支持按租户/用户检索与证据导出。',
+    points: [
+      '控制面全量审计（哈希链，衔接 audit-integrity）',
+      '数据面访问聚合/采样与指标化',
+      '审计日志流式写入与冷存检索',
+      '审计保留策略与证据导出'
+    ],
+    deps: ['audit-log', 'audit-integrity', 'observe-otel'],
+    api: 'GET /api/v1/audit/stream-stats',
+    acceptance: '控制面审计 100% 可验证防篡改；数据面审计不影响查询/写入延迟；可按租户/用户检索并满足留存要求'
+  },
+
+  // ===== 迭代十二 M12：千亿湖仓与极速访问服务（Phase2.8）=====
+  {
+    key: 'columnar-mpp',
+    name: '列存 MPP 与物化引擎',
+    moduleKey: 'BASE',
+    stageKey: 'M12',
+    status: 'planned',
+    fr: '性能',
+    progress: 0,
+    desc: '引入列存 MPP（Doris/StarRocks/ClickHouse 或云托管）承载高选择性查询与聚合，向量化执行、分区裁剪与查询下推；与湖仓/热 MySQL 路由协同，引擎不可用自动回退并告警。',
+    points: [
+      '列存引擎选型与部署/云托管',
+      '查询下推与分区裁剪',
+      '与热 MySQL/湖仓查询路由协同',
+      '引擎健康监控与故障自动回退'
+    ],
+    deps: ['lakehouse', 'semantic-layer', 'result-shared-table'],
+    api: 'GET /api/v1/analytics/health',
+    acceptance: '常见聚合 P95 秒级、热点物化毫秒级；引擎故障自动回退并告警'
+  },
+  {
+    key: 'materialized-view',
+    name: '物化视图与预聚合',
+    moduleKey: 'M4',
+    stageKey: 'M12',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '基于语义层指标定义物化视图/预聚合，增量或定时刷新，发布为数据服务与快照缓存；刷新失败回退最近快照；支持多租户隔离视图。',
+    points: [
+      '物化定义与刷新策略（增量/定时）',
+      '指标口径复用语义层，结果与明细口径一致',
+      '数据服务/订阅直接命中物化，刷新失败回退最近快照',
+      '多租户隔离视图'
+    ],
+    deps: ['semantic-layer', 'columnar-mpp', 'data-service-publish'],
+    api: 'GET/POST /api/v1/materialized-views · POST /api/v1/materialized-views/{id}/refresh',
+    acceptance: '物化结果与明细口径一致；刷新不影响查询可用性；热点指标 p99 毫秒级'
+  },
+  {
+    key: 'query-gateway',
+    name: '统一查询网关与查询预算',
+    moduleKey: 'M6',
+    stageKey: 'M12',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '所有结果查询/数据服务/订阅/NL2SQL 经统一查询网关：查询预算（扫描行数/时限/并发/超时）、keyset 分页替代 OFFSET、COUNT 预计算/缓存、慢查询熔断、防大查询与异步导出、查询路由（缓存→列存/物化→湖仓→MySQL）。',
+    points: [
+      '查询预算与路由（缓存→列存/物化→湖仓→MySQL）',
+      'keyset 分页替代 OFFSET，COUNT 预计算/缓存',
+      '慢查询熔断与异步导出',
+      '配额/限流与 trace 关联，NL2SQL 只经网关只读访问'
+    ],
+    deps: ['data-service-publish', 'openapi-auth', 'result-query', 'data-perm'],
+    api: 'POST /api/v1/query-gateway/query · GET /api/v1/query-gateway/budgets',
+    acceptance: '超预算查询被拦截或转异步；深分页无 OFFSET 退化；查询延迟与回源符合 SLO'
+  },
+  {
+    key: 'result-cache',
+    name: '多级结果缓存与租户作用域键',
+    moduleKey: 'M6',
+    stageKey: 'M12',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '本地缓存 + Redis 集群 + 结果快照多级缓存；缓存键纳入租户/角色/权限版本/脱敏投影；热点快照与物化结果常驻；变更事件精准失效与击穿/雪崩防护。',
+    points: [
+      '租户/角色/权限版本/脱敏投影作用域缓存键',
+      '快照与热点结果预加载',
+      '变更事件驱动失效与一致性校验',
+      '缓存击穿/雪崩防护'
+    ],
+    deps: ['base-redis', 'result-query', 'tenant-isolation', 'policy-decision-cache'],
+    api: 'GET /api/v1/cache/stats · POST /api/v1/cache/invalidate',
+    acceptance: '热点查询 p99 毫秒级；跨租户/角色缓存不可复用；失效后一致性可验证'
+  },
+  {
+    key: 'push-channel',
+    name: '推送优先消费分流',
+    moduleKey: 'M6',
+    stageKey: 'M12',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '将高频拉取改为推送优先：订阅/Sink/Webhook/Kafka 事件流主动投递，按租户/订阅/数据类型分区，至少一次、有序、位点监控与重放；保留按需拉取 API 兜底。',
+    points: [
+      '订阅事件流与分区键（租户/订阅/数据类型）',
+      '至少一次投递、位点监控与重放',
+      '推送量/失败/积压指标',
+      '拉取 API 仅兜底，受查询网关预算约束'
+    ],
+    deps: ['data-subscription', 'result-sink', 'kafka-stream', 'webhook', 'notify-hub'],
+    api: 'GET /api/v1/push/subscriptions/status',
+    acceptance: '可推送场景 90%+ 走推送；推送故障可回补；不重复/不丢关键事件'
+  },
+
+  // ===== 迭代十三 M13：云上托管与单元化弹性（Phase2.8）=====
+  {
+    key: 'cloud-managed',
+    name: '云上托管与组件抽象',
+    moduleKey: 'BASE',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: '部署形态',
+    progress: 0,
+    desc: '规模增长后切换云托管组件：对象存储（S3/OSS）、托管 Kafka、托管 OLAP/湖仓、托管分布式 MySQL、API 网关、CDN 与 KMS；保留存储/消息/查询/KMS 抽象接口与私有化实现，迁移双跑与配置切换可回退。',
+    points: [
+      '托管组件清单与适配层（对象存储/消息/查询/KMS/网关）',
+      '逐步迁移/双跑与配置切换、回退',
+      '云上运维与成本监控',
+      '国产化与私有化兼容保留'
+    ],
+    deps: ['base-deploy', 'lakehouse', 'columnar-mpp', 'base-mq'],
+    api: 'GET /api/v1/system/runtime-profile',
+    acceptance: '同一版本可在云托管与私有化形态运行；迁移过程业务不中断；组件切换可回退'
+  },
+  {
+    key: 'cell-multi-region',
+    name: '单元化与多可用区多活',
+    moduleKey: 'BASE',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: '部署形态/高可用',
+    progress: 0,
+    desc: '按租户/地域单元化部署（每单元独立服务、缓存、消息、数据分片）；同城多可用区多活、单元故障隔离、租户专属单元、跨单元路由与数据驻留策略；容灾演练与切换。',
+    points: [
+      '单元路由与租户归属',
+      '同城多活与单元故障隔离',
+      '数据驻留与副本策略',
+      '容灾演练与切换'
+    ],
+    deps: ['cloud-managed', 'tenant-isolation', 'base-observe'],
+    api: 'GET /api/v1/system/cells/status',
+    acceptance: '单单元故障不影响其他租户；租户可指定单元；同城多活 RPO≈0、RTO 分钟级'
+  },
+  {
+    key: 'edge-cache',
+    name: '边缘缓存与快照静态化',
+    moduleKey: 'M6',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: 'FR-06',
+    progress: 0,
+    desc: '面向千万 QPS 峰值：热点查询结果/快照生成签名化静态视图，经 CDN/边缘节点缓存，边缘校验租户与授权签名及短 TTL；未命中回源到查询网关且回源受限流与合并保护。',
+    points: [
+      '边缘缓存键与租户/权限版本、签名策略',
+      '签名 URL/令牌与短 TTL，越权/过期快照不可访问',
+      '边缘回源限流与请求合并',
+      '静态化快照与一致性刷新'
+    ],
+    deps: ['result-cache', 'query-gateway', 'push-channel'],
+    api: 'GET /api/v1/edge/cache/rules',
+    acceptance: '千万 QPS 峰值模拟下 ≥99.9% 命中边缘/缓存/推送，源站回源 ≤ 1 万 QPS；越权/过期快照不可访问'
+  },
+  {
+    key: 'elastic-scaling',
+    name: '弹性扩缩与容量门禁',
+    moduleKey: 'BASE',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: '运维/容量',
+    progress: 0,
+    desc: '基于队列积压、QPS、延迟、CPU、缓存命中的自动扩缩（服务/执行器/查询层副本）；容量基线与压测门禁纳入流水线；热点自动隔离与限流；容量报告与水位预测。',
+    points: [
+      '指标驱动的自动扩缩策略',
+      '容量基线与压测门禁（写入/查询/并发），不达标阻断发布',
+      '热点自动隔离与限流',
+      '容量报告与水位预测'
+    ],
+    deps: ['cloud-managed', 'observe-otel', 'executor-scaling', 'query-gateway'],
+    api: 'GET /api/v1/capacity/baselines · GET /api/v1/capacity/scaling-events',
+    acceptance: '压测门禁不达标阻断发布；指标触发扩缩生效；容量基线可追溯'
+  },
+  {
+    key: 'finops-metering',
+    name: '租户成本分摊与 FinOps',
+    moduleKey: 'M3',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: 'FR-04',
+    progress: 0,
+    desc: '在 M9 计量基础上按租户/部门/需求分摊存储、计算、查询、Token 与出口成本，支持预算告警、超额策略与优化建议；作为云上托管与多租户定价依据。',
+    points: [
+      '成本项与分摊口径（存储/计算/查询/Token/出口）',
+      '租户预算、预算告警与超额策略',
+      '成本报表与优化建议',
+      '与计量/配额联动，计费口径可审计'
+    ],
+    deps: ['metering-billing', 'tenant-isolation', 'consumption-insight'],
+    api: 'GET /api/v1/finops/cost · GET/POST /api/v1/finops/budgets',
+    acceptance: '成本可按租户核对与导出；预算超限告警/限流生效；计费口径可审计'
+  },
+  {
+    key: 'priv-degrade-tier',
+    name: '私有化轻量降级交付档',
+    moduleKey: 'BASE',
+    stageKey: 'M13',
+    status: 'planned',
+    fr: '部署形态',
+    progress: 0,
+    desc: '面向中小规模的私有化轻量档：仅 MySQL+Redis+RabbitMQ+MinIO 单套即可运行（无 Kafka/列存/湖仓/边缘），自动降级为 M6~M11 能力并保留主链路与合规红线；与集群档共用 schema、接口与权限模型。',
+    points: [
+      '轻量档组件裁剪与自动降级',
+      '能力开关与配置探测',
+      '与集群档数据兼容（同一 schema/逻辑表）',
+      '轻量档回归与性能基线'
+    ],
+    deps: ['base-deploy', 'cloud-managed', 'base-mq', 'base-redis'],
+    api: 'GET /api/v1/system/profile',
+    acceptance: '轻量档完整跑通需求→采集→入库→查询主链路；降级不绕过权限/脱敏/审计；与集群档可升级迁移'
   }
 ]
 

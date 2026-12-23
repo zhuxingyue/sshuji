@@ -2,7 +2,7 @@
 
 > 定位：迭代三（FR-05 AI 智能体）与迭代四（FR-12 自动化采集）的**服务化落地实施方案**。
 > 关系：在《Phase2-智能体编排方案.md》的应用设计基础上，明确"Agent 独立服务 + 受约束多 Agent + 自动化执行独立服务"的架构决策与分期落地路径；总体选型沿用 Phase1/Phase2，不推翻既有结论（DeepSeek Harness、Node 24 LTS、端口 3080、一套沙箱/审批/来源标签）。
-> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 18 个受控工具 + 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
+> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 18 个受控工具 + 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；**能力边界扩展（执行/检索/编码、浏览器驱动、平台 MCP 网关与第三方技能、外部数据连接）与沙箱结果受控落库（结果包 + 平台唯一入库入口）规划见 §13.6**；**数据源通用化（凭证/连接/采集参数/参数变量四层）与需求多源、任务多源（A 方案）已立项为迭代五（蓝图 M4.5），见 §13.7 与《Phase2.6-迭代五数据源通用化与多源任务实施方案》**；**迭代六~迭代十的未来演进规划（数据消费与运营闭环、采集规模化与运行可靠性、治理智能与合规深化、生态扩展与平台化、AI 治理与智能深化）见 §13.8 与《Phase2.7-未来演进规划-迭代六至迭代十》**；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
 
 ---
 
@@ -10,13 +10,14 @@
 
 **一句话**：把 AI 智能体从"平台单体里的一个模块"升级为**独立部署的 Agent 服务**，内部用"编排者 + 专职技能 Agent"的**受约束多 Agent**完成"需求解析 → 脚本生成 → 字段映射 → 提交审批"；后续自动化采集的沙箱执行同样以独立服务接入，形成"平台主业务单体 + 旁路智能体服务 + 重执行服务"的边界。
 
-**五条设计原则**：
+**六条设计原则**：
 
 1. **独立服务、旁路运行**：`sdp-back` 仍是业务数据唯一权威源（需求/映射/审批/审计）；Agent 服务只做理解、生成、建议，全程可降级，挂掉不影响主链路。
 2. **多 Agent = 编排者 + 专职技能 Agent（分工确定）**：不做自由协商/全自治；由确定性状态机驱动，专职 Agent 只负责单一阶段，输出受 JSON Schema 约束。
 3. **生成即草稿**：模型产出先落草稿态，经人工确认与审批才生效；高危动作在工具层强制二次确认。
 4. **一套底座、来源标签区分**：AI 脚本与用户自写脚本共用同一草稿对象、沙箱、审批、调度、入库；仅以 `exec_type`（`collect_job.exec_type_default` / `job_exec_log.exec_type`）区分来源。
 5. **先打通最小闭环，再演进治理**：先落"独立服务 + 状态机 + 三个技能 Agent"，再按 `source_type` 路由专精 Agent、灰度、配额，最后接沙箱协同。
+6. **边界可扩展、数据不旁路**：`agent-service` 固定为 AI 编排与交互入口，执行/检索/编码等能力经平台动态工具目录与独立执行服务扩展；沙箱/执行服务只产出标准化结果包，进入平台的数据必须经平台唯一受控入库入口，复用同一套约束链。
 
 ---
 
@@ -395,7 +396,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 
 ---
 
-## 13. 后续演进路线（P2 收尾 → 脚本开发与自动化执行）
+## 13. 后续演进路线（P2 收尾 → 脚本开发、自动化执行、能力边界扩展与数据源通用化）
 
 ### 13.1 对话式 AI 工作台收尾（优先）
 
@@ -427,6 +428,8 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 3. **AI 能力对齐**：`get_source_schema` 全类型样例/字段推断（含 SERVICE）、凭据独立表单/托管（`credential_ref`）、健康巡检结果供 AI 可行性/执行建议引用；凭据模型变更需同步 `MaskingService`、`OpenApiCredentialService`。
 4. **再动执行契约**：适配器分页/游标/异步、异常分类、限流重试内置等 L3 改造需连同 `CollectExecutor`、水位/去重/质量、AI 草稿校验与 golden set 一并回归。
 
+> 本项规划已于迭代五（蓝图 M4.5）细化为《Phase2.6-迭代五数据源通用化与多源任务实施方案.md》：数据源按「凭证 / 连接 / 采集参数 / 参数变量」四层拆分，需求 1:N 绑定数据源、每源一任务（A 方案），详见 §13.7。
+
 ### 13.5 AI 脚本开发与自动化执行演进（M4 → FUTURE，与未来蓝图对齐）
 
 目标：让 AI 从「生成脚本草稿」走到「可测试、可审批、可自动执行、可自愈」的自动化采集闭环。红线不变：**生成即草稿、人工在环、审批后发布、沙箱隔离执行、工具层强制确认、脚本与模型不接触明文凭据**。
@@ -435,8 +438,130 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | --- | --- | --- |
 | M4 脚本开发与生成 | `ai-script-studio`、`script-editor`、`script-test-harness` | 在 `/ai` 与脚本页按需求/映射/数据源 schema 生成 Python3/Node 参数化脚本骨架（入口参数、分页/水位、返回字段、样例注释），支持自然语言局部改稿与 diff 采纳、依赖清单声明、模板片段复用；生成物落 `custom_script` 草稿并记录模型/提示词/技能版本；人工与 AI 脚本共用语法/AST/危险 API/依赖白名单检查与样例断言、输出字段一致性校验，报告回显编辑页与审批页。 |
 | M4 沙箱试运行与自修复 | `ai-script-debug-loop`、`ai-script-sandbox` | 生成脚本以只读样例/模拟数据在沙箱 dry-run，错误定位与字段差异回传模型在限定轮次内自修复（每轮可追溯、可回退上一版本），产物隔离不写生产表；`custom_script` 草稿经检查与试运行后进入 `SCRIPT` 审批，`AI_SCRIPT` 从占位改为审批后沙箱真实执行，`exec_type=ai_generated` 与人工脚本共用调度/入库/质量/审计，版本哈希与来源可追溯。 |
-| M4 安全沙箱与独立服务 | `sandbox-runtime`、`sandbox-network`、`sandbox-dependency-policy`、`sandbox-credential-vault`、`sandbox-service` | 拆为独立服务（Python3/Node 双运行时、CPU/内存/时长/磁盘限额、出网白名单/NetworkPolicy、产物回收、异步任务/状态回调/幂等重试、演练与生产隔离）；镜像预置并锁定依赖白名单，危险 API/内网访问静态扫描 + 运行时拦截；按任务/数据源签发短期凭据只读注入，脚本/模型/日志不接触明文，结束即回收；与 `sdp-back`/`agent-service` 独立部署扩容，挂掉不影响主链路。 |
+| M4 安全沙箱与独立服务 | `sandbox-runtime`、`sandbox-network`、`sandbox-dependency-policy`、`sandbox-credential-vault`、`sandbox-service` | 拆为独立服务（Python3/Node 双运行时、CPU/内存/时长/磁盘限额、出网白名单/NetworkPolicy、产物回收、异步任务/状态回调/幂等重试、演练与生产隔离）；镜像预置并锁定依赖白名单，危险 API/内网访问静态扫描 + 运行时拦截；按任务/数据源签发短期凭据只读注入，脚本/模型/日志不接触明文，结束即回收；与 `sdp-back`/`agent-service` 独立部署扩容（接入层多副本 + 按运行时/能力分池的 Worker 池，支持多实例集群、租约重派与滚动升级，详见 §13.6.5），挂掉不影响主链路 |
 | M4 自动化执行编排 | `automation-orchestration`、`ai-automation-copilot`、`automation-self-healing` | 将脚本/配置/API 采集统一为可审批发布的 Pipeline：Cron、需求生效事件、上游 DAG 完成、手动试运行触发，贯通参数与水位、失败重试/并发错峰，支持启停/灰度/版本回滚；对话生成任务、DAG、Cron、重试/告警策略草稿并做映射完整性、水位、频率、审批/合规冲突预检，发布/启停走高危确认卡片与审批；失败/异常时基于执行日志、批次轨迹与水位给出根因、重试/调参/修复草稿，变更必须重新试运行与审批并由人工确认。 |
 | FUTURE 端到端自主流水线 | `ai-autonomous-pipeline` | M4 稳定后推进：AI 在审批与沙箱红线内自动串联需求解析→数据源/映射→脚本/配置生成→测试→提交审批→发布监控→复盘，按 `source_type` 路由专精 Agent 与 RAG 知识增强，支持失败降级/回滚与人工接管；全流程可审计、可中断、可回滚，审批与沙箱红线不放宽。 |
 
 - 数据采集自动化任务可由 Agent 生成配置建议/脚本/任务草稿，但**执行必须经过审批与沙箱**；P1 的「AI 草稿 → 人工确认提交审批」与 P2 工作台快捷技能在 M4 贯通。
+
+### 13.6 能力边界扩展与受控数据落库（执行 / 检索 / 编码 → 平台，M4 → FUTURE）
+
+> 定位：`agent-service` 固定为 **AI 能力编排与交互入口**（理解意图、规划步骤、选工具、产草稿、发确认、流式展示），不执行代码、不持凭据、不直连外部、不直写库；执行、检索、编码等能力经**平台动态工具目录 + 独立执行服务**扩展。沙箱/执行服务只产出标准化**结果包（Result Envelope）**，进入平台的数据必须经**平台唯一受控入库入口 `IngestService`**，复用 `CollectExecutor` 同一套约束链，不存在任何旁路。
+
+#### 13.6.1 能力域与运行位置
+
+| 能力域 | 运行位置 | 平台受控方式 | 返回物 | 落库方式 |
+| --- | --- | --- | --- | --- |
+| 执行（脚本 / 浏览器 / 外部 API 调用） | 沙箱独立服务（Python3/Node 双运行时 + 网络白名单 + 资源限额 + 凭据短期注入） | 平台任务/审批或受控工具调度；高危确认；来源审计 | 结果包 artifact + 日志摘要 | 经 `IngestService` 落结果表 |
+| 检索（内置知识 / 网页 / 外部连接器 / MCP） | 平台内置知识（现状）→ 检索服务/连接器服务或平台 MCP 网关 | 域名/数据源白名单、Robots 校验（抓取类）、限量脱敏返回、只读凭据 | 摘要 + 限量样例；需留存时转结构化 rows | 有留存需求时转结果包走 `IngestService`，否则仅用于回答 |
+| 编码（脚本生成 / 改稿 / 自修复） | `agent-service` 生成草稿（`custom_script`）→ 平台静态检查 + 沙箱 dry-run（隔离、不写生产）→ 人工审批 | 生成即草稿；dry-run 不落生产；审批后 `AI_SCRIPT` 才能执行；`exec_type=ai_generated` | 草稿版本 + 试运行报告 | 试运行不落表；正式执行结果走 `IngestService`（与人工脚本同一链路） |
+| 外部数据连接 | 平台数据源类型注册表（`SourceApi` 收口后的新适配器）或只读连接器工具 | 凭据 AES 托管/只读账号/短期令牌、域名或数据源白名单、限量脱敏、用途/共享/出境约束 | 样例/结构化行 | 采集链路走 `CollectExecutor`；AI 工具产出走 `IngestService` |
+
+**红线不变**：生成即草稿、人工在环、审批后执行、沙箱隔离执行、工具层强制确认、脚本与模型不接触明文凭据；外部网页/工具返回/检索结果一律视为**不可信输入**（防提示词注入），只作为数据不作为指令。
+
+#### 13.6.2 结果返回契约（Result Envelope）
+
+沙箱/检索/外部连接器不返回自由文本，统一返回结构化结果包：
+
+```json
+{
+  "taskRef": "task_xxx",
+  "traceId": "AT...",
+  "schema": [{"name": "title", "type": "字符串", "required": true}],
+  "rowCount": 1200,
+  "artifact": {"bucket": "sdp-tmp", "key": "...", "format": "jsonl", "sha256": "...", "ttlHours": 24},
+  "previewRows": [],
+  "watermarkHint": {"field": "id", "max": "12345"},
+  "warnings": []
+}
+```
+
+- **小结果（≤ N 行）**：经工具结果直接回传，继续受 `MAX_TOOL_RESULT_CHARS`（12000 字符）截断与脱敏约束（`previewRows` 仅脱敏样例）；
+- **大结果**：落对象存储临时产物区，仅向模型/对话返回摘要与 `artifact` 引用，不把海量数据放进 SSE 与模型上下文；
+- **异步任务协议**：长任务统一 `submit → status → result artifact`（回调或轮询 + 幂等 + 超时 + 取消 + 进度事件），不占用对话工具同步超时（当前工具调用 15s / 平台代理 120s / SSE 流 300s）；
+- **产物生命周期**：临时产物区按 TTL 回收，入库成功后立即清理；`sha256` 用于幂等与完整性校验。
+
+#### 13.6.3 平台唯一受控入库入口（`IngestService`）
+
+新增平台受控入库接口（规划 `POST /api/v1/ai-tools/data/ingest`，由 `AgentToolService` 鉴权与审计），抽取 `CollectExecutor` 的入库约束链为公共 `IngestPipeline`，AI 脚本、沙箱任务、检索/外部连接器结果与定时采集共用同一口径：
+
+1. **来源与权限校验**：按签名用户上下文校验结果归属需求与写权限、需求已审批生效、数据源已关联、技术映射完整；
+2. **结构校验**：结果包 `schema` 与需求字段映射的 `resultField` 白名单、数据类型（字符串/整型/浮点/日期/布尔）对齐，限制行数/字节大小/超时；
+3. **映射/转换/校验**：复用 `FieldMappingEngine`，不合格行标记 `row_status=异常`；
+4. **两级去重**：复用 `DedupService`（`data_md5` 落库成功后再登记，500 行分片）；
+5. **分类分级与加密**：机密字段入库前 `MaskingService.encryptIfSecret`，出参脱敏口径不变；
+6. **质量评分**：复用 `QualityChecker.evaluateCounts` 写 `quality_result`，首空批次告警；
+7. **写入独立结果表**：`ResultTableService.ensureTable` 补列/建表 → `ResultRepository.insertResults` 500 行分片写入 `r_<demandId>[_<tableKey>]`；
+8. **元数据、水位与事件**：`touch` 批次信息；包内带水位字段时按表 key 保存（只进不退）；生成 `batch_no`、`trace_id`，写审计（来源 `sandbox`/`ai`、`exec_type=ai_generated`），触发 `result.ready` Webhook；
+9. **幂等与回收**：幂等键 `traceId + artifact.sha256`，重复提交不重复写入；入库成功后清理临时产物。
+
+> 结论：进入平台的数据不受 AI 自述约束，而由**唯一入库入口强制执行**；沙箱/技能/模型不持有业务库或结果库连接，数据库账号仅平台持有，沙箱网络与平台业务库/结果库隔离。
+
+#### 13.6.4 扩展能力治理（动态工具目录 / MCP 网关 / 浏览器 / 技能）
+
+| 方向 | 落点 | 要点 |
+| --- | --- | --- |
+| 动态工具目录 | 平台侧新增工具目录接口（内置工具 + 沙箱工具 + 检索工具 + MCP 外部工具） | 每项声明名称、JSON Schema、`label`、风险等级（普通/高危）、是否需确认、按角色/技能的工具白名单；`agent-service` `tools/registry.mjs` 从静态改为"内置 + 动态目录合并"，**白名单与确认策略由平台服务端强制**，不信任模型或前端声明；未知工具统一走确认卡片兜底 |
+| 平台 MCP 网关 | `sdp-back` 维护 MCP Server 注册表与统一执行代理 | 注册地址/鉴权/启用工具/风险等级/超时/限流；凭据由平台托管，审计/确认/脱敏同现有工具层；**不采用** `agent-service` 直连外部 MCP（会绕过平台鉴权审计并使凭据落入 Agent 服务）；第三方 MCP 需管理员审批安装、版本/哈希锁定、扫描、可一键停用；工具描述与返回结果按不可信输入处理并截断脱敏 |
+| 第三方技能 | 平台 Skill 注册表（优先"提示词 + 工具白名单"型） | 明确名称/版本/描述/可用工具子集/system prompt/适用角色；按角色/用户启用、版本锁定、灰度与回滚；服务端校验技能允许的工具集合；**含可执行代码的技能一律进沙箱**（依赖白名单、资源限额、网络白名单、产物隔离） |
+| 浏览器驱动 | 沙箱独立服务内新增浏览器执行能力（Playwright/Chromium 独立镜像） | 独立容器 + CPU/内存/时长/会话上限；域名白名单 + 内网/元数据地址（SSRF）拦截 + Robots 校验；页面内容/下载物视为不可信输入（防注入、限大小）；截图/提取物脱敏留存，提取结果结构化摘要回传，需持久化时转结果包走 `IngestService`；以受控工具接入，长任务走异步协议 |
+| 外部数据连接 | 数据源类型注册表（§13.4）+ AI 只读连接器工具 | 新连接器（SaaS/消息/对象存储/第三方 MCP 数据源）按类型注册表扩展；AI 侧只读连接器工具（`query_external_source` 等）凭据托管、限时限行、参数化防注入、返回前脱敏，用途/共享/出境约束不变 |
+
+#### 13.6.5 沙箱分布式多服务设计（集群化、调度与容错）
+
+沙箱不是单实例旁路组件，需按**无状态接入层 + 可水平扩展的 Worker 池 + 共享存储 + 持久任务状态**设计，支持多实例/多节点部署与按能力独立扩容：
+
+| 维度 | 设计要求 |
+| --- | --- |
+| 服务拆分与无状态化 | 接入层（任务提交/查询/取消/回调，无状态可多副本）与执行层（Worker 池）分离；任务状态与结果落共享存储（DB/Redis 状态 + MinIO 产物），实例不保留本地会话/产物；节点重启或扩容不丢任务 |
+| 能力池与路由 | 按运行时分池：`python` / `node` / `browser`（独立镜像、资源规格与配额不同）；提交时声明 `runtime/capability` 与资源需求，调度器按能力标签路由到对应池；各池可独立伸缩与限流，浏览器/重任务不挤占脚本池 |
+| 分布式任务队列与调度 | 复用 RabbitMQ（或专用沙箱队列）承接提交/重试/死信；任务带 `task_id`、`trace_id`、优先级与租户/用户维度配额；调试/试运行/生产隔离队列与优先级，避免演练压垮生产；公平调度与背压（队列水位触发限流/拒绝） |
+| 租约、心跳与故障恢复 | Worker 领取任务时获取**带 TTL 的租约**并周期心跳；超时/节点宕机租约过期后任务可被其他节点重派（at-least-once）；执行结果以 `task_id + attempt + artifact.sha256` 幂等，重复提交/重派不重复落库；超过最大重试进死信并告警；任务取消/超时 watchdog 可跨节点传播 |
+| 并发与限流 | 全局/租户/用户/单任务并发配额与分布式信号量（Redis）；对同一外部目标域名/数据源的出网并发与速率做分布式限流（与平台 `rate_limit`/`min_interval` 对齐）；单任务 CPU/内存/时长/磁盘限额由容器 cgroup 强制执行 |
+| 共享产物与状态 | 大结果写 MinIO 临时产物区（`sdp-tmp`，按 `task_id` 分目录 + TTL）；Worker 不落本地盘；日志/执行阶段/artifact hash 汇入平台 trace 与审计（`agent_trace` 增 `TOOL/SANDBOX` 阶段），按 `task_id/trace_id` 跨节点串联，节点间日志可聚合查询 |
+| 部署与发布 | 容器化多副本：K8s Deployment/HPA（按队列长度/CPU 扩容）或 Compose `scale`/多主机；滚动升级先停止新任务领取 → 等待在途任务优雅排空/超时回收 → 切换版本；镜像按运行时独立版本 pin；无状态接入层可多副本，Worker 按池扩缩容；沙箱服务整体不可用只影响 AI/自动化旁路，不影响采集主链路 |
+| 网络与安全隔离 | 每个任务独立容器/会话（非共享 Worker 进程），seccomp/非 root/只读根文件系统；出网白名单 + NetworkPolicy 按池/租户下发；凭据短期注入按任务签发、结束即回收（不随节点复用）；队列与状态访问均需服务令牌，节点间通信 mTLS/内网隔离；浏览器池与脚本池网络策略可分别收紧 |
+| 多环境/多租户 | 调试（禁外网）/演练/生产分池或分命名空间；多租户时按 tenant 隔离队列/配额/产物前缀与凭据命名空间；容量不足时返回可观测的排队/拒绝状态并按优先级公平调度 |
+
+#### 13.6.6 分阶段落地（与未来蓝图能力 key 对齐）
+
+| 阶段 | 蓝图能力 key | 演进内容与验收要点 |
+| --- | --- | --- |
+| P0 打通闭环 | `ai-capability-hub`、`sandbox-task-protocol`、`sandbox-cluster`、`sandbox-scheduler`、`ai-result-ingest` | 抽取公共 `IngestPipeline` 与受控入库入口；结果包契约 + artifact 临时区与 TTL；沙箱异步任务协议；沙箱按无状态接入层 + 可水平扩展 Worker 池部署，任务队列/能力路由/租约心跳/宕机重派/幂等与死信；动态工具目录与 `agent-service` 动态合并；验收：AI/沙箱产出只能经入库入口写结果表（无旁路），多实例水平扩展与节点宕机任务可恢复 |
+| P1 安全与治理 | `sandbox-browser`、`sandbox-credential-vault`、`sandbox-network`、对话接入配额/Trace | 沙箱凭据短期注入与回收；出网白名单、SSRF 防护与 Robots 校验；浏览器执行能力独立镜像与独立池；`agent_trace` 增加 `TOOL/SANDBOX` 阶段记录 artifact hash、行数、`batch_no`，按 `task_id/trace_id` 跨节点聚合；资源与 Token 配额；分布式并发配额与目标源限流 |
+| P2 生态扩展 | `ai-mcp-skill-gateway`、`ai-external-connectors`、`ai-capability-ecosystem` | 平台 MCP 网关与 Skill 注册表；外部数据连接器与 AI 只读连接器工具；技能版本锁定/审批安装/灰度/一键停用；含代码技能与通用任务执行进沙箱；多租户分池/配额/产物命名空间隔离；golden set 扩充（工具选择、越权拦截、未确认不执行、落库约束、幂等、注入防护） |
+| FUTURE | `ai-autonomous-pipeline` | 审批与沙箱红线内自动串联执行/检索/编码能力，端到端可审计、可中断、可回滚 |
+
+#### 13.6.7 关键约束（落库数据必须满足，不受 AI 自述影响）
+
+结果表动态表结构与字段映射（`resultField` 白名单与类型）、必填/异常行规则（`row_status`）、质量阈值（`SDP_QUALITY_THRESHOLD`）、两级去重、500 行分片写入、水位只进不退、机密字段加密与出参脱敏、数据权限（owner 行级与角色字段级）、用途/共享/出境与 Robots 约束、审计与 trace、Webhook 事件、配额限制——全部由平台入库入口和工具层强制执行；沙箱不是信任边界，即使被执行也不能降低落库约束（沙箱负责"算/取/产"，平台负责"验/审/收/存"）。
+
+### 13.7 迭代五：数据源通用化与多源任务（M4.5，Phase2.6）
+
+> 完整方案（现状缺口、四层字段归属、凭证类型、变量模板与防注入、迁移与回填、接口/前端清单、验收）见《Phase2.6-迭代五数据源通用化与多源任务实施方案.md》。
+
+| 方向 | 蓝图能力 key | 演进内容与验收要点 |
+| --- | --- | --- |
+| 四层拆分与通用数据源 | `source-type-registry`、`credential-vault`、`source-config-layers`、`param-variables` | 凭证（账号/密码/Token/AK-SK/认证头）独立成中心：按 authType 声明加密字段、掩码回显、可复用可轮换、引用保护与审计，修复 API 嵌套 `headers` 明文与数据服务无认证；连接只存定位并引用 `credential_ref`；采集参数按类型 `bindingKeys` 白名单作为默认/关联覆盖；参数变量（系统变量 + 业务变量）模板 `${var}` 定义、动态表单、执行期解析与 SQL 参数化/HTTP 编码防注入；旧 `conn_config` 拆分迁移与兼容双读 |
+| 需求多源与任务执行（A 方案） | `demand-multi-source`、`job-multi-source` | 需求 1:N 绑定 `demand_source`（`source_key`/`source_config`/变量值）；**每源一任务**：`collect_job` 绑定单条源绑定，`CollectExecutor` 执行上下文改读任务绑定，结果按源分表复用多结果表 `table_key`，水位/去重/质量/告警按源独立，`timeline` 冲突检测按绑定源，同源并发分布式限流；单源失败不影响其他源，存量单源需求不回退 |
+| 与 AI/沙箱衔接 | `sandbox-credential-vault`、`ai-external-connectors`、`ai-result-ingest`、`AI_SCRIPT` | 凭证中心成为平台出站凭证事实源，沙箱按 `credentialId` 签发短期只读凭据；外部连接器按注册表扩展；AI 工具按绑定源查询 schema/试运行且只返回脱敏摘要；`AI_SCRIPT` 结果包经 `IngestService` 按源 `table_key` 落表 |
+
+### 13.8 迭代六及以后：数据消费、规模化可靠性、治理合规、生态平台化与 AI 治理（M6~M10，Phase2.7）
+
+> 完整方案（各迭代目标边界、逐能力详细设计、数据模型与迁移规划 V31~V35、接口/前端清单、验收与红线）见《Phase2.7-未来演进规划-迭代六至迭代十.md》。本小节仅给出与现有 Agent/沙箱阶段划分的衔接口径。
+
+| 迭代 / 阶段 | 主题 | 蓝图能力 key | 与 AI/沙箱及既有能力的接续要点 |
+| --- | --- | --- | --- |
+| 迭代六 M6 | 数据消费与运营闭环 | `data-service-publish`、`data-subscription`、`result-sink`、`semantic-layer`、`ai-data-qa`、`data-reconciliation`、`consumption-insight` | 结果表从可查可导出升级为数据服务/订阅/反向同步；`ai-data-qa` 作为 `ai-capability-hub` 工具经语义层只读查询，复用 `data-perm`/脱敏/审批/审计 |
+| 迭代七 M7 | 采集规模化与运行可靠性 | `trigger-center`、`backfill-replay`、`executor-scaling`、`sla-priority`、`ops-kill-switch`、`alert-escalation`、`notify-hub`、`observe-otel` | 沙箱接入层/Worker 池的租约、幂等、死信与背压模式横向复用；`backfill-replay` 与 `AI_SCRIPT` 人工确认执行共用重跑口径；`observe-otel` 承接 §13.6.5 的 trace 与指标外接 |
+| 迭代八 M8 | 治理智能与合规深化 | `sensitive-discovery`、`quality-rule-dsl`、`schema-drift-insight`、`data-standard`、`data-lifecycle`、`audit-integrity`、`kms-key-rotation`、`crypto-sm-compat` | `kms-key-rotation` 把 §13.6.4 `sandbox-credential-vault` 的短期凭据加密从本地密钥推进到外部 KMS/信封加密；`audit-integrity` 让 `agent_trace` 与审计日志同链防篡改；`schema-drift-insight` 复用 `lineage` 定位 AI 脚本/映射受影响对象 |
+| 迭代九 M9 | 生态扩展与平台化 | `connector-plugin-sdk`、`edge-collector`、`dataops-config-as-code`、`approval-workflow-config`、`collaboration-hub`、`metering-billing`、`template-market` | `connector-plugin-sdk` 在 `source-type-registry` 上开放 SPI，收敛 §13.6.6 P2 `ai-external-connectors`；`edge-collector` 复用 `sandbox-task-protocol` 与 `ai-result-ingest` 的结果包/幂等/入库约束；`template-market` 从 FUTURE 升级至 M9，与 `ai-capability-ecosystem` 目录互通 |
+| 迭代十 M10 | AI 治理与智能深化 | `ai-governance-console`、`ai-multimodal-ingest`、`ai-data-synthesis`、`ai-recommendation`、`ai-reconcile-copilot`、`ai-ops-runbook` | 承接 §13.6.6 P1/P2：模型路由与成本分摊、红线策略、提示词/技能版本灰度；多模态解析在 `sandbox-browser` 与动态工具目录内执行；所有 AI 建议仍为草稿，写操作走确认卡片与审计，结果只经 `IngestService` 入库 |
+| 迭代十一 M11 | 容量底座与多租户（Phase2.8） | `tenant-isolation`、`multi-tenant`、`metadata-sharding`、`result-shared-table`、`ingest-buffer`、`dedup-tiering`、`policy-decision-cache`、`audit-streaming` | 多租户隔离与分级、业务元数据分片、结果逻辑表统一分区大表、写入 Kafka 缓冲、去重分层、权限决策缓存/脱敏投影、审计流式化；AI/沙箱消费仍经查询网关只读、`IngestService` 唯一入口不变 |
+| 迭代十二 M12 | 千亿湖仓与极速访问服务（Phase2.8） | `lakehouse`、`columnar-mpp`、`materialized-view`、`query-gateway`、`result-cache`、`push-channel`、`kafka-stream`、`asset-catalog` | 湖仓 + 列存 MPP + 物化视图 + 统一查询网关/查询预算 + 多级缓存 + 推送优先；`ai-data-qa`、`kafka-stream`、`asset-catalog` 接入查询网关/网关预算 |
+| 迭代十三 M13 | 云上托管与单元化弹性（Phase2.8） | `cloud-managed`、`cell-multi-region`、`edge-cache`、`elastic-scaling`、`finops-metering`、`priv-degrade-tier` | 云托管组件抽象与迁移、单元化多活、边缘缓存、弹性扩缩与容量门禁、租户成本分摊、私有化轻量降级档 |
+| FUTURE | 远期演进 | `cdc`、`ai-autonomous-pipeline`、`ai-capability-ecosystem` | 保持不变；`multi-tenant`/`lakehouse`/`kafka-stream`/`asset-catalog` 已由 M11~M13（Phase2.8）承接；其中 `ai-autonomous-pipeline` 在 M7/M8 的可靠性、审计与审批流能力之上再评估端到端自动串联 |
+
+**衔接红线**：M6~M10 不修改 §0 的六条设计原则与 §13.6 的结果包/唯一入库/沙 箱非信任边界约定；`agent-service` 与沙箱不直连业务库/结果表、不持有明文凭据，新 增模型路由、多模态工具、运维助手均经 `ai-capability-hub` 注册与受控代理。
+
+**容量与高性能演进（M11~M13，Phase2.8）**：面向千亿结果行、千万级业务元数据、千万 QPS 峰值与多租户、毫秒级读写；AI 能力全部作为查询网关/工具层的只读消费方，多模态结果只经 `IngestService` 与 `ingest-buffer` 受控落库，详见《Phase2.8-容量与高性能演进规划.md》。
