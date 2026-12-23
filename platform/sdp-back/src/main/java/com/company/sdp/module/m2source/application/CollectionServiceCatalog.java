@@ -47,10 +47,13 @@ public class CollectionServiceCatalog {
                                 action("hot/spot/data", "短视频热点榜采集", "/collection/dd/hot/spot/data", "/collection/dd/activity/data/status",
                                         "采集抖店短视频热点榜数据", List.of())
                         )),
-                new PlatformDef("jxlm", "精选联盟", "精选联盟订单与团长服务费数据",
+                new PlatformDef("jxlm", "精选联盟", "精选联盟订单与团长服务费数据（支持按店铺补采）",
                         List.of(
                                 action("order/data", "联盟订单采集", "/collection/jxlm/order/data", "/collection/jxlm/order/data/status",
-                                        "采集精选联盟订单数据", List.of())
+                                        "采集精选联盟订单数据", List.of()),
+                                action("order/data/supplement", "联盟订单补采", "/collection/jxlm/order/data/supplement", "/collection/jxlm/order/data/status",
+                                        "按店铺白名单补采精选联盟订单数据",
+                                        List.of(param("shops", "店铺白名单", "多个店铺名逗号分隔，留空补采全部", false)))
                         )),
                 new PlatformDef("luopan", "抖音罗盘", "抖音罗盘商品卡/直播间数据及历史补采",
                         List.of(
@@ -97,7 +100,8 @@ public class CollectionServiceCatalog {
                                         "采集京东直播内容分析数据", List.of()),
                                 action("analyze/supplement/data", "直播内容分析补采", "/collection/jdzb/analyze/supplement/data", "/collection/jdzb/data/status",
                                         "按日期逐天补采京东直播数据（需填开始日期）",
-                                        List.of(param("start", "开始日期", "YYYY-MM-DD", true),
+                                        List.of(param("users", "店铺名称关键词", "按店铺名称包含匹配，留空采集全部", false),
+                                                param("start", "开始日期", "YYYY-MM-DD", true),
                                                 param("end", "结束日期", "YYYY-MM-DD，留空补到当天", false)))
                         )),
                 new PlatformDef("pinduoduo", "拼多多", "拼多多直播数据（总览 + 场次商品明细）",
@@ -119,6 +123,13 @@ public class CollectionServiceCatalog {
                                         List.of(param("accounts", "账号白名单", "多个账号逗号分隔", false),
                                                 param("start", "开始日期", "YYYY-MM-DD", false),
                                                 param("end", "结束日期", "YYYY-MM-DD", false)))
+                        )),
+                new PlatformDef("collectionService", "采集服务状态", "采集执行服务自身存活与运行状态接口（collectionService，不产出业务数据）",
+                        List.of(
+                                action("is/running", "服务存活检查", "/service/status/is/running", "/service/status/data/status",
+                                        "提交一次空任务判断采集服务是否存活/空闲（code=0 表示服务可用）", List.of()),
+                                action("data/status", "运行状态查询", "/service/status/data/status", "/service/status/data/status",
+                                        "查询 collectionService 任务是否运行中及最近起止时间", List.of())
                         ))
         );
     }

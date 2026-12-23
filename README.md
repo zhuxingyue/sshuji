@@ -45,9 +45,9 @@
 | 工作台 | 需求/数据源/任务/结果/告警指标聚合、近 7 天结果趋势、最近执行任务；按角色模块权限返回数据 |
 | 采集需求 | 分步登记、富文本说明与附件/内嵌图片、状态流转（待审核/已驳回/开发中/采集中/已完成/已归档）、需求变更、字段新增审批、版本与流转留痕 |
 | 技术映射 | 审核通过后由采集执行者补全源字段、结果表 key、类型/转换/校验/默认值；不重新审核、不升版本；映射不完整时拦截建任务与执行 |
-| 数据源管理 | DB 直连与数据服务（SERVICE）两类；凭据 AES 加密、掩码回显、连通性探测、频率约束；SERVICE 对接采集执行服务（5600）统一接口目录；网页类数据源可在线校验 `robots.txt` 并留存结果 |
-| 任务调度 | Quartz JDBC 集群 Cron 调度、手动执行、失败重试退避、执行日志；新建任务默认停用，手动执行不受启停限制 |
-| 采集结果 | 按需求/子表独立物理表（`r_<demandId>[_<tableKey>]`，1:N，按月分区、动态列），增量水位线、两级去重、质量评分；结果查询、行详情、字段映射（含数据分级标签）、CSV 导出（无导出审批，但需登记用途与共享范围） |
+| 数据源管理 | DB 直连与数据服务（SERVICE）两类；凭据 AES 加密、掩码回显、连通性探测、频率约束；SERVICE 对接采集执行服务（5600）统一接口目录（含精选联盟按店铺补采、京东直播补采按店铺名称关键词、采集服务存活/状态类接口，状态类接口不产出结果表、无需配置结果表）；网页类数据源可在线校验 `robots.txt` 并留存结果 |
+| 任务调度 | Quartz JDBC 集群 Cron 调度、手动执行、失败重试退避、执行日志；新建任务默认停用，手动执行不受启停限制；单次执行多轮排空（每轮最多 `SDP_MAX_FETCH_ROWS` 行，最多 `SDP_MAX_DRAIN_ROUNDS` 轮 / `SDP_MAX_DRAIN_SECONDS` 秒，后续轮次不重复触发采集，水位不推进时提前终止，超出上限的数据留待下次调度继续消费） |
+| 采集结果 | 按需求/子表独立物理表（`r_<demandId>[_<tableKey>]`，1:N，按月分区、动态列），增量水位线（数值水位按数值比较、日期时间按字典序）、两级去重（落库成功后登记 MD5，500 行分片写入）、质量评分（多轮排空按累计行数评分）；结果查询、行详情、字段映射（含数据分级标签）、CSV 导出（无导出审批，但需登记用途与共享范围） |
 | 审批中心 | 需求审核通过/驳回与待办（`DEMAND`）；迭代三支持采集脚本（`SCRIPT`）与字段映射草稿（`MAPPING`）待办与决策；审批记录与流程；导出审批已撤销 |
 | 监控告警 | 告警规则 CRUD 与分级告警（含首次空批次告警）、认领/关闭闭环、多渠道通知（LOG/WEBHOOK/EMAIL/IM/TICKET）、按规则收敛、通知记录与失败重试、静默窗口（规则/任务/级别三维，窗口内通知不外发、人工可补发） |
 | 运行看板与链路追踪 | 执行/质量/告警/通知指标聚合、批次链路阶段耗时分解（拉取/映射/入库/质量）、失败环节定位、关联告警与通知记录 |
@@ -126,5 +126,6 @@ npm start               # npm 启动自动加载 .env；后端需同步设置 SD
 - **部署环境与组件**：所有中间件连接一律由环境变量注入（`application.yml` 默认仅指向本机且无内置账号密码）；生产使用 `platform/deploy/.env.production.example` 并替换全部 `CHANGE_ME`、执行 `chmod 600 .env`；MySQL 账号需具备建库/建表/ALTER/INDEX/REFERENCES/TRIGGER 权限；Redis 支持 ACL `REDIS_USERNAME`/`REDIS_PASSWORD`；RabbitMQ 支持 `MQ_VHOST`（队列/交换机自动声明）；MinIO 桶首次使用时自动创建。详见 `platform/deploy/README.md` §2。
 - **关键安全配置**：生产必须覆盖 `JWT_SECRET`、`SDP_CRYPTO_KEY`、`SDP_AGENT_TOKEN`、数据库 / Redis / RabbitMQ / MinIO / 采集结果库凭据；`SDP_CRYPTO_KEY` 变更后已加密的数据源凭据将无法解密，请谨慎变更并提前备份。`SDP_SEED_DEMO=false` 关闭演示数据初始化（容器编排默认 `false`），`SDP_LOG_LEVEL` 控制日志级别（生产建议 `info`）。
 - **降级开关**：`SDP_REDIS_ENABLED=false`（进程内锁）、`SDP_MQ_ENABLED=false`（ 进程内异步）、`SDP_MINIO_ENABLED=false`（导出/附件落本地 `/app/data` 或 `./data`）。
+- **采集排空配置**（Worker 执行链）：`SDP_MAX_FETCH_ROWS`（单轮最多拉取行数，默认 `1000`）、`SDP_MAX_DRAIN_ROUNDS`（单次执行最多排空轮数，默认 `50`）、`SDP_MAX_DRAIN_SECONDS`（单次执行排空阶段最长秒数，默认 `240`）；达到轮数或时长上限时停止继续拉取，剩余数据留待下次调度继续消费；任务分布式锁 TTL 会覆盖「等待采集完成 + 多轮排空」总时长。
 - **迭代二配置**：告警渠道 `SDP_ALERT_WEBHOOK_URL` / `SDP_ALERT_EMAIL_URL` / `SDP_ALERT_IM_URL` / `SDP_ALERT_TICKET_URL`（未配置的渠道通知记为「未配置」）、通知重试 `SDP_ALERT_NOTIFY_*`；开放 API `SDP_OPENAPI_SKEW_SECONDS` / `SDP_OPENAPI_NONCE_TTL_SECONDS` / `SDP_OPENAPI_IDEMPOTENCY_TTL_HOURS` / `SDP_OPENAPI_DEBUG_BASE_URL`；Webhook `SDP_WEBHOOK_MAX_ATTEMPTS` / `SDP_WEBHOOK_INITIAL_DELAY_MS` / `SDP_WEBHOOK_POLL_MS` / `SDP_WEBHOOK_TIMEOUT_SECONDS`；质量阈值 `SDP_QUALITY_THRESHOLD`。
 - **迭代三配置（Agent 独立服务）**：`SDP_AGENT_TOKEN`（平台 `/api/v1/ai-tools/**` 与 `agent-service` 共用的服务令牌，两边必须一致；同时用作站内用户上下文透传的 HMAC 签名密钥，平台侧未配置时接口返回 503、令牌无效 401）、`SDP_AGENT_DAILY_TOKEN_LIMIT`（平台侧单日单需求 Token 配额，默认 200000，0 不限；Redis 不可用降级本地计数）、站内 AI 助手代理 `SDP_AGENT_SERVICE_ENABLED`（默认 `true`，置 `false` 关闭 `/api/v1/agent/**` 入口）/ `AGENT_SERVICE_BASE_URL`（本地默认 `http://127.0.0.1:3080`，容器内 `http://agent-service:3080`）/ `SDP_AGENT_SERVICE_TIMEOUT_MS`（单次生成/对话请求默认 `120000`）/ `SDP_AGENT_STREAM_TIMEOUT_MS`（SSE 流超时，映射 `sdp.agent-service.stream-timeout-ms`，默认 `300000`，与 Nginx `/api/` 300s 读超时对齐）、`AGENT_PORT`（服务监听端口，容器内固定 3080 且不映射宿主端口）、`SDP_PLATFORM_BASE_URL`（容器内 `http://sdp-back:8080`）、`AGENT_MODEL` / `AGENT_LIGHT_MODEL` / `AGENT_MODEL_BASE_URL` / `AGENT_MODEL_API_KEY`（未配置则 Harness 禁用走降级）/ `AGENT_MODEL_TIMEOUT_MS` / `AGENT_MODEL_MAX_RETRIES` / `AGENT_CHAT_TIMEOUT_MS`（对话流式模型超时，默认 120000）/ `AGENT_CHAT_MAX_ROUNDS`（单轮工具循环上限，默认 6）/ `AGENT_QUOTA_ENABLED` / `AGENT_QUOTA_ESTIMATE_TOKENS` / `AGENT_PROMPT_VERSION` / `AGENT_SKILL_VERSION` / `AGENT_HTTP_TIMEOUT_MS`。剩余事项与演进路线见 Phase2.5 文档 §13 与 `platform/agent-service/README.md`。

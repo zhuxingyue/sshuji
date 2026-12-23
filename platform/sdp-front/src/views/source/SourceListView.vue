@@ -153,7 +153,7 @@
               {{ currentServiceAction.description }} · 状态接口：<span class="mono">{{ currentServiceAction.statusPath }}</span>
             </div>
           </el-form-item>
-          <el-form-item label="结果表" required>
+          <el-form-item v-if="currentServiceResultTables.length" label="结果表" required>
             <el-select
               v-model="form.serviceResultTables"
               placeholder="选择采集服务结果表（可多选）"
@@ -175,6 +175,9 @@
               </el-option>
             </el-select>
             <div class="muted tip">可勾选一张或多张结果表；触发采集后只触发一次并等待后台任务完成，再按各表增量字段分别增量读取新增行，经字段映射写入平台采集结果表。</div>
+          </el-form-item>
+          <el-form-item v-else label="结果表">
+            <div class="muted tip">该接口为服务状态/存活查询接口，不产出结果表数据，无需配置结果表。</div>
           </el-form-item>
           <el-form-item v-if="form.serviceResultTables.length" label="增量字段">
             <div class="service-table-grid">
@@ -677,7 +680,7 @@ function buildServiceConfig(): any | null {
     }
     tables.push(t)
   }
-  if (!tables.length) {
+  if (!tables.length && currentServiceResultTables.value.length) {
     ElMessage.error('请选择或填写采集服务结果表')
     return null
   }
@@ -708,8 +711,8 @@ function buildServiceConfig(): any | null {
     platformName: currentServicePlatform.value?.name || '',
     endpoint: action.endpoint,
     statusPath: action.statusPath,
-    resultTable: resultTables[0].table,
-    incrementalColumn: resultTables[0].incrementalColumn,
+    resultTable: resultTables.length ? resultTables[0].table : undefined,
+    incrementalColumn: resultTables.length ? resultTables[0].incrementalColumn : undefined,
     resultTables,
     params
   }

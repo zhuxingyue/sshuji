@@ -52,6 +52,10 @@ public final class CollectionResultTables {
                     new ResultTableDef("dd_order_data_shop", "联盟订单-店铺", "id"),
                     new ResultTableDef("dd_order_data_server", "联盟订单-服务费", "id")
             )),
+            Map.entry("/collection/jxlm/order/data/supplement", List.of(
+                    new ResultTableDef("dd_order_data_shop", "联盟订单-店铺", "id"),
+                    new ResultTableDef("dd_order_data_server", "联盟订单-服务费", "id")
+            )),
 
             // ---- 抖音罗盘 ----
             Map.entry("/collection/lp/product/card", List.of(
@@ -124,6 +128,11 @@ public final class CollectionResultTables {
             return List.of();
         }
         return BY_ENDPOINT.getOrDefault(endpoint, List.of());
+    }
+
+    /** 服务状态类接口（/service/status/**）：不产出结果表数据，无需配置结果表映射。 */
+    public static boolean isStatusOnly(String endpoint) {
+        return endpoint != null && endpoint.startsWith("/service/status");
     }
 
     public static ResultTableDef find(String endpoint, String table) {

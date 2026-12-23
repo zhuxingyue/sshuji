@@ -32,6 +32,11 @@ public class QualityChecker {
         return score(total, pass);
     }
 
+    /** 按累计的落库行数与校验通过行数评分（多轮排空不保留全量行明细）。 */
+    public QualityOutcome evaluateCounts(int total, int pass) {
+        return score(total, Math.min(Math.max(pass, 0), Math.max(total, 0)));
+    }
+
     private QualityOutcome score(int total, int pass) {
         BigDecimal score = total == 0
                 ? BigDecimal.valueOf(100)

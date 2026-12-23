@@ -45,6 +45,12 @@ public class JobRunService {
     @Value("${sdp.worker.retry-delay-cap-seconds:30}")
     private int retryDelayCapSeconds;
 
+    @Value("${sdp.collection-service.wait-timeout-seconds:1800}")
+    private long collectionWaitTimeoutSeconds;
+
+    @Value("${sdp.worker.max-drain-seconds:240}")
+    private int maxDrainSeconds;
+
     /** 进程启动时间，用于区分上次进程遗留日志与本次启动后新产生的执行日志。 */
     private final LocalDateTime bootTime = LocalDateTime.now();
 
@@ -55,7 +61,9 @@ public class JobRunService {
             return;
         }
         String lockKey = "sdp:lock:job:" + job.getJobId();
-        long ttl = (job.getTimeout() == null ? 300 : job.getTimeout()) + 120L;
+        long timeout = job.getTimeout() == null ? 300 : job.getTimeout();
+        // 锁 TTL 覆盖「等待采集完成 + 多轮排空」的总时长，避免执行未结束时锁提前过期导致并发重复执行
+        long ttl = Math.max(timeout, collectionWaitTimeoutSeconds + maxDrainSeconds) + 120L;
         String token = distributedLock.tryLock(lockKey, ttl);
         if (token == null) {
             log.warn("任务正在执行，跳过本次触发 jobId={}", job.getJobId());

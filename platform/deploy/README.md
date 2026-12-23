@@ -194,7 +194,8 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
 
 - **双数据源**：`bizDataSource`（@Primary）与 `resultDataSource` 均用 Hikari 显式配置，避免属性二次绑定。
 - **Quartz 集群**：`QRTZ_*` 表由迁移脚本 V2 创建，`LocalDataSourceJobStore` 绑定业务库；多副本部署时 `org.quartz.scheduler.instanceId=AUTO` 自动组集群。
-- **执行链**：需求映射完整性校验（源字段或默认值）→ 拉取（DB 直连 / SERVICE 触发采集服务并增量读取结果库）→ 字段映射/校验/清洗 → 两级去重 → 质量评分 → 写入需求独立结果表（默认表 + 子表，按月分区）→ 更新水位线；全重复批次不落结果，首次空批次触发告警。
+- **执行链**：需求映射完整性校验（源字段或默认值）→ 拉取（DB 直连 / SERVICE 触发采集服务并增量读取结果库）→ 字段映射/校验/清洗 → 两级去重 → 质量评分 → 写入需求独立结果表（默认表 + 子表，按月分区）→ 更新水位线；全重复批次不落结果，首次空批次触发告警。单次执行按轮次多轮排空：首轮触发采集，后续轮次带 `__sdp_skip_trigger` 标记仅按新水位增量读取（不重复触发采集服务）；每轮最多 `SDP_MAX_FETCH_ROWS`（默认 1000）行，上限 `SDP_MAX_DRAIN_ROUNDS`（默认 50 轮）与 `SDP_MAX_DRAIN_SECONDS`（默认 240 秒），达到上限后剩余数据留待下次调度继续消费；本批不足满批、水位未推进（防无水位字段时死循环）或到达上限时终止。去重 MD5 改为写入结果表成功后再登记（避免写入失败重试时整批被判重丢数据），结果写入与去重登记均按 500 行分片批量提交；质量评分按本次执行累计落库行数/通过行数计算，质量结果与 Webhook 通知每次执行只落一次。任务分布式锁 TTL 覆盖「等待采集完成 + 多轮排空」总时长（`max(job.timeout, 采集等待超时 + maxDrainSeconds) + 120s`）。
+- **采集服务接口目录**（`GET /api/v1/sources/service-catalog`）：与采集执行服务路由对齐，覆盖飞瓜智投、抖店、精选联盟、抖音罗盘、飞瓜数据、京东直播、拼多多、淘宝直播 8 个采集平台，共 23 个采集触发接口及 `collectionService` 平台 2 个服务状态接口（`/service/status/is/running` 存活检查、`/service/status/data/status` 运行状态）。精选联盟新增「联盟订单补采」（`/collection/jxlm/order/data/supplement`，参数 `shops` 店铺白名单逗号分隔，结果表 `dd_order_data_shop` / `dd_order_data_server`）；京东直播补采新增 `users` 店铺名称关键词参数；`/service/status/**` 状态类接口不产出结果表，前端保存与后端探测/执行均无需配置结果表。
 - **任务状态**：新建任务默认「停用」（仅不注册 Quartz 定时调度）；手动执行不受启停限制；仅「启用」任务参与定时调度。技术映射保存仅在源字段/tableKey 变化时重置关联任务水位。
 - **结果存储**：物理表名 `r_<demandId>`（默认表）或 `r_<demandId>_<tableKey>`（数据服务子表），旧宽表 `collect_result` 仅保留只读用于历史回填。
 - **合规**：需求须审批生效后才能关联数据源/建任务；结果查询与导出统一实时脱敏；导出不再走审批（仅校验 `result:export`），但必须登记用途与共享范围并受需求声明约束（见下文 FR-08 要点）；写操作 100% 落 `audit_log` 并携带 trace_id。
@@ -229,6 +230,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
 | 迁移失败 | 检查账号是否有建库/建表/ALTER 权限；脚本为 MySQL 5.7 兼容语法，勿引入 8.0 特性 |
 | 建任务/执行被拒绝（映射不完整） | 由采集执行者/管理者在需求详情「补全技术映射」补齐缺失的源字段或默认值 |
 | 采集结果无新数据 | 检查采集执行服务（SERVICE 来源）是否在 5600 端口可用、任务是否被触发、增量基线是否已到源表最大值 |
+| 单次执行未消费完全部新增数据 | 单次执行最多排空 `SDP_MAX_DRAIN_ROUNDS` 轮（默认 50，每轮最多 `SDP_MAX_FETCH_ROWS` 默认 1000 行）且受 `SDP_MAX_DRAIN_SECONDS`（默认 240 秒）约束，超出部分留待下次调度继续消费；若日志提示「水位未推进」需检查字段映射是否配置了水位字段且源数据水位递增；也可调大 `SDP_MAX_DRAIN_ROUNDS` / `SDP_MAX_DRAIN_SECONDS` 后重启服务 |
 | 数据源凭据解密失败 | 确认 `SDP_CRYPTO_KEY` 与加密时一致（未在升级时误改） |
 | 告警通知记录为「未配置」 | 对应渠道端点未配置，填写 `SDP_ALERT_WEBHOOK_URL` / `SDP_ALERT_EMAIL_URL` / `SDP_ALERT_IM_URL` / `SDP_ALERT_TICKET_URL` 后重新触发 |
 | 告警通知记录为「已静默」 | 命中了生效中的静默窗口（错误信息含窗口名称）；如需立即送达可在通知记录手动「补发」，或在「监控告警 → 静默窗口」停用/删除对应窗口 |

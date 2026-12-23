@@ -154,6 +154,10 @@ sdp:
     thread-count: ${SDP_WORKER_THREADS:8}
     max-preview-rows: 200
     max-fetch-rows: ${SDP_MAX_FETCH_ROWS:1000}
+    # 单次执行最多排空轮数（每轮最多 max-fetch-rows 行），超出留给下次调度继续消费
+    max-drain-rounds: ${SDP_MAX_DRAIN_ROUNDS:50}
+    # 单次执行排空阶段最长耗时（秒），防止长时间占用执行线程与分布式锁
+    max-drain-seconds: ${SDP_MAX_DRAIN_SECONDS:240}
     quality-threshold: ${SDP_QUALITY_THRESHOLD:90}
     retry-delay-cap-seconds: ${SDP_RETRY_DELAY_CAP:30}
 

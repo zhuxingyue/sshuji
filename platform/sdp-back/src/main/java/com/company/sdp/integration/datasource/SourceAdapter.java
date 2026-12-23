@@ -11,6 +11,9 @@ public interface SourceAdapter {
     /** 多结果表适配器在每行数据上标记来源结果表名的保留键（映射/入库前会移除）。 */
     String RESULT_TABLE_MARKER = "__sdp_result_table";
 
+    /** 多轮排空时后续轮次的配置标记：本次已触发过采集，只按新水位读取结果，避免重复触发采集服务。 */
+    String SKIP_TRIGGER = "__sdp_skip_trigger";
+
     /** DB / API / FILE / WEB */
     String type();
 

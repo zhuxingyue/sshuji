@@ -183,7 +183,7 @@ public class ResultRepository {
             marks.append(",?");
         }
         String sql = "INSERT INTO `" + table + "`(" + cols + ") VALUES(" + marks + ")";
-        jdbc.batchUpdate(sql, rows.stream().map(r -> {
+        List<Object[]> argsList = rows.stream().map(r -> {
             List<Object> args = new ArrayList<>();
             args.add(r.get("job_id"));
             args.add(r.get("batch_no"));
@@ -196,7 +196,12 @@ public class ResultRepository {
                 args.add(r.get(c));
             }
             return args.toArray();
-        }).toList());
+        }).toList();
+        // 分片批量写入：单次执行多轮排空时避免超长多值 SQL / 大事务
+        int chunk = 500;
+        for (int i = 0; i < argsList.size(); i += chunk) {
+            jdbc.batchUpdate(sql, argsList.subList(i, Math.min(i + chunk, argsList.size())));
+        }
     }
 
     public PageResult<Map<String, Object>> pageResults(String tableName, LocalDateTime start, LocalDateTime end,

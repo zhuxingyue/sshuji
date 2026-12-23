@@ -102,6 +102,10 @@ public class DataServiceSourceAdapter implements SourceAdapter {
             }
             // 同时校验结果库结果表是否可读取，避免触发采集后才发现外部库配置不可用
             List<ResolvedTarget> targets = resolveTargets(config, endpoint);
+            if (targets.isEmpty()) {
+                // 服务状态类接口（collectionService）不产出数据表
+                return new ProbeResult(true, latency, state + "，服务状态接口（无结果表）");
+            }
             List<String> readable = new ArrayList<>();
             for (ResolvedTarget target : targets) {
                 try {
@@ -128,9 +132,14 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         }
         Map<String, String> params = flattenParams(config.get("params"));
         List<ResolvedTarget> targets = resolveTargets(config, endpoint);
+        if (targets.isEmpty()) {
+            // 服务状态类接口（collectionService）不产出结果行，无需触发与等待
+            return List.of();
+        }
         String statusPath = firstText(config.get("statusPath"), deriveStatusPath(endpoint));
         Map<String, String> watermarks = flattenWatermarks(config);
         boolean multi = targets.size() > 1;
+        boolean skipTrigger = Boolean.parseBoolean(String.valueOf(config.get(SourceAdapter.SKIP_TRIGGER)));
 
         // 增量基线：优先取各表上一次成功批次水位；首次执行取触发前结果表最大值，只拉取本次新增行
         Map<String, Object> baselines = new LinkedHashMap<>();
@@ -144,35 +153,39 @@ public class DataServiceSourceAdapter implements SourceAdapter {
             }
             baselines.put(target.table(), baseline);
         }
-        StatusSnapshot before = StringUtils.hasText(statusPath) ? readStatus(baseUrl, statusPath) : null;
-        String triggerTime = LocalDateTime.now().format(TS_FMT);
+        if (skipTrigger) {
+            // 多轮排空：采集服务本次已触发完成，后续轮次只按新水位读取结果库
+            putWatermarkFields(config, targets);
+        } else {
+            StatusSnapshot before = StringUtils.hasText(statusPath) ? readStatus(baseUrl, statusPath) : null;
+            String triggerTime = LocalDateTime.now().format(TS_FMT);
 
-        HttpResult res;
-        try {
-            res = get(baseUrl, endpoint, params, 30);
-        } catch (Exception e) {
-            throw new IllegalStateException("数据服务触发失败：" + e.getMessage(), e);
+            HttpResult res;
+            try {
+                res = get(baseUrl, endpoint, params, 30);
+            } catch (Exception e) {
+                throw new IllegalStateException("数据服务触发失败：" + e.getMessage(), e);
+            }
+            if (res.status >= 300) {
+                throw new IllegalStateException("数据服务触发失败：HTTP " + res.status);
+            }
+            JsonNode root = parseSafe(res.body);
+            int code = root != null && root.has("code") ? root.get("code").asInt(-1) : 0;
+            String message = root == null ? res.body : firstText(root.get("msg"), root.get("data"));
+            if (code != 0) {
+                throw new IllegalStateException("数据服务触发失败：" + (StringUtils.hasText(message) ? message : "code=" + code));
+            }
+            putWatermarkFields(config, targets);
+            // 兼容返回结构化行数组的接口；采集服务的触发接口默认只返回提交结果
+            List<Map<String, Object>> direct = extractRows(root, maxRows);
+            if (!direct.isEmpty()) {
+                return direct;
+            }
+            if (!StringUtils.hasText(statusPath)) {
+                throw new IllegalStateException("数据服务缺少状态查询接口 statusPath，无法等待采集完成");
+            }
+            waitForCompletion(baseUrl, statusPath, before, triggerTime, config);
         }
-        if (res.status >= 300) {
-            throw new IllegalStateException("数据服务触发失败：HTTP " + res.status);
-        }
-        JsonNode root = parseSafe(res.body);
-        int code = root != null && root.has("code") ? root.get("code").asInt(-1) : 0;
-        String message = root == null ? res.body : firstText(root.get("msg"), root.get("data"));
-        if (code != 0) {
-            throw new IllegalStateException("数据服务触发失败：" + (StringUtils.hasText(message) ? message : "code=" + code));
-        }
-        putWatermarkFields(config, targets);
-        // 兼容返回结构化行数组的接口；采集服务的触发接口默认只返回提交结果
-        List<Map<String, Object>> direct = extractRows(root, maxRows);
-        if (!direct.isEmpty()) {
-            return direct;
-        }
-        if (!StringUtils.hasText(statusPath)) {
-            throw new IllegalStateException("数据服务缺少状态查询接口 statusPath，无法等待采集完成");
-        }
-
-        waitForCompletion(baseUrl, statusPath, before, triggerTime, config);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ResolvedTarget target : targets) {
             Object baseline = baselines.get(target.table());
@@ -256,6 +269,9 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         if (targets.isEmpty()) {
             String table = str(config.get("resultTable"));
             if (!StringUtils.hasText(table)) {
+                if (CollectionResultTables.isStatusOnly(endpoint)) {
+                    return targets;
+                }
                 if (catalog.isEmpty()) {
                     throw new IllegalStateException("采集接口未配置结果表映射，请在数据源连接配置中指定 resultTable：" + endpoint);
                 }

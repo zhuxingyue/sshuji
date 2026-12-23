@@ -47,8 +47,18 @@ public class DedupService {
             }
             kept.add(transformed.rows().get(i));
         }
-        register(demandId, kept.stream().map(r -> canonicalMd5(r.data())).toList());
         return new DedupResult(kept, duplicate);
+    }
+
+    /**
+     * 结果落库成功后登记已处理 MD5。
+     * 不在 filter 内预先登记：落库失败重试时，预登记的 MD5 会让整批数据被判重跳过而丢数据。
+     */
+    public void register(String demandId, List<FieldMappingEngine.Row> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        registerMd5(demandId, rows.stream().map(r -> canonicalMd5(r.data())).toList());
     }
 
     public String canonicalMd5(Map<String, Object> data) {
@@ -87,12 +97,16 @@ public class DedupService {
         return result;
     }
 
-    private void register(String demandId, List<String> md5s) {
+    private void registerMd5(String demandId, List<String> md5s) {
         if (md5s.isEmpty()) {
             return;
         }
-        bizJdbc.batchUpdate("INSERT IGNORE INTO result_dedup(demand_id, data_md5) VALUES(?,?)",
-                md5s.stream().map(m -> new Object[]{demandId, m}).toList());
+        int chunk = 500;
+        for (int i = 0; i < md5s.size(); i += chunk) {
+            List<String> part = md5s.subList(i, Math.min(i + chunk, md5s.size()));
+            bizJdbc.batchUpdate("INSERT IGNORE INTO result_dedup(demand_id, data_md5) VALUES(?,?)",
+                    part.stream().map(m -> new Object[]{demandId, m}).toList());
+        }
     }
 
     public record DedupResult(List<FieldMappingEngine.Row> rows, int duplicateCount) {
