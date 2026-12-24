@@ -2,7 +2,7 @@
 
 > 定位：迭代三（FR-05 AI 智能体）与迭代四（FR-12 自动化采集）的**服务化落地实施方案**。
 > 关系：在《Phase2-智能体编排方案.md》的应用设计基础上，明确"Agent 独立服务 + 受约束多 Agent + 自动化执行独立服务"的架构决策与分期落地路径；总体选型沿用 Phase1/Phase2，不推翻既有结论（DeepSeek Harness、Node 24 LTS、端口 3080、一套沙箱/审批/来源标签）。
-> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 18 个受控工具 + 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；**能力边界扩展（执行/检索/编码、浏览器驱动、平台 MCP 网关与第三方技能、外部数据连接）与沙箱结果受控落库（结果包 + 平台唯一入库入口）规划见 §13.6**；**数据源通用化（凭证/连接/采集参数/参数变量四层）与需求多源、任务多源（A 方案）已立项为迭代五（蓝图 M4.5），见 §13.7 与《Phase2.6-迭代五数据源通用化与多源任务实施方案》**；**迭代六~迭代十的未来演进规划（数据消费与运营闭环、采集规模化与运行可靠性、治理智能与合规深化、生态扩展与平台化、AI 治理与智能深化）见 §13.8 与《Phase2.7-未来演进规划-迭代六至迭代十》**；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
+> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 18 个受控工具 + 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；**能力边界扩展（执行/检索/编码、浏览器驱动、平台 MCP 网关与第三方技能、外部数据连接）与沙箱结果受控落库（结果包 + 平台唯一入库入口）规划见 §13.6**；**数据源通用化（凭证/连接/采集参数/参数变量四层）与需求多源、任务多源（A 方案）已立项为迭代五（蓝图 M4.5），见 §13.7 与《Phase2.6-迭代五数据源通用化与多源任务实施方案》**；**迭代六~迭代十的未来演进规划（数据消费与运营闭环、采集规模化与运行可靠性、治理智能与合规深化、生态扩展与平台化、AI 治理与智能深化）见 §13.8 与《Phase2.7-未来演进规划-迭代六至迭代十》**；**非结构化数据采集专项（原件资产/解析流水线/结果建模/切片检索/自由文本治理，蓝图 M5.5 / 迭代六前置专项，排在 M6 之前）见 §13.8 与《Phase2.9-非结构化数据采集演进规划.md》**；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
 
 ---
 
@@ -553,6 +553,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 
 | 迭代 / 阶段 | 主题 | 蓝图能力 key | 与 AI/沙箱及既有能力的接续要点 |
 | --- | --- | --- | --- |
+| 迭代六前置专项 M5.5 | 非结构化数据采集（Phase2.9，排在 M6 之前） | `unstructured-asset-store`、`unstructured-source-connectors`、`unstructured-parse-pipeline`、`unstructured-result-model`、`unstructured-quality-evidence`、`unstructured-chunk-index`、`unstructured-governance` | 原件资产与对象存储、非结构化来源适配与连接器（对象存储/解析/网页）、解析编排与结果包（经 `ai-result-ingest`/`IngestService` 入库）、结果建模与引用（`file_id` + 结构化字段 + 定位证据）、解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；排在迭代六数据消费与运营闭环（M6）之前：P0 元数据台账与 P1 解析型结构化行先行（承接 M4 沙箱），P2/P3 随 M8/M9/M10/M12 增强 |
 | 迭代六 M6 | 数据消费与运营闭环 | `data-service-publish`、`data-subscription`、`result-sink`、`semantic-layer`、`ai-data-qa`、`data-reconciliation`、`consumption-insight` | 结果表从可查可导出升级为数据服务/订阅/反向同步；`ai-data-qa` 作为 `ai-capability-hub` 工具经语义层只读查询，复用 `data-perm`/脱敏/审批/审计 |
 | 迭代七 M7 | 采集规模化与运行可靠性 | `trigger-center`、`backfill-replay`、`executor-scaling`、`sla-priority`、`ops-kill-switch`、`alert-escalation`、`notify-hub`、`observe-otel` | 沙箱接入层/Worker 池的租约、幂等、死信与背压模式横向复用；`backfill-replay` 与 `AI_SCRIPT` 人工确认执行共用重跑口径；`observe-otel` 承接 §13.6.5 的 trace 与指标外接 |
 | 迭代八 M8 | 治理智能与合规深化 | `sensitive-discovery`、`quality-rule-dsl`、`schema-drift-insight`、`data-standard`、`data-lifecycle`、`audit-integrity`、`kms-key-rotation`、`crypto-sm-compat` | `kms-key-rotation` 把 §13.6.4 `sandbox-credential-vault` 的短期凭据加密从本地密钥推进到外部 KMS/信封加密；`audit-integrity` 让 `agent_trace` 与审计日志同链防篡改；`schema-drift-insight` 复用 `lineage` 定位 AI 脚本/映射受影响对象 |
@@ -566,3 +567,5 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 **衔接红线**：M6~M10 不修改 §0 的六条设计原则与 §13.6 的结果包/唯一入库/沙 箱非信任边界约定；`agent-service` 与沙箱不直连业务库/结果表、不持有明文凭据，新 增模型路由、多模态工具、运维助手均经 `ai-capability-hub` 注册与受控代理。
 
 **容量与高性能演进（M11~M13，Phase2.8）**：面向千亿结果行、千万级业务元数据、千万 QPS 峰值与多租户、毫秒级读写；AI 能力全部作为查询网关/工具层的只读消费方，多模态结果只经 `IngestService` 与 `ingest-buffer` 受控落库，详见《Phase2.8-容量与高性能演进规划.md》。
+
+**非结构化数据采集专项（M5.5，Phase2.9，排在数据消费与运营闭环 M6 之前）**：面向文档/图片/表格/网页/音视频等非结构化数据，在既有主链路上补齐「原件层 + 解析层 + 结果层 + 检索层」：原件只进对象存储（`file_asset` + `sdp-origin` 桶）、解析产物只以 Result Envelope 经 `IngestService` 入库、结果表只存结构化字段与 `file_id` 引用、切片/向量仅服务检索；分 P0（元数据台账，可立即落地）→ P1（解析型结构化行）→ P2（多模态与合规深化）→ P3（语义检索与规模化承载）；不改变 §13.6 的结果包/唯一入库/沙箱非信任边界，详见《Phase2.9-非结构化数据采集演进规划.md》。

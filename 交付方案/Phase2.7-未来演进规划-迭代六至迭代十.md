@@ -3,6 +3,7 @@
 > 定位：承接《Phase2.5-迭代三Agent独立服务实施方案》（迭代三、M3/M4 演进）、《Phase2.6-迭代五数据源通用化与多源任务实施方案》（迭代五、M4.5）与上线阶段 M5，按现有迭代**往后顺延**形成的持续演进规划。
 > 状态：**规划中（未开始实施）**；本文定义各迭代目标、能力拆分、数据模型 / 接口 / 前端改造方向与验收口径。
 > 关联蓝图阶段：`M6`（迭代六）~ `M10`（迭代十）；`FUTURE` 中的 `multi-tenant`、`lakehouse`、`kafka-stream`、`asset-catalog` 已由《Phase2.8-容量与高性能演进规划.md》细化并前移为 `M11`~`M13`（迭代十一~十三），其余远期项（`cdc` 实时采集、`ai-autonomous-pipeline`、`ai-capability-ecosystem`）保持不变。
+> 后续专项：非结构化数据采集另立《Phase2.9-非结构化数据采集演进规划.md》（蓝图 `M5.5` / 迭代六前置专项，排在 M6 数据消费与运营闭环之前）；其 P0/P1 基础能力随 M4/M4.5 先行，P2/P3 增强承接本规划的 `sensitive-discovery` / `data-lifecycle`（M8）、`connector-plugin-sdk`（M9）、`ai-multimodal-ingest`（M10），并与 M4/M4.5/M12 协同。
 > 关联迁移：规划 `biz/V31~V35`（尚未创建；全部前向兼容、expand-contract，不使用破坏性删列）；容量与高性能演进另规划 `biz/V36~V38`（Phase2.8，同样尚未创建）。
 > 总原则：不重写采集主链路；复用既有权限（`data-perm`/`rbac`）、脱敏分级、审批、审计、沙箱与唯一受控入库约束链；外部能力无旁路，AI 产出一律落草稿、人工确认后生效。
 

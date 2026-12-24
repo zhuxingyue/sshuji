@@ -34,6 +34,9 @@
  * 千亿湖仓与极速访问服务（湖仓统一存储与查询/列存 MPP与物化/统一查询网关与查询预算/多级结果缓存/推送优先分流/
  * Kafka 消息化流出/数据资产目录）、云上托管与单元化弹性（云托管组件抽象/单元化多活/边缘缓存与快照静态化/
  * 弹性扩缩与容量门禁/租户成本分摊 FinOps/私有化轻量降级档）；FUTURE 保留 CDC 实时采集、端到端自动采集流水线与受控能力生态。
+ * 非结构化数据采集演进规划（Phase2.9，蓝图 M5.5 / 迭代六前置专项，提前至 M6 数据消费与运营闭环之前）：原件资产与对象存储、非结构化采集适配器与连接器、
+ * 解析编排与结果包（OCR/PDF/表格/ASR/网页正文经 Result Envelope 与 IngestService 入库）、结果建模与引用、
+ * 解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；分 P0~P3 四期，承接 M4/M4.5/M6/M8/M9/M10/M12。
  */
 
 export type CapStatus = 'done' | 'doing' | 'planned'
@@ -157,6 +160,15 @@ export const STAGES: StageInfo[] = [
     status: 'planned',
     goal: '容灾演练、运维手册与全量发布',
     criteria: ['稳定观察期无 P1/P2', '连续 7 天稳定运行']
+  },
+  {
+    key: 'M5.5',
+    name: 'M5.5 非结构化数据采集',
+    iteration: '迭代六前置专项',
+    weeks: '8-10 周（分四期）',
+    status: 'planned',
+    goal: '提前至数据消费与运营闭环（M6）之前立项：在既有需求/数据源/映射/结果表/权限审计主链路上补齐「原件层 + 解析层 + 结果层 + 检索层」：原件资产与对象存储、非结构化来源适配器与连接器、解析编排与结果包（OCR/PDF/表格/ASR/网页正文）、结果建模与引用、解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；P0 元数据台账与 P1 解析型结构化行先行，P2/P3 随 M8/M10/M12 增强',
+    criteria: ['文档台账元数据行（原件引用型）可采集入库且原件授权访问', '解析型采集经结果包与唯一受控入库入口落表，长任务可重试/取消/幂等', '同文档重解析不重复入库且版本可追溯，原文不落结果表', '解析质量可统计、低置信度可隔离与人工校对', '语义检索可追溯到原文定位且越权 0 放行', '自由文本敏感识别与保留期/合规删除可审计']
   },
   {
     key: 'M6',
@@ -1711,6 +1723,141 @@ export const CAPABILITIES: Capability[] = [
     acceptance: '10^11 行长期保留可查；冷热统一查询无需恢复等待；对象存储/湖仓故障不影响热链路'
   },
 
+  // ===== 迭代六前置专项 M5.5：非结构化数据采集（Phase2.9，排在 M6 之前）=====
+  {
+    key: 'unstructured-asset-store',
+    name: '原件资产与对象存储',
+    moduleKey: 'BASE',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '采集原件（文档/图片/音视频/压缩包）统一登记为 file_asset 并写入对象存储「采集原件桶」sdp-origin；维护 file_id、来源、MIME、大小、sha256、授权依据、分级、保留期、解析状态与版本，提供预签名下载与授权校验。',
+    points: [
+      'file_asset / file_asset_version 原件元数据与版本，sha256 幂等去重',
+      '对象存储原件桶（MinIO/S3 兼容，可降级本地）与预签名下载',
+      '授权依据、分级、保留期与需求/来源关联',
+      '对象存储不可用不影响主链路，元数据不丢'
+    ],
+    deps: ['base-minio', 'source-type-registry', 'demand-register', 'classify-level'],
+    api: 'GET/POST /api/v1/file-assets · POST /api/v1/file-assets/{id}/versions · GET /api/v1/file-assets/{id}/download-url',
+    acceptance: '原件按授权可访问、未授权不可见；重复上传按 sha256 幂等；对象存储降级时元数据不丢；到期/合规删除可追溯'
+  },
+  {
+    key: 'unstructured-source-connectors',
+    name: '非结构化采集适配器与连接器',
+    moduleKey: 'M2',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-07',
+    progress: 0,
+    desc: '在类型注册表上扩展非结构化来源：OBJECT_STORAGE（桶/前缀/文件过滤/元数据模式）、DOC_PARSE（解析服务或沙箱入口）、WEB_CRAWL（受控网页抓取，复用 sandbox-browser 与 Robots）；兼容 FILE 并新增目录/文件清单模式；连接与凭据按 M4.5 四层模型管理。',
+    points: [
+      'OBJECT_STORAGE / DOC_PARSE / WEB_CRAWL 非结构化来源类型',
+      'FILE 兼容 CSV/TSV/TXT，扩展目录清单与文件元数据模式',
+      '连接与凭据走四层模型与凭证中心，不落明文',
+      '网页抓取受 Robots、白名单与用途/出境约束'
+    ],
+    deps: ['source-type-registry', 'credential-vault', 'connector-plugin-sdk', 'sandbox-browser', 'base-minio'],
+    api: 'GET /api/v1/source-types · POST /api/v1/sources/{id}/probe',
+    acceptance: '对象存储/文件名录可按增量拉取；新增类型不改主流程；越界路径与禁止抓取的 Robots 被拦截并审计；存量 FILE/DB/API/SERVICE 不回退'
+  },
+  {
+    key: 'unstructured-parse-pipeline',
+    name: '解析编排与结果包',
+    moduleKey: 'SB',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-12',
+    progress: 0,
+    desc: '原件解析走异步任务协议（submit → status/心跳 → result），支持重试、取消、租约重派与分片；OCR/PDF/表格/图片/网页正文/音视频转写在沙箱或独立解析服务执行，产出标准化 Result Envelope（结构化行 + 定位证据 + 置信度），临时产物落对象存储临时区并按 TTL 清理。',
+    points: [
+      '异步解析任务协议：重试/取消/租约重派/分片幂等',
+      'parse_task / parse_artifact 记录解析版本、页码/坐标/置信度',
+      '不可信文件与页面内容隔离，防提示词注入',
+      '解析产物只经结果包与 IngestService 入库，无旁路'
+    ],
+    deps: ['sandbox-task-protocol', 'sandbox-service', 'ai-result-ingest', 'ai-multimodal-ingest'],
+    api: 'GET/POST /api/v1/parse-tasks · POST /api/v1/parse-tasks/{id}/retry|cancel · GET /api/v1/parse-tasks/{id}/artifacts',
+    acceptance: '长耗时解析不阻塞主链路；失败可重试且幂等；恶意文件/注入内容被隔离；解析产物无业务库/结果库直连'
+  },
+  {
+    key: 'unstructured-result-model',
+    name: '非结构化结果建模与引用',
+    moduleKey: 'M1',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-01/02',
+    progress: 0,
+    desc: '在现有结果表上约定非结构化结果建模：结构化字段用现有 5 类 dataType 存储，原文与大文本仅以 file_id/artifact_id 引用；一文多表按 tableKey 分表；可选扩展长文本/JSON/文档引用类型与 MEDIUMTEXT 新增列；稳定去重键为 file_id + 页码/段落序号 + parse_version 或业务主键。',
+    points: [
+      '结果行引用 file_id / artifact_id / page_no / block_index / confidence / parse_version',
+      '一文多表按 tableKey 分表，映射不串',
+      '原文不落结果表；超长大文本走引用或独立切片表',
+      '稳定幂等键：重解析与版本更新不重复入库、可区分版本'
+    ],
+    deps: ['field-mapping', 'result-table-1to1', 'unstructured-asset-store'],
+    api: 'PUT /api/v1/demands/{id}/mappings · GET /api/v1/results/{demandId}',
+    acceptance: '原文不落入结果表；同文档重解析/版本更新不重复入库且可区分版本；多结果表映射不串；存量需求与结果表双读兼容'
+  },
+  {
+    key: 'unstructured-quality-evidence',
+    name: '解析质量与人工校对',
+    moduleKey: 'M4',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-09',
+    progress: 0,
+    desc: '新增解析质量维度：解析成功率、字段抽取覆盖度、字段级置信度、重复段落率、人工抽检与校对；低置信度/失败件进入隔离与重试队列；校对与解析版本留痕并可回溯原文定位。',
+    points: [
+      '解析成功率/覆盖度/置信度分布/重复段落率看板',
+      '低置信度与失败件隔离、重试与复算',
+      '人工校对队列与抽检，校对结果入审计',
+      '置信度与页码/坐标证据链可回溯原文'
+    ],
+    deps: ['quality-score', 'quality-rule', 'unstructured-result-model', 'unstructured-parse-pipeline'],
+    api: 'GET /api/v1/quality/parse-overview · POST /api/v1/parse-tasks/{id}/review',
+    acceptance: '解析质量可按需求/批次/解析版本统计；置信度阈值可配；低质量批次可隔离并复算；人工校对有审计与版本记录'
+  },
+  {
+    key: 'unstructured-chunk-index',
+    name: '切片与语义检索',
+    moduleKey: 'AI',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '对解析产物按段落/页/时间戳切片并生成向量索引（content_chunk + Embedding），支持语义检索与带证据问答（返回 file_id/页码/片段）；检索只读、经查询网关与权限脱敏，引用而非改写主结果表；模型与版本可追踪，向量/列存长期承载依赖 M12。',
+    points: [
+      'content_chunk 切片与 Embedding（模型/版本可追踪）',
+      '语义检索返回原文定位证据（file_id/页码/片段）',
+      '只读检索经 query-gateway 与权限/脱敏，越权 0 放行',
+      '向量不可用时回退关键词/元数据检索'
+    ],
+    deps: ['ai-rag', 'semantic-layer', 'unstructured-parse-pipeline', 'query-gateway', 'lakehouse'],
+    api: 'POST /api/v1/chunks/query · GET /api/v1/chunks?fileId=',
+    acceptance: '检索结果可追溯到原文定位与版本；越权文件/字段不可检索或返回脱敏片段；检索不改变结果表口径；向量不可用时可回退'
+  },
+  {
+    key: 'unstructured-governance',
+    name: '自由文本敏感发现与原件生命周期',
+    moduleKey: 'M2',
+    stageKey: 'M5.5',
+    status: 'planned',
+    fr: 'FR-08',
+    progress: 0,
+    desc: '对原件与解析文本做敏感识别（手机号/身份证/银行卡/邮箱/地址/账号等，规则 + 可选模型），给出分级/脱敏/是否允许进入模型上下文的建议；原件与解析产物按保留期归档或合规删除，删除前导出校验、删除后留证；原文默认不出平台、不进模型上下文。',
+    points: [
+      '原件与解析片段敏感发现（扩展 sensitive-discovery 目标类型）',
+      '建议分级/脱敏/模型上下文许可，人工确认后生效',
+      '原件保留期、归档与合规删除（复用 data-lifecycle）',
+      '扫描报告不落明文，授权依据/用途/出境/Robots 约束不降级'
+    ],
+    deps: ['desensitize', 'classify-level', 'sensitive-discovery', 'data-lifecycle', 'audit-log', 'unstructured-asset-store'],
+    api: 'GET/POST /api/v1/compliance/file-discovery · GET/POST /api/v1/lifecycle/file-retention',
+    acceptance: '扫描不泄露明文到报告；确认后分级/脱敏生效并审计；到期清理不影响未到期数据与在线查询；合规删除可追溯且不可绕过审计'
+  },
+
   // ===== 迭代六 M6：数据消费与运营闭环（Phase2.7）=====
   {
     key: 'data-service-publish',
@@ -2300,7 +2447,7 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-05/12',
     progress: 0,
-    desc: '在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 sandbox-browser）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 IngestService 入库。',
+    desc: '在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 sandbox-browser）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 IngestService 入库。M5.5 非结构化解析流水线的核心能力供给。',
     points: [
       'ai-capability-hub 新增 parse_document / extract_table / vision_crawl 等工具',
       '解析输出结构化行与字段映射草稿，人工校对后生效',
@@ -2730,7 +2877,8 @@ export const CAPABILITIES: Capability[] = [
     deps: ['base-deploy', 'cloud-managed', 'base-mq', 'base-redis'],
     api: 'GET /api/v1/system/profile',
     acceptance: '轻量档完整跑通需求→采集→入库→查询主链路；降级不绕过权限/脱敏/审计；与集群档可升级迁移'
-  }
+  },
+
 ]
 
 export function capMapOf(list: Capability[]): Map<string, Capability> {
