@@ -256,8 +256,8 @@ graph TB
 | `platform/deploy/` | `docker-compose.yml`（`agent-service` 环境变量、`SDP_AGENT_DAILY_TOKEN_LIMIT`、站内代理 `SDP_AGENT_SERVICE_ENABLED`/`AGENT_SERVICE_BASE_URL`/`SDP_AGENT_SERVICE_TIMEOUT_MS`）、`Dockerfile.agent`、`.env*.example` 模型/配额/代理变量、`release.sh` 纳管 Agent 镜像、`README.md` 同步 |
 | `sdp-back/.../db/migration/biz/V29__iteration4_agent_chat.sql` | 迭代三 P2 会话表 `agent_session`、消息表 `agent_message`（`meta_json` 聚合工具步骤/卡片/确认记录） |
 | `sdp-back/.../module/agent/`（P2 增量） | `AgentProxyController`/`AgentChatService`/`AgentSessionService`/`AgentContextService`（流式 `/api/v1/agent/chat`、会话 CRUD、`/confirm` 高危确认、HMAC-SHA256 签名用户上下文透传、SSE 透传聚合落库与审计） |
-| `sdp-back/.../module/agent/application/AgentToolService.java`（P2 增量） | 统一工具执行入口 `executeTool`：18 个工具、按真实用户权限断言、高危 `confirmedByUser=true` 二次校验、归属校验、样例脱敏与平台知识检索 |
-| `platform/agent-service/`（P2 增量） | `src/chatOrchestrator.mjs`（多轮流式 + 工具循环 + 确认事件）、`src/skills.mjs`（5 类角色技能 + 页面上下文 + 系统约束）、`src/tools/registry.mjs`（18 个工具与高危标记）、`src/harness/plugin.mjs#streamChat`（OpenAI 兼容流式 + tools 增量聚合）；`server.mjs` 增加 `/api/agent/chat`（SSE）与 `/api/agent/tool-execute` |
+| `sdp-back/.../module/agent/application/AgentToolService.java`（P2 增量） | 统一工具执行入口 `executeTool`：19 个工具、按真实用户权限断言、高危 `confirmedByUser=true` 二次校验、归属校验、样例脱敏与平台知识检索 |
+| `platform/agent-service/`（P2 增量） | `src/chatOrchestrator.mjs`（多轮流式 + 工具循环 + 确认事件）、`src/skills.mjs`（5 类角色技能 + 页面上下文 + 系统约束）、`src/tools/registry.mjs`（19 个工具与高危标记）、`src/harness/plugin.mjs#streamChat`（OpenAI 兼容流式 + tools 增量聚合）；`server.mjs` 增加 `/api/agent/chat`（SSE）与 `/api/agent/tool-execute` |
 | `sdp-front/src/`（P2 增量） | `views/ai/AiWorkbenchView.vue`（三栏工作台 `/ai`）、`components/ai/{AiChatPanel,AiCard,AiDrawer}.vue`、`stores/ai.ts`、`api/agent.ts`（SSE over fetch + 会话/确认 API）、`utils/{aiSkills,markdown}.ts`；`router/index.ts` 新增 `/ai` 菜单，`MainLayout.vue` 顶栏「AI 助手」全局抽屉，`DemandDetailView.vue` 改为打开全局抽屉并保留「AI 草稿」旧弹窗 |
 | `README.md` / `完整交付方案` / 未来蓝图 | 目录结构、迁移至 V29、迭代三配置、文档索引与蓝图能力项同步（含 P2 与演进规划） |
 
@@ -298,7 +298,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | 角色技能（`roleCode`） | 面向角色 | 已落地能力 |
 | --- | --- | --- |
 | `general` 通用助手 | 全部 | 查询需求/数据源/任务/结果/质量/告警/审批/审计，解释平台流程与权限 |
-| `submitter` 需求提交助手 | 需求提交者 | 需求可行性分析、规范描述与字段清单建议、按列表/关键词查重、需求进度与映射完整度追踪、平台知识问答（当前只读，不回填/代提交） |
+| `submitter` 需求提交助手 | 需求提交者 | 需求可行性分析、规范描述与字段清单建议、按列表/关键词查重、需求进度与映射完整度追踪、平台知识问答；经高危确认卡片确认后可创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据/字段类型/重复与多结果表 `tableKey`，对话不支持附件；不编辑已有需求、不代审批） |
 | `executor` 采集执行助手 | 采集执行者（重点） | 端到端引导：定位需求 → 检索/创建数据源 → 测试连通性 → 读取脱敏样例字段 → 关联需求 → 补全技术映射 → 创建任务 → 触发执行 → 查看执行/结果/质量；5 个写操作均需确认卡片 |
 | `auditor` 审核助手 | 审核者 | 汇总 DEMAND/SCRIPT/MAPPING 待办、核验需求映射完整度、参考历史质量与审计给出审核建议（不代为审批） |
 | `governor` 数据治理助手 | 数据治理者 | 质量概览/失败批次分析、告警分布与待处理项、审计摘要与治理建议 |
@@ -333,7 +333,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | `/api/agent/chat` | POST | SSE 流式对话；请求含 `sessionId/message/roleCode/context/history/user/traceId`，回传 `meta/status/delta/tool/card/confirm/done/error` 事件；单轮最多 6 轮工具循环，历史最多 16 条，工具结果截断 12000 字符 |
 | `/api/agent/tool-execute` | POST | 单次工具执行；高危工具必须 `confirmedByUser=true`（否则 40301）；后端服务令牌 + 签名用户上下文原样传给平台 `/api/v1/ai-tools/**` |
 | `/api/agent/run`、`/api/agent/submit` | POST | P1 固定流水线与提交审批（保留兼容） |
-| `/health` | GET | 新增返回 `chatEnabled`、`toolCount`（当前 18） |
+| `/health` | GET | 新增返回 `chatEnabled`、`toolCount`（当前 19） |
 
 **SSE 事件**：
 
@@ -343,12 +343,12 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | `status` | 阶段提示（正在思考… / 正在调用工具：xxx…） |
 | `delta` | 助手文本增量 |
 | `tool` | 工具步骤 `{name,label,phase,ok,summary,elapsedMs,pendingConfirm}` |
-| `card` | 结构化摘要卡片（需求概览/需求列表/数据源列表/数据源/映射/任务/任务列表/执行/结果与执行摘要/质量/告警/待办审批） |
+| `card` | 结构化摘要卡片（需求概览/需求列表/需求已创建/数据源列表/数据源/映射/任务/任务列表/执行/结果与执行摘要/质量/告警/待办审批） |
 | `confirm` | 高危操作确认卡片 `{id,tool,label,args,summary,risk:"high"}` |
 | `done` | `status`（DONE/FAILED）、`model`、`tokens`、`traceId`、可选 `cancelled`/`finishReason` |
 | `error` | `{code,message}` 中文友好文案（模型鉴权失败、超时、配额/未配置等） |
 
-### 12.4 工具注册表（18 个）
+### 12.4 工具注册表（19 个）
 
 | 类别 | 工具 | 所需权限（工具层校验） |
 | --- | --- | --- |
@@ -362,7 +362,8 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | | `audit_summary` | `audit:view` |
 | | `search_knowledge` | 登录即可（内置平台知识库关键词/bigram 检索，topK≤5） |
 | 普通动作（1） | `test_source`（连通性测试，仅本人源或管理员） | `source:manage` |
-| **高危·需确认（5）** | `create_source`（创建数据源） | `source:manage` |
+| **高危·需确认（6）** | `create_demand`（需求提交者创建采集需求，初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段合法性） | `demand:create` |
+| | `create_source`（创建数据源） | `source:manage` |
 | | `bind_demand_source`（关联需求与数据源，需求进入「采集中」） | `source:manage` |
 | | `update_technical_mappings`（合并式补全技术映射，支持只传需改字段） | `demand:mapping_edit` |
 | | `create_job`（创建采集任务，默认停用，Quartz Cron） | `job:config` |
@@ -392,7 +393,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 ### 12.7 配置与验证
 
 - 新增/使用配置：`AGENT_CHAT_TIMEOUT_MS`（agent-service 单次流式模型调用超时，默认 `120000`）、`AGENT_CHAT_MAX_ROUNDS`（单轮工具循环上限，默认 `6`）；平台侧 `sdp.agent-service.timeout-ms`（`SDP_AGENT_SERVICE_TIMEOUT_MS`，`/run`、`/submit`、`/confirm` 超时，默认 `120000`）与 `sdp.agent-service.stream-timeout-ms`（SSE 流超时，内置默认 `300000`）；其余沿用 §8。
-- 已验证（dev 环境）：`sdp-back` 打包重启且 `V29` 迁移生效；`agent-service` 重启后 `/health` 返回 `chatEnabled=true`、`toolCount=18`；Vite 代理 `/api/v1/agent/chat` 的 SSE 透传可收到 `meta→status→error/delta→tool→card→confirm→done`；会话创建/列表/详情/删除正常；`/api/v1/agent/confirm → /api/agent/tool-execute → /api/v1/ai-tools/execute` 整链路及签名用户上下文恢复通过；未确认高危工具返回 403、无服务令牌调用 ai-tools 返回 401；前端 `npm run build` 与 `vue-tsc --noEmit` 通过；真实模型（`deepseek-flash` / `deepseek-v4-pro`）已打通 P1 解析/脚本/映射端到端与 P2 模型连通性。
+- 已验证（dev 环境）：`sdp-back` 打包重启且 `V29` 迁移生效；`agent-service` 重启后 `/health` 返回 `chatEnabled=true`、`toolCount=19`；Vite 代理 `/api/v1/agent/chat` 的 SSE 透传可收到 `meta→status→error/delta→tool→card→confirm→done`；会话创建/列表/详情/删除正常；`/api/v1/agent/confirm → /api/agent/tool-execute → /api/v1/ai-tools/execute` 整链路及签名用户上下文恢复通过；未确认高危工具返回 403、无服务令牌调用 ai-tools 返回 401；前端 `npm run build` 与 `vue-tsc --noEmit` 通过；真实模型（`deepseek-flash` / `deepseek-v4-pro`）已打通 P1 解析/脚本/映射端到端与 P2 模型连通性；`create_demand` 已实测：151 字段/缺 `authBasis`/重复字段/多表缺 `tableKey`/非法数据类型/非法用途与共享范围均拒绝，150 字段两结果表创建成功进入「待审核」并归属当前用户，未确认（含 agent-service 直调）返回 40301，模型对话会先查重再触发确认卡片且不执行，`/api/v1/agent/confirm` 确认链路创建成功并记审计 `tool.confirm` / `tool.create_demand`。
 
 ---
 
@@ -409,7 +410,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 
 ### 13.2 角色能力深化
 
-- **需求提交者**：新增规范需求草稿生成（需求名称/说明/结果表/字段清单与类型/优先级/授权依据/用途与出境声明）并**逐项确认后回填需求登记页**（不直接提交审核）；基于字段/数据源/结果表元数据的语义查重与已有结果推荐；结合数据源能力、授权与合规约束输出「可行/有条件可行/不可行」可行性结论；附件解析（PRD/截图/清单）。
+- **需求提交者**：已支持经高危确认卡片直接创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段类型/重复/多结果表 `tableKey`，对话不支持附件；无编辑已有需求/代审批工具）；后续可增加规范需求草稿生成（需求名称/说明/结果表/字段清单与类型/优先级/授权依据/用途与出境声明）并逐项确认后回填需求登记页的可选入口；基于字段/数据源/结果表元数据的语义查重与已有结果推荐；结合数据源能力、授权与合规约束输出「可行/有条件可行/不可行」可行性结论；附件解析（PRD/截图/清单）。
 - **采集执行者**：数据源配置草稿与**凭据安全表单**（凭据不经对话与模型）；技术映射建议表批量确认；失败批次根因分析与重试建议；Cron/DAG 依赖与并发建议；将 P1 脚本草稿能力并入工作台「快捷技能」。
 - **审核者**：需求版本对比、字段/用途/出境/分级变更风险清单、参照历史质量与审计的风险摘要、审核意见草稿（仍由审核者在审批中心人工决策）。
 - **数据治理者**：质量失败批次下钻与根因分析（字段级/规则级）、告警趋势与关联批次/任务分析、规则/静默窗口建议草稿（确认后创建）、血缘影响面解读。

@@ -48,7 +48,7 @@
         </div>
         <div class="welcome-tips">
           <el-icon><InfoFilled /></el-icon>
-          <span>AI 基于平台真实数据与你的权限作答；创建/关联/映射/建任务/触发执行等高危操作需点击确认卡片后才会执行。</span>
+          <span>AI 基于平台真实数据与你的权限作答；创建需求/数据源、关联、映射、建任务、触发执行等高危操作需点击确认卡片后才会执行。</span>
         </div>
       </div>
 
@@ -92,7 +92,7 @@
                     <span class="cf-title">{{ cf.label }}</span>
                   </div>
                   <div v-if="cf.summary" class="cf-summary">{{ cf.summary }}</div>
-                  <pre v-if="cf.args && Object.keys(cf.args).length" class="cf-args">{{ prettyArgs(cf.args) }}</pre>
+                  <pre v-if="cf.args && Object.keys(cf.args).length" class="cf-args">{{ prettyArgs(cf) }}</pre>
                   <div class="cf-actions">
                     <template v-if="cf.status === 'pending'">
                       <el-button type="danger" size="small" @click="ai.confirmAction(m, cf)">确认执行</el-button>
@@ -207,8 +207,35 @@ function onKeydown(e: KeyboardEvent) {
   submit()
 }
 
-function prettyArgs(args: Record<string, any>): string {
+function prettyArgs(cf: { tool?: string; args: Record<string, any> }): string {
+  const args = cf.args || {}
   try {
+    if (cf.tool === 'create_demand') {
+      const fields = Array.isArray(args.fields) ? args.fields : []
+      const names = fields
+        .slice(0, 12)
+        .map((f: any) => String(f?.resultField || ''))
+        .filter(Boolean)
+      const fieldPreview = names.length
+        ? `${names.join('、')}${fields.length > names.length ? ' 等' : ''}（共 ${fields.length} 个）`
+        : `共 ${fields.length} 个`
+      const usage = Array.isArray(args.usageLimit)
+        ? (args.usageLimit.length ? args.usageLimit.join('、') : '不限制')
+        : (args.usageLimit || '不限制')
+      return JSON.stringify(
+        {
+          需求名称: args.demandName || '-',
+          优先级: `P${args.priority || 3}`,
+          授权依据: args.authBasis || '-',
+          允许用途: usage,
+          共享范围: args.shareScope || '部门内',
+          涉及数据出境: args.crossBorder ? '是' : '否',
+          字段预览: fieldPreview
+        },
+        null,
+        2
+      )
+    }
     return JSON.stringify(args, null, 2)
   } catch {
     return String(args)

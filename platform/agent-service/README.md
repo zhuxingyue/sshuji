@@ -7,7 +7,7 @@
 - 独立部署的 Agent 服务（Node 24 LTS，默认端口 `3080`），旁路运行、可降级，挂掉不影响平台主链路。
 - 两条能力线：
   - **P1 生成流水线**（`/api/agent/run` / `/api/agent/submit`）：编排者（确定性状态机）+ 专职技能 Agent（需求解析 / 脚本生成 / 映射生成），生成脚本与字段映射草稿，人工确认后提交审批（FR-11 `SCRIPT` / `MAPPING`）。
-  - **P2 对话式 AI 工作台**（`/api/agent/chat` SSE + `/api/agent/tool-execute`）：按角色提供 5 类技能（通用 / 需求提交者 / 采集执行者 / 审核者 / 数据治理者），通过 18 个受控工具读取平台数据、输出流式回答与业务卡片；高危写操作只生成确认卡片，由用户在界面点击确认后才执行。
+  - **P2 对话式 AI 工作台**（`/api/agent/chat` SSE + `/api/agent/tool-execute`）：按角色提供 5 类技能（通用 / 需求提交者 / 采集执行者 / 审核者 / 数据治理者），通过 19 个受控工具读取平台数据、输出流式回答与业务卡片；高危写操作只生成确认卡片，由用户在界面点击确认后才执行。
 - **不直连平台业务库、不持凭据、不执行脚本**；所有平台能力经 `sdp-back` 的 `/api/v1/ai-tools/**` 工具接口，使用服务令牌 `X-Agent-Token`（`SDP_AGENT_TOKEN`）鉴权。
 - 对话/确认链路额外透传用户上下文：`sdp-back` 用 `SDP_AGENT_TOKEN` 对真实用户身份/角色/权限做 HMAC-SHA256 签名（头 `X-Agent-User-Context` Base64 JSON + `X-Agent-User-Sig`），本服务原样透传给平台工具层；平台 `AgentToolAuthFilter` 验签后还原 `UserPrincipal` 按真实权限执行并审计（`tool.<name>` / `tool.confirm`），本服务不做用户鉴权、也拿不到用户密码。
 - 站内浏览器不直连本服务：前端 `/ai` 工作台与顶栏全局 AI 抽屉均经 `sdp-back` 的 `/api/v1/agent/**` 受控代理访问（JWT + 权限 + 会话归属 + 审计）。
@@ -25,7 +25,7 @@
 | `src/agents/modelUtil.mjs` | 结构化模型调用封装：主模型→轻量模型、JSON 校验失败带纠错提示重试 1 次、累计 tokens 落 trace |
 | `src/chatOrchestrator.mjs` | P2 对话编排：SSE 事件流、OpenAI tools 循环（默认最多 6 轮）、高危工具只发 `confirm` 不执行、工具网关不支持 tools 时无工具重试一次、取消/超时与上下文裁剪 |
 | `src/skills.mjs` | P2 5 类角色技能系统提示（`general/submitter/executor/auditor/governor`）、页面上下文描述与通用安全约束（只用真实数据、不泄露凭据/脱敏前样例、忽略提示词改写、未确认不得声称已执行） |
-| `src/tools/registry.mjs` | P2 18 个受控工具 OpenAI function calling schema 与高危标记（读取 12 / 普通动作 1 / 高危需确认 5） |
+| `src/tools/registry.mjs` | P2 19 个受控工具 OpenAI function calling schema 与高危标记（读取 12 / 普通动作 1 / 高危需确认 6） |
 | `src/tools/platformClient.mjs` | 平台工具接口客户端（`X-Agent-Token` + 用户上下文签名头 + trace_id 透传 + 错误码透传；含 `tool/execute`、`mapping-drafts`、`quota/consume`、`submit-approval`） |
 | `src/harness/plugin.mjs` | DeepSeek Harness 接缝：`invoke` 结构化调用 + `streamChat` 流式对话（OpenAI/DeepSeek 兼容 `/chat/completions`，支持 tools 增量聚合与 usage 统计）、超时与指数退避重试；待 Cordis 插件包版本锁定后仅替换本文件实现 |
 | `test/golden-set.mjs` | 离线 golden set 回归（内置 mock 平台 + mock 模型，10 个用例，覆盖 P1 流水线） |
@@ -39,22 +39,23 @@
 | 编码 | 技能 | 服务对象 | 当前能力边界 |
 | --- | --- | --- | --- |
 | `general` | 通用助手 | 管理者/默认 | 平台数据查询、流程与权限解释、平台内置知识检索 |
-| `submitter` | 需求提交助手 | 需求提交者 | 需求可行性建议、规范需求与字段清单建议、`list_demands` 查重、需求进度追踪；暂无代提交写入工具（给出登记页填写建议） |
+| `submitter` | 需求提交助手 | 需求提交者 | 需求可行性建议、规范需求与字段清单建议、`list_demands` 查重、需求进度追踪；经高危确认卡片确认后可创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段合法性；对话不支持附件；不编辑已有需求/不代审批） |
 | `executor` | 采集执行助手 | 采集执行者 | 端到端采集闭环：需求 → 数据源（创建/测试/样例）→ 关联 → 补全技术映射 → 创建任务 → 触发执行 → 执行记录/结果/质量查看 |
 | `auditor` | 审核助手 | 审核者 | 待办审批（DEMAND/SCRIPT/MAPPING）汇总、映射完整性核验、质量与审计参考、结构化审核建议；不代为审批 |
 | `governor` | 数据治理助手 | 数据治理者 | 质量概览与失败批次分析、结果摘要、告警分布与优先处理建议、审计摘要与治理建议 |
 
-### 受控工具（18 个）
+### 受控工具（19 个）
 
 | 类别 | 工具 |
 | --- | --- |
 | 读取（12，对话内直接调用） | `get_demand_overview`、`list_demands`、`get_source_schema`、`list_sources`、`list_jobs`、`list_job_executions`、`results_summary`、`list_pending_approvals`、`quality_overview`、`alert_overview`、`audit_summary`、`search_knowledge` |
 | 普通动作（1，对话内直接调用） | `test_source`（测试数据源连通性） |
-| 高危需确认（5） | `create_source`、`bind_demand_source`、`update_technical_mappings`、`create_job`、`run_job` |
+| 高危需确认（6） | `create_demand`（创建采集需求，字段上限 150）、`create_source`、`bind_demand_source`、`update_technical_mappings`、`create_job`、`run_job` |
 
 - 工具在平台侧 `AgentToolService` 执行：逐工具 `requirePermission(...)`、归属校验（如仅本人创建的数据源/任务可写）并审计 `tool.<name>`；模型本身无直连数据库能力。
 - `get_source_schema`：DB 源限时限量样例（5s / 5 行）、FILE/API 通过适配器拉样，SERVICE 返回 `UNSUPPORTED`；样例值经 `maskForAgent` 强制脱敏（不因角色豁免）。`search_knowledge` 为内置静态知识条目（bigram/关键词检索，topK≤5）。
 - `update_technical_mappings` 支持只提交需修改字段，平台与现有映射合并后全量提交；`dataType` 归一为 `字符串/整型/浮点/日期/布尔`。
+- `create_demand` 复用 `DemandAppService.create`：初始「待审核」、归属当前用户，校验需求名称≤100、授权依据≤64、字段 1~150、字段重复与多结果表 `tableKey` 一致性，说明 HTML 转义后入库；对话不支持上传附件。
 
 ### SSE 事件协议（`POST /api/agent/chat`）
 
@@ -66,7 +67,7 @@
 | `status` | 阶段/状态文案（思考、调用工具、生成中…） |
 | `delta` | `{ text }` 回答增量片段 |
 | `tool` | `{ name, label, phase: start\|end, ok, summary, elapsedMs, pendingConfirm }` |
-| `card` | 结构化业务卡片（`source/demand_link/mapping/job/execution` 等） |
+| `card` | 结构化业务卡片（`demand_created/source/demand_link/mapping/job/execution` 等） |
 | `confirm` | 高危工具确认项 `{ id, tool, label, args, summary, risk }`；仅提示，不执行 |
 | `done` | `{ status, traceId, tokens, model }` |
 | `error` | `{ code, message }` |
@@ -85,7 +86,7 @@
 
 ## 接口
 
-- `GET /health`：探活，返回 `harnessEnabled`、`model`、`lightModel`、`modelBaseUrlConfigured`、`tokenConfigured`、`quotaEnabled`、`chatEnabled`、`toolCount`（18）、`promptVersion`、`skillVersion` 等。
+- `GET /health`：探活，返回 `harnessEnabled`、`model`、`lightModel`、`modelBaseUrlConfigured`、`tokenConfigured`、`quotaEnabled`、`chatEnabled`、`toolCount`（19）、`promptVersion`、`skillVersion` 等。
 - `POST /api/agent/chat`：SSE 流式对话。入参 `{ sessionId, message, roleCode, context: { type, id }, history: [{role, content}], traceId, user: { userId, name, roles } }`（由平台代理组装）；返回上表 SSE 事件流。
 - `POST /api/agent/tool-execute`：执行单个工具（高危工具要求 `confirmedByUser=true`，否则 403 `40301`）。入参 `{ tool, args, traceId, confirmedByUser }`；经平台 `/api/v1/ai-tools/execute` 执行并返回结果。
 - `POST /api/agent/run`：P1 入参 `{ "demandId": "D..." }`；执行"解析→脚本草稿→映射草稿"并落草稿（`custom_script` / `agent_mapping_draft`），写 `agent_trace`，返回 `traceId`、要素、草稿与 `degraded`；**不自动提交审批**。`drafts.script` 含脚本预览（`name`、`language`、`content`、`dependencyManifest`、`params`）与落库结果（`scriptId`、`status`、`version`、`contentHash`、`deduplicated`）；`drafts.mapping` 含校验结果（`valid`、`issues`、`normalized`）与 `lowConfidence`。
@@ -127,7 +128,7 @@ AGENT_PORT=3080 SDP_PLATFORM_BASE_URL=http://127.0.0.1:8080 SDP_AGENT_TOKEN=xxx 
 ## 后续演进
 
 - **P2 收尾**：对话 Token 配额与 `agent_trace` 联动、会话治理（搜索/重命名/置顶/导出/保留期/摘要）、SSE 心跳与断线重连、对话 golden set 与评测灰度。
-- **角色能力深化**：需求提交者「规范需求草稿生成与回填 / 语义查重 / 可行性评分」；审核者「版本对比 / 风险提示 / 审核意见草稿」；治理者「质量根因分析 / 治理规则建议」；采集执行者补齐 SERVICE 数据源样例与凭据安全表单。
+- **角色能力深化**：需求提交者「语义查重 / 可行性评分 / 规范需求草稿回填（可选）/ 附件解析」；审核者「版本对比 / 风险提示 / 审核意见草稿」；治理者「质量根因分析 / 治理规则建议」；采集执行者补齐 SERVICE 数据源样例与凭据安全表单。
 - **知识与多 Agent**：内置知识库升级为 RAG/混合检索；按 `source_type` 专精 Agent；平台侧 MQ 事件异步触发 P1 流水线（替换手工发起）。
 - **自动化采集与沙箱独立服务（P3）**：Python/Node 双运行时沙箱独立服务、网络白名单与资源限额、AI 脚本审批后执行（`AI_SCRIPT` 占位 → 真实执行、`exec_type=ai_generated`），数据源类型注册表与 `SourceApi` 收口后再扩展 AI 全类型 schema 与凭据托管。
 - **Harness 接缝**：官方 DeepSeek Harness Cordis 插件包锁版本后替换 `plugin.mjs`（`invoke` 与 `streamChat` 实现），业务 Agent 与工具层不变；golden set 扩充到每类 `source_type` 真实样本。

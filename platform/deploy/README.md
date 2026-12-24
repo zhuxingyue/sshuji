@@ -171,7 +171,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
 # 流式对话（SSE，逐帧 event: meta/status/delta/tool/card/confirm/done/error；-N 关闭 curl 缓冲）：
 # curl -N -X POST http://127.0.0.1:8080/api/v1/agent/chat -H "Authorization: Bearer $TOKEN" \
 #   -H 'Content-Type: application/json' \
-#   -d '{"message":"查看当前待办审批数量和明细","roleCode":"general"}'
+#   -d '{"message":"查看我的待办审批数量和明细","roleCode":"auditor"}'
 # 高危工具确认（前端确认卡片调用；工具层再次校验 confirmedByUser=true 与真实用户权限，未确认返回 40301）：
 # curl -s -X POST http://127.0.0.1:8080/api/v1/agent/confirm -H "Authorization: Bearer $TOKEN" \
 #   -H 'Content-Type: application/json' -d '{"sessionId":"<sessionId>","tool":"run_job","args":{"jobId":"JB_DEMO_DB01"}}' | jq .

@@ -68,6 +68,7 @@ export interface ChatMessage {
 
 const ROLE_KEY = 'sdp_ai_role'
 const CONFIRM_LABELS: Record<string, string> = {
+  create_demand: '创建采集需求',
   create_source: '创建数据源',
   bind_demand_source: '关联数据源',
   update_technical_mappings: '补全技术映射',
@@ -193,6 +194,8 @@ function confirmSummary(tool: string, data: any): string {
 function confirmCards(tool: string, data: any): ChatCard[] {
   if (!data || typeof data !== 'object') return []
   switch (tool) {
+    case 'create_demand':
+      return [{ type: 'demand_created', title: '需求已创建', data }]
     case 'create_source':
       return [{ type: 'source', title: '数据源已创建', data }]
     case 'bind_demand_source':

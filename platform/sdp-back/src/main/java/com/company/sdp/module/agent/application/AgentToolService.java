@@ -59,6 +59,8 @@ public class AgentToolService {
 
     /** 字段映射允许的数据类型，与 V1 field_mapping 注释口径一致 */
     private static final Set<String> ALLOWED_DATA_TYPES = Set.of("字符串", "整型", "浮点", "日期", "布尔");
+    /** AI 创建需求字段清单上限 */
+    private static final int MAX_CREATE_DEMAND_FIELDS = 150;
     private static final Set<String> ALLOWED_LANGUAGES = Set.of("python", "javascript");
     private static final Set<String> SECRET_CONFIG_KEYS = Set.of("password", "token", "secret", "accessKey",
             "accessSecret", "apiKey", "appSecret", "privateKey");
@@ -649,6 +651,11 @@ public class AgentToolService {
                 requirePermission("demand:view");
                 result = listDemands(args);
             }
+            case "create_demand" -> {
+                requirePermission("demand:create");
+                requireConfirm(req, tool);
+                result = createDemand(args);
+            }
             case "get_source_schema" -> {
                 requirePermission("source:view");
                 result = loadSourceSchema(requireArg(args, "sourceId"));
@@ -829,6 +836,183 @@ public class AgentToolService {
         out.put("total", page.getTotal());
         out.put("list", list);
         return out;
+    }
+
+    /** 高危：需求提交者创建采集需求（初始状态待审核，归属当前用户；字段上限 150）。 */
+    private Map<String, Object> createDemand(Map<String, Object> args) {
+        String demandName = requireArg(args, "demandName");
+        if (demandName.length() > 100) {
+            throw BizException.badRequest("需求名称不能超过 100 个字符");
+        }
+        String authBasis = requireArg(args, "authBasis");
+        if (authBasis.length() > 64) {
+            throw BizException.badRequest("授权依据不能超过 64 个字符");
+        }
+        String resultTableName = argStr(args, "resultTableName");
+        if (resultTableName != null && resultTableName.length() > 128) {
+            throw BizException.badRequest("结果表名不能超过 128 个字符");
+        }
+        Integer priority = argIntOrNull(args, "priority");
+        if (priority == null) {
+            priority = 3;
+        }
+        if (priority < 1 || priority > 5) {
+            throw BizException.badRequest("优先级范围 1-5");
+        }
+        Object rawFields = args.get("fields");
+        if (rawFields == null) {
+            rawFields = args.get("fieldList");
+        }
+        if (!(rawFields instanceof List<?> list) || list.isEmpty()) {
+            throw BizException.badRequest("字段清单不能为空（fields）");
+        }
+        if (list.size() > MAX_CREATE_DEMAND_FIELDS) {
+            throw BizException.badRequest("字段数量不能超过 " + MAX_CREATE_DEMAND_FIELDS + " 个");
+        }
+        List<DemandDTO.FieldItem> fields = new ArrayList<>(list.size());
+        Set<String> seenFields = new LinkedHashSet<>();
+        Set<String> tableKeys = new LinkedHashSet<>();
+        boolean hasBlankTableKey = false;
+        int index = 0;
+        for (Object raw : list) {
+            index++;
+            if (!(raw instanceof Map<?, ?> rawMap)) {
+                throw BizException.badRequest("fields 第 " + index + " 项格式不正确");
+            }
+            Map<String, Object> im = castMap(rawMap);
+            String resultField = argStr(im, "resultField");
+            if (resultField == null) {
+                throw BizException.badRequest("fields 第 " + index + " 项缺少 resultField");
+            }
+            if (resultField.length() > 64) {
+                throw BizException.badRequest("目标字段「" + resultField + "」超过 64 个字符");
+            }
+            String tableKey = DemandApi.normalizeTableKey(argStr(im, "tableKey"));
+            if (!tableKey.isEmpty() && !tableKey.matches("[A-Za-z0-9_]{1,40}")) {
+                throw BizException.badRequest("所属结果表不合法（仅字母/数字/下划线，长度≤40）：" + tableKey);
+            }
+            if (tableKey.isEmpty()) {
+                hasBlankTableKey = true;
+            } else {
+                tableKeys.add(tableKey);
+            }
+            String dedupeKey = tableKey.toLowerCase(Locale.ROOT) + "::" + resultField.toLowerCase(Locale.ROOT);
+            if (!seenFields.add(dedupeKey)) {
+                throw BizException.conflict("字段重复："
+                        + (tableKey.isEmpty() ? resultField : tableKey + "." + resultField));
+            }
+            String dataType = normalizeDataType(argStr(im, "dataType"));
+            if (!ALLOWED_DATA_TYPES.contains(dataType)) {
+                throw BizException.badRequest("字段「" + resultField + "」数据类型不支持：" + dataType
+                        + "（允许：字符串/整型/浮点/日期/布尔；整数/小数自动归一为整型/浮点）");
+            }
+            String sourceField = argStr(im, "sourceField");
+            if (sourceField != null && sourceField.length() > 128) {
+                throw BizException.badRequest("字段「" + resultField + "」源字段超过 128 个字符");
+            }
+            String transformRule = argStr(im, "transformRule");
+            if (transformRule != null && transformRule.length() > 255) {
+                throw BizException.badRequest("字段「" + resultField + "」转换规则超过 255 个字符");
+            }
+            String validateRule = argStr(im, "validateRule");
+            if (validateRule != null && validateRule.length() > 255) {
+                throw BizException.badRequest("字段「" + resultField + "」校验规则超过 255 个字符");
+            }
+            String defaultValue = argStr(im, "defaultValue");
+            if (defaultValue != null && defaultValue.length() > 255) {
+                throw BizException.badRequest("字段「" + resultField + "」默认值超过 255 个字符");
+            }
+            String bizMeaning = argStr(im, "bizMeaning");
+            if (bizMeaning != null && bizMeaning.length() > 255) {
+                throw BizException.badRequest("字段「" + resultField + "」业务含义超过 255 个字符");
+            }
+            Object requiredRaw = im.containsKey("isRequired") ? im.get("isRequired") : im.get("required");
+            boolean required = Boolean.TRUE.equals(requiredRaw)
+                    || "true".equalsIgnoreCase(String.valueOf(requiredRaw))
+                    || "1".equals(String.valueOf(requiredRaw));
+            DemandDTO.FieldItem item = new DemandDTO.FieldItem();
+            item.setResultField(resultField);
+            item.setSourceField(sourceField);
+            item.setTableKey(tableKey);
+            item.setDataType(dataType);
+            item.setTransformRule(transformRule);
+            item.setValidateRule(validateRule);
+            item.setDefaultValue(defaultValue);
+            item.setIsRequired(required);
+            item.setBizMeaning(bizMeaning);
+            fields.add(item);
+        }
+        if (!tableKeys.isEmpty() && hasBlankTableKey) {
+            throw BizException.badRequest("多结果表场景下每个字段都必须填写 tableKey（结果表名）");
+        }
+        DemandDTO dto = new DemandDTO();
+        dto.setDemandName(demandName);
+        dto.setResultTableName(resultTableName);
+        dto.setAuthBasis(authBasis);
+        dto.setPriority(priority);
+        dto.setUsageLimit(parseUsageLimitArg(args.get("usageLimit")));
+        dto.setShareScope(argStr(args, "shareScope"));
+        dto.setCrossBorder(argBool(args, "crossBorder", false));
+        dto.setFieldList(fields);
+        String description = argStr(args, "description");
+        if (description == null) {
+            description = argStr(args, "descText");
+        }
+        if (description != null) {
+            if (description.length() > 10000) {
+                throw BizException.badRequest("需求说明不能超过 10000 个字符");
+            }
+            dto.setDescHtml("<p>" + htmlEscape(description).replace("\r\n", "\n").replace("\n", "<br>") + "</p>");
+        }
+        CollectDemand created = demandAppService.create(dto);
+        int tableCount = tableKeys.isEmpty() ? 1 : tableKeys.size();
+        List<String> usage = new ArrayList<>();
+        if (StringUtils.hasText(created.getUsageLimit())) {
+            for (String item : created.getUsageLimit().split(",")) {
+                if (StringUtils.hasText(item)) {
+                    usage.add(item.trim());
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("demandId", created.getDemandId());
+        out.put("demandName", created.getDemandName());
+        out.put("status", created.getStatus());
+        out.put("priority", created.getPriority());
+        out.put("authBasis", created.getAuthBasis());
+        out.put("usageLimit", usage);
+        out.put("shareScope", created.getShareScope());
+        out.put("crossBorder", created.getCrossBorder() != null && created.getCrossBorder() == 1);
+        out.put("resultTableCount", tableCount);
+        out.put("fieldCount", fields.size());
+        out.put("note", "需求已创建并进入「待审核」，归属当前用户；可到需求详情补充说明或附件，审核通过后由采集执行者关联数据源");
+        return out;
+    }
+
+    private List<String> parseUsageLimitArg(Object raw) {
+        List<String> out = new ArrayList<>();
+        if (raw instanceof List<?> items) {
+            for (Object o : items) {
+                if (o != null && StringUtils.hasText(String.valueOf(o))) {
+                    out.add(String.valueOf(o).trim());
+                }
+            }
+        } else if (raw != null) {
+            for (String item : String.valueOf(raw).split("[,;、]")) {
+                if (StringUtils.hasText(item)) {
+                    out.add(item.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    private String htmlEscape(String text) {
+        return text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     private Map<String, Object> listSources(Map<String, Object> args) {
@@ -1411,7 +1595,7 @@ public class AgentToolService {
     /** 平台知识库（静态内置，供对话式 AI 回答平台使用问题）。 */
     private static final List<String[]> PLATFORM_KNOWLEDGE = List.of(
             new String[]{"采集主流程", "主流程,流程,步骤,业务线和角色",
-                    "标准流程：1) 需求提交者在需求登记创建采集需求（字段清单+授权依据）并提交审核；2) 审核者在审批中心通过需求后状态变为「开发中」；"
+                    "标准流程：1) 需求提交者在需求登记创建采集需求（字段清单+授权依据）并提交审核，也可在 AI 工作台由需求提交助手经确认卡片确认后创建（初始「待审核」，字段上限 150，对话中不支持上传附件）；2) 审核者在审批中心通过需求后状态变为「开发中」；"
                             + "3) 采集执行者关联已有数据源（仅开发中且未绑定时，绑定后状态「采集中」）；4) 补全技术映射（每个字段需 sourceField 或 defaultValue，需提交全量字段）；"
                             + "5) 创建采集任务（需映射完整且 Cron 合法，创建后需求进入「已完成」）；6) 手动触发任务执行，查看结果表、质量与告警。"},
             new String[]{"角色与权限", "角色,权限,提交者,执行者,治理者,审核者,管理员,RBAC",
@@ -1440,7 +1624,7 @@ public class AgentToolService {
                             + "结果导出需 result:export 权限。AI 执行的每个工具调用同样写入审计（module=agent, action=tool.<name>）。"},
             new String[]{"AI 助手能力与安全", "AI,助手,工作台,抽屉,工具,确认,高危",
                     "AI 助手提供独立工作台（/ai）和全局右侧抽屉，按角色提供技能。可查询需求/数据源/任务/执行/结果/质量/告警/审批/审计/平台知识；"
-                            + "创建数据源、关联数据源、补全映射、创建任务、触发任务为高危操作，必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"},
+                            + "创建需求、创建数据源、关联数据源、补全映射、创建任务、触发任务为高危操作，必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"},
             new String[]{"数据源样例字段", "样例,字段,schema,脱敏,get_source_schema",
                     "get_source_schema 会读取数据源配置并对 DB/FILE/API 类型拉取少量样例行，推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。"},
             new String[]{"Webhook 结果订阅", "webhook,订阅,回调地址,签名密钥,HMAC,X-SDP-Signature,result.ready,webhook.test,投递,投递记录,重试,补偿,待人工处理,推送",

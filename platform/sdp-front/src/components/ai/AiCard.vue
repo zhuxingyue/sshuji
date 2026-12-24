@@ -112,6 +112,7 @@ const props = defineProps<{ card: ChatCard }>()
 
 const iconMap: Record<string, any> = {
   demand: Document,
+  demand_created: Document,
   demand_link: LinkIcon,
   demand_list: List,
   source: Coin,
@@ -182,6 +183,28 @@ const view = computed<CardView>(() => {
           { label: '任务 / 结果表', value: `${jobs.length} 个任务 / ${tables.length} 张表` }
         ],
         extras
+      }
+    }
+    case 'demand_created': {
+      const usage = Array.isArray(d.usageLimit)
+        ? (d.usageLimit.length ? d.usageLimit.join('、') : '不限制')
+        : (d.usageLimit || '不限制')
+      return {
+        kvs: [
+          { label: '需求编号', value: text(d.demandId), mono: true },
+          { label: '需求名称', value: text(d.demandName) },
+          { label: '当前状态', value: text(d.status) },
+          { label: '优先级', value: `P${text(d.priority)}` },
+          { label: '授权依据', value: text(d.authBasis) },
+          { label: '允许用途', value: usage },
+          { label: '共享范围上限', value: text(d.shareScope) },
+          { label: '涉及数据出境', value: d.crossBorder ? '是（需合规评估）' : '否' },
+          {
+            label: '结果表 / 字段',
+            value: `${d.resultTableCount ?? 1} 张表 / ${d.fieldCount ?? 0} 个字段`
+          }
+        ],
+        extras: noteExtras()
       }
     }
     case 'demand_link':

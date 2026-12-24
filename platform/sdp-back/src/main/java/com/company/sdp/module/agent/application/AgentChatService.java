@@ -385,6 +385,7 @@ public class AgentChatService {
 
     private String summarizeConfirmResult(String tool, Object data) {
         String label = switch (tool) {
+            case "create_demand" -> "创建采集需求";
             case "create_source" -> "创建数据源";
             case "bind_demand_source" -> "关联数据源";
             case "update_technical_mappings" -> "补全技术映射";

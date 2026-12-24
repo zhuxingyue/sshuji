@@ -4,6 +4,7 @@
  * 普通工具由对话编排器在单轮内直接调用并回填结果。
  */
 export const HIGH_RISK_TOOLS = new Set([
+  'create_demand',
   'create_source',
   'bind_demand_source',
   'update_technical_mappings',
@@ -14,6 +15,7 @@ export const HIGH_RISK_TOOLS = new Set([
 export const TOOL_META = {
   get_demand_overview: { label: '查看需求概览', risk: 'normal' },
   list_demands: { label: '查询需求列表', risk: 'normal' },
+  create_demand: { label: '创建采集需求', risk: 'high' },
   get_source_schema: { label: '读取数据源样例字段', risk: 'normal' },
   list_sources: { label: '查询数据源列表', risk: 'normal' },
   create_source: { label: '创建数据源', risk: 'high' },
@@ -58,6 +60,48 @@ export const TOOLS = [
         mine: { type: 'boolean', description: 'true 表示只看本人创建的需求' },
         limit: { type: 'integer', description: '返回条数，默认 10，最大 30' },
       },
+    }),
+
+  fn('create_demand',
+    '【高危·需用户确认】需求提交者创建采集需求（初始状态「待审核」、归属当前用户，不直接关联数据源；审核通过后由采集执行者关联）。调用前必须先向用户确认需求名称、说明、字段清单、优先级、授权依据、允许用途、共享范围与是否涉及数据出境；授权依据（authBasis）是合规硬门禁，必须由用户明确提供，禁止编造或填占位符。字段清单最多 150 个；多结果表时每个字段必须填 tableKey（同一张表字段填相同 tableKey），单表留空。dataType 建议用 字符串/整型/浮点/日期/布尔（整数/小数自动归一）。对话中不支持上传附件。',
+    {
+      type: 'object',
+      properties: {
+        demandName: { type: 'string', description: '需求名称（≤100 字符）' },
+        description: { type: 'string', description: '需求说明纯文本（采集目的、使用方、更新频率、字段口径等，≤10000 字符）' },
+        resultTableName: { type: 'string', description: '采集结果表名描述（选填，≤128 字符）' },
+        authBasis: { type: 'string', description: '授权依据（合规硬门禁，必填，≤64 字符；必须由用户明确提供，如：合同/协议/内部审批单编号、自有系统）' },
+        priority: { type: 'integer', minimum: 1, maximum: 5, description: '优先级 1-5，默认 3' },
+        usageLimit: {
+          type: 'array',
+          items: { type: 'string', enum: ['内部分析', '报表统计', '模型训练', '对外服务', '二次交易'] },
+          description: '允许用途（选填，空数组表示不限制）',
+        },
+        shareScope: { type: 'string', enum: ['仅本人', '部门内', '跨部门', '对外共享'], description: '共享范围上限，默认 部门内' },
+        crossBorder: { type: 'boolean', description: '是否涉及数据出境，默认 false' },
+        fields: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 150,
+          description: '字段清单，最多 150 个',
+          items: {
+            type: 'object',
+            properties: {
+              tableKey: { type: 'string', description: '所属结果表名（单表留空；多结果表必填，仅字母/数字/下划线且≤40）' },
+              resultField: { type: 'string', description: '目标字段（必填，≤64 字符）' },
+              sourceField: { type: 'string', description: '源字段（选填，可由执行者补全）' },
+              dataType: { type: 'string', enum: ['字符串', '整型', '浮点', '日期', '布尔', '整数', '小数'], description: '数据类型，默认 字符串' },
+              transformRule: { type: 'string', description: '转换规则（选填）' },
+              validateRule: { type: 'string', description: '校验规则（选填）' },
+              defaultValue: { type: 'string', description: '默认值（选填）' },
+              isRequired: { type: 'boolean', description: '是否必填，默认 false' },
+              bizMeaning: { type: 'string', description: '业务含义（选填）' },
+            },
+            required: ['resultField'],
+          },
+        },
+      },
+      required: ['demandName', 'authBasis', 'fields'],
     }),
 
   fn('get_source_schema',

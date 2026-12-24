@@ -48,6 +48,13 @@ function summarizeArgs(name, args = {}) {
     case 'list_demands':
       return [a.status ? `状态=${a.status}` : '', a.keyword ? `关键词=${a.keyword}` : '', a.mine ? '仅本人' : '']
         .filter(Boolean).join('，') || '全部需求';
+    case 'create_demand': {
+      const fields = Array.isArray(a.fields) ? a.fields : [];
+      const usage = Array.isArray(a.usageLimit)
+        ? (a.usageLimit.length ? a.usageLimit.join('、') : '不限制')
+        : (a.usageLimit || '不限制');
+      return `创建需求「${a.demandName || '-'}」（字段 ${fields.length} 个，优先级 P${a.priority || 3}，授权依据：${a.authBasis || '-'}，允许用途：${usage}，共享范围：${a.shareScope || '部门内'}，${a.crossBorder ? '涉及数据出境' : '不涉及数据出境'}）`;
+    }
     case 'get_source_schema':
     case 'test_source':
       return `sourceId=${a.sourceId || '-'}`;
@@ -106,6 +113,8 @@ function summarizeResult(name, data) {
     case 'list_demands':
     case 'list_sources':
       return `共 ${data.total ?? data.list?.length ?? 0} 条`;
+    case 'create_demand':
+      return `已创建需求 ${data.demandId || '-'}（${data.status || '待审核'}，字段 ${data.fieldCount ?? 0} 个）`;
     case 'get_source_schema':
       return `字段 ${data.fields?.length ?? 0} 个（${data.fieldsStatus || '-'}）`;
     case 'test_source':
@@ -167,6 +176,17 @@ function buildCard(name, data) {
         type: 'demand_list',
         title: '需求列表',
         data: { total: data.total ?? 0, list: (data.list || []).slice(0, 6) },
+      };
+    case 'create_demand':
+      return {
+        type: 'demand_created',
+        title: '需求已创建',
+        data: {
+          demandId: data.demandId, demandName: data.demandName, status: data.status,
+          priority: data.priority, authBasis: data.authBasis, usageLimit: data.usageLimit,
+          shareScope: data.shareScope, crossBorder: data.crossBorder,
+          resultTableCount: data.resultTableCount, fieldCount: data.fieldCount, note: data.note,
+        },
       };
     case 'list_sources':
       return {
