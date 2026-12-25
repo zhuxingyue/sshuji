@@ -1,0 +1,14 @@
+{
+  "name": "sdp-sandbox-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "数据采集平台沙箱独立服务（M4.1）：Python3/Node 双运行时隔离执行、网络白名单、危险调用防护、异步任务协议与结果产物区",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

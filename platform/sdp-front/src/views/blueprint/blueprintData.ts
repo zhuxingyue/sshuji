@@ -48,6 +48,11 @@
  * AI_SCRIPT 审批后受控落库 + L-03 评测准确率门禁）与 M4.2 候选池；M5.5 P0 最小集 4 项与 M6 并行、不阻塞 M6；M9 改为条件启动；
  * M11~M13 与 FUTURE 改为业务量阈值触发（M11 先做 M11.1 最小底座）；承诺分层统一在文件末尾 COMMITMENT 区块赋值，
  * 度量看「承诺交付率 / 溢出率」。
+ * 迭代四 M4.1 批次一落地（Phase2.12）：沙箱独立服务 sandbox-service（Python3/Node 双运行时、静态准入与运行期防护、任务协议与产物区、
+ * X-Sandbox-Token 服务令牌）、脚本工作台（Monaco 编辑、静态检查、沙箱试运行、版本快照与回滚、提交审批）、V31 迁移（检查报告/试运行记录/
+ * 版本/sandbox_task/script:view|manage）、AI_SCRIPT 审批生效后沙箱真实执行（哈希一致 + 检查新鲜红线）并经 CollectExecutor 受控链落表、
+ * 审批中心脚本检查状态展示与 agent-service 脚本草稿/检查/提交门禁衔接；批次二待办：ai-result-ingest 抽取 IngestService 与结果包正式契约、
+ * ai-eval-scale 评测准确率门禁、sandbox-credential-vault 短期凭据注入（依赖 M4.5）、ai-script-studio AI 改稿 diff 采纳。
  */
 
 export type CapStatus = 'done' | 'doing' | 'planned'
@@ -168,9 +173,9 @@ export const STAGES: StageInfo[] = [
     name: 'M4 自动化采集',
     iteration: '迭代四',
     weeks: '6-8 周',
-    status: 'planned',
-    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库；承接迭代三遗留（Phase2.10）：需求附件解析与表单回填、批量审核与需求版本关系图、评测样本扩容与准确率门禁、执行者能力延伸与 Harness 接缝；按 Phase2.11 拆两段：M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 + AI_SCRIPT 审批后执行与受控落库 + L-03 评测准确率门禁），M4.2 余项（多实例/分布式队列/浏览器/MCP/外部连接器/编排自愈/L-01/L-02）为候选池',
-    criteria: ['[P0] AU-01~09 全通过', '[P0] AI 脚本经试运行、审批后在沙箱自动执行', '[P0] 沙箱隔离验收通过（双运行时、网络白名单、依赖准入、凭据短期注入）', '[P0] 沙箱/AI 产出仅经受控入库入口落表', '[P0] 每类 source_type ≥20 样本，脚本语法正确率 ≥95% 与映射准确率 ≥90% 门禁生效并阻断不达标灰度', '[P1 候选池 M4.2] 自动化编排发布/启停/回滚可审计', '[P1 候选池 M4.2] 扩展能力经平台动态工具目录接入', '[P1 候选池 M4.2] 沙箱多实例水平扩展与节点宕机任务恢复验收通过', '[P1 候选池 M4.2] 需求附件解析仅产草稿并可回填表单，批量审核不代审批']
+    status: 'doing',
+    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库；承接迭代三遗留（Phase2.10）：需求附件解析与表单回填、批量审核与需求版本关系图、评测样本扩容与准确率门禁、执行者能力延伸与 Harness 接缝；按 Phase2.11 拆两段：M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 + AI_SCRIPT 审批后执行与受控落库 + L-03 评测准确率门禁），M4.2 余项（多实例/分布式队列/浏览器/MCP/外部连接器/编排自愈/L-01/L-02）为候选池。M4.1 批次一已落地（Phase2.12）：sandbox-service 双运行时沙箱、V31 脚本工作台/检查/试运行/版本、AI_SCRIPT 审批后真实执行并经 CollectExecutor 受控链落表、审批中心与 agent-service 衔接；批次二待收口 ai-result-ingest、ai-eval-scale、sandbox-credential-vault、AI 改稿 diff 采纳',
+    criteria: ['[P0] AU-01~09 全通过', '[P0] AI 脚本经试运行、审批后在沙箱自动执行（M4.1 批次一已落地）', '[P0] 沙箱隔离验收通过（双运行时、网络白名单、依赖准入已落地；凭据短期注入待批次二）', '[P0] 沙箱/AI 产出仅经受控入库入口落表（批次一 AI_SCRIPT 复用 CollectExecutor 受控链；IngestService 公共抽取待批次二）', '[P0] 每类 source_type ≥20 样本，脚本语法正确率 ≥95% 与映射准确率 ≥90% 门禁生效并阻断不达标灰度（待批次二 ai-eval-scale）', '[P1 候选池 M4.2] 自动化编排发布/启停/回滚可审计', '[P1 候选池 M4.2] 扩展能力经平台动态工具目录接入', '[P1 候选池 M4.2] 沙箱多实例水平扩展与节点宕机任务恢复验收通过', '[P1 候选池 M4.2] 需求附件解析仅产草稿并可回填表单，批量审核不代审批']
   },
   {
     key: 'M4.5',
@@ -1058,12 +1063,14 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本编辑与调试预览',
     moduleKey: 'M7',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-12',
-    progress: 0,
-    desc: 'Monaco 按需加载的脚本编辑器，支持参数/依赖声明、AI 草稿 diff 采纳、沙箱内调试预览与结果抽样。',
-    points: ['Monaco 路由级懒加载', '脚本参数与依赖清单声明', 'AI 草稿 diff 对比与采纳', '沙箱内调试运行与预览行数上限'],
+    progress: 85,
+    desc: 'Monaco 按需加载的脚本编辑器，支持参数/依赖声明、AI 草稿 diff 采纳、沙箱内调试预览与结果抽样。M4.1 批次一已落地脚本工作台（/scripts）：Monaco 编辑、参数/依赖/网络白名单声明、静态检查、沙箱试运行与结果抽样、版本快照与回滚、提交审批；AI 改稿 diff 采纳待批次二。',
+    points: ['Monaco 路由级懒加载', '脚本参数与依赖清单声明', '沙箱内调试运行与预览行数上限', '版本快照、回滚与提交审批（已落地）', 'AI 草稿 diff 对比与采纳（批次二）'],
     deps: ['sandbox-runtime'],
+    route: '/scripts',
+    api: 'GET/POST/PUT /api/v1/scripts/** · POST /api/v1/scripts/{id}/check|dry-run|submit-approval · GET /api/v1/scripts/{id}/versions',
     acceptance: '调试结果可预览且不影响生产数据'
   },
   {
@@ -1071,18 +1078,20 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本静态检查与样例测试',
     moduleKey: 'M7',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-12',
-    progress: 0,
-    desc: '人工与 AI 脚本共用质量门：语法/AST/危险 API/依赖白名单静态检查，基于样例或模拟数据执行断言与输出 schema 校验。',
+    progress: 75,
+    desc: '人工与 AI 脚本共用质量门：语法/AST/危险 API/依赖白名单静态检查，基于样例或模拟数据执行断言与输出 schema 校验。M4.1 批次一已落地：ScriptStaticChecker（PY/JS 危险 API、凭据硬编码、路径穿越、内网/元数据地址、网络白名单、依赖白名单、输出契约）与 sandbox-service 沙箱试运行（样例输入、预览行、执行断言），检查报告回显工作台与审批中心，FAIL/过期拦截提交审批与审批通过。',
     points: [
-      '语法、AST、危险 API 与依赖白名单检查',
-      '样例数据/模拟数据用例执行与结果断言',
+      '语法、AST、危险 API 与依赖白名单检查（已落地）',
+      '样例数据/模拟数据用例执行与结果断言（已落地）',
       '输出字段与需求技术映射一致性校验',
-      '检查报告回显脚本编辑页与审批页',
-      '与 M4 ai-eval-scale 协同：每类 source_type ≥20 样本与脚本语法正确率 ≥95% / 映射准确率 ≥90% 门禁（Phase2.10 L-03）'
+      '检查报告回显脚本编辑页与审批页（已落地）',
+      '与 M4 ai-eval-scale 协同：每类 source_type ≥20 样本与脚本语法正确率 ≥95% / 映射准确率 ≥90% 门禁（Phase2.10 L-03，批次二）'
     ],
     deps: ['script-editor', 'sandbox-runtime'],
+    route: '/scripts',
+    api: 'POST /api/v1/scripts/check · POST /api/v1/scripts/{id}/check · GET /api/v1/scripts/{id}/runs',
     acceptance: '不合规脚本无法提交审批；报告可定位到行列与字段'
   },
   {
@@ -1358,7 +1367,7 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-05/12',
     progress: 0,
-    desc: '定义统一结果包（schema + 结构化 rows + artifact 引用 + 水位提示）与平台唯一受控入库入口 IngestService，复用 CollectExecutor 映射/去重/质量/加密/水位/审计约束链，AI 与沙箱不直连业务库或结果表。',
+    desc: '【批次二】定义统一结果包（schema + 结构化 rows + artifact 引用 + 水位提示）与平台唯一受控入库入口 IngestService，复用 CollectExecutor 映射/去重/质量/加密/水位/审计约束链，AI 与沙箱不直连业务库或结果表。M4.1 批次一 AI_SCRIPT 已复用 CollectExecutor 受控链落表（无旁路）；IngestService 公共抽取与结果包正式契约纳入批次二。',
     points: [
       '结果包契约：schema、行数/大小限制、artifact sha256/TTL、预览行脱敏',
       '抽取公共 IngestPipeline：FieldMappingEngine → DedupService → QualityChecker → MaskingService 加密 → ResultTableService/ResultRepository 500 行分片 → 水位/元数据 touch → Webhook',
@@ -1391,18 +1400,20 @@ export const CAPABILITIES: Capability[] = [
     name: 'AI 脚本开发工作台',
     moduleKey: 'AI',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-05/12',
-    progress: 0,
-    desc: '在 /ai 工作台与脚本页按需求、数据源类型与字段映射生成参数化脚本骨架（Python3/Node），支持自然语言改稿、diff 采纳、依赖声明与版本草稿；生成物不直接执行。',
+    progress: 60,
+    desc: '在 /ai 工作台与脚本页按需求、数据源类型与字段映射生成参数化脚本骨架（Python3/Node），支持自然语言改稿、diff 采纳、依赖声明与版本草稿；生成物不直接执行。M4.1 批次一已落地：脚本草稿由 agent-service/工作台生成落 custom_script（source_type=ai_generated）+ script_version 快照，自动静态检查并回显风险点，页面内完成试运行/提交审批；自然语言改稿与 diff 采纳待批次二。',
     points: [
       '注入需求/映射/数据源 schema，生成入口契约（参数、分页/水位、返回字段）与样例注释',
-      '自然语言局部改稿与 diff 对比采纳，保留人工编辑优先',
-      '生成物落 custom_script 草稿并记录模型/提示词/技能版本与来源追溯',
+      '生成物落 custom_script 草稿并记录模型/提示词/技能版本与来源追溯（已落地）',
       '依赖清单声明（运行时与包白名单）与模板片段复用',
-      '承接迭代三遗留（Phase2.10 L-13）：将 P1 脚本草稿生成能力并入工作台「快捷技能」入口'
+      '承接迭代三遗留（Phase2.10 L-13）：将 P1 脚本草稿生成能力并入工作台「快捷技能」入口（已落地）',
+      '自然语言局部改稿与 diff 对比采纳，保留人工编辑优先（批次二）'
     ],
     deps: ['ai-assistant', 'script-editor', 'source-type-registry'],
+    route: '/scripts',
+    api: 'POST /api/v1/agent/chat（脚本草稿工具） · GET /api/v1/scripts/**',
     acceptance: 'AI 生成脚本 100% 落草稿且可追溯；语法/结构检查通过后方可进入测试'
   },
   {
@@ -1464,10 +1475,10 @@ export const CAPABILITIES: Capability[] = [
     name: 'AI 脚本审批与沙箱执行',
     moduleKey: 'AI',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-05/12',
-    progress: 0,
-    desc: '将 AI 生成脚本经静态检查/沙箱试运行与审批后在双运行时沙箱中真实执行，补齐 S4 结构化与 S5 沙箱调试，exec_type=ai_generated，版本与来源可追溯。',
+    progress: 100,
+    desc: '将 AI 生成脚本经静态检查/沙箱试运行与审批后在双运行时沙箱中真实执行，补齐 S4 结构化与 S5 沙箱调试，exec_type=ai_generated，版本与来源可追溯。M4.1 批次一已落地：AI_SCRIPT 占位替换为真实沙箱执行（已生效 + 内容哈希一致 + 检查新鲜三重红线），结果经受控链路落表。',
     points: [
       'custom_script 草稿经检查与试运行后进入 SCRIPT 审批与版本管理',
       'AI_SCRIPT 占位 → 审批后沙箱真实执行，版本哈希与模型/提示词/技能来源追溯',
@@ -1475,6 +1486,8 @@ export const CAPABILITIES: Capability[] = [
       '执行失败回传日志与产物摘要，进入 AI 自愈建议或人工处置'
     ],
     deps: ['ai-agent', 'ai-script-studio', 'ai-script-debug-loop', 'script-test-harness', 'sandbox-runtime'],
+    route: '/scripts',
+    api: 'GET /api/v1/scripts/runtime · POST /api/v1/jobs/{id}/run（AI_SCRIPT 数据源沙箱执行）',
     acceptance: 'AI 脚本与手工脚本同通道检查、审批与执行，未审批版本无法执行'
   },
   {
@@ -1524,7 +1537,7 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-05',
     progress: 0,
-    desc: '承接迭代三遗留（Phase2.10 L-03）：将评测从离线 golden set 扩容为按 source_type（DB/API/FILE/SERVICE）每类 ≥20 个脱敏真实样本，建立脚本语法正确率 ≥95%、映射准确率 ≥90% 门禁并纳入 test:gate，不达标阻断提示词/技能/模型灰度与发布。',
+    desc: '【批次二】承接迭代三遗留（Phase2.10 L-03）：将评测从离线 golden set 扩容为按 source_type（DB/API/FILE/SERVICE）每类 ≥20 个脱敏真实样本，建立脚本语法正确率 ≥95%、映射准确率 ≥90% 门禁并纳入 test:gate，不达标阻断提示词/技能/模型灰度与发布。',
     points: [
       '每类 source_type ≥20 样本（脱敏样例数据 + 期望脚本/映射断言），样本来源与版本可追溯',
       '脚本语法正确率 ≥95%、映射准确率 ≥90% 阈值接入评测门禁，不达标阻断灰度/发布',
@@ -1579,12 +1592,13 @@ export const CAPABILITIES: Capability[] = [
     name: '双运行时沙箱',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-05/12',
-    progress: 0,
-    desc: 'Python3 与 Node 双运行时隔离执行用户脚本，最小权限与资源上限。',
-    points: ['双运行时镜像', 'CPU/内存/时长上限', '执行审计与产物回收'],
+    progress: 70,
+    desc: 'Python3 与 Node 双运行时隔离执行用户脚本，最小权限与资源上限。M4.1 批次一已落地：sandbox-service 双运行时（Python3 sitecustomize 注入 + Node --permission/node_guard）、并发/超时/输出大小/行数上限与任务产物回收；容器级隔离（seccomp/只读根文件系统/cgroup）随 M4.2 sandbox-cluster 补齐。',
+    points: ['双运行时隔离（已落地）', '并发/超时/输出/行数上限（已落地）', '执行审计与产物回收（已落地）', '容器级镜像与资源 cgroup 限额（M4.2）'],
     deps: ['ai-agent'],
+    api: 'GET http://127.0.0.1:3090/health（sandbox-service）',
     acceptance: '沙箱逃逸与越权访问测试全部拦截'
   },
   {
@@ -1592,11 +1606,11 @@ export const CAPABILITIES: Capability[] = [
     name: '网络白名单与隔离',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-12',
-    progress: 0,
-    desc: '沙箱出网仅允许数据源白名单，配合 NetworkPolicy/iptables 兜底。',
-    points: ['出网白名单', 'NetworkPolicy/iptables', '违规访问告警', '内网/元数据地址（SSRF）拦截与浏览器抓取 Robots 校验（规划）'],
+    progress: 60,
+    desc: '沙箱出网仅允许数据源白名单，配合 NetworkPolicy/iptables 兜底。M4.1 批次一已落地：静态准入扫描外网白名单/内网与元数据地址（SSRF）拦截 + 运行期 socket/net/dns 拦截（sitecustomize / node_guard），未在白名单一律拒绝；NetworkPolicy/iptables 兜底与浏览器 Robots 校验随 M4.2 sandbox-cluster/sandbox-browser 补齐。',
+    points: ['出网白名单（已落地）', '内网/元数据地址（SSRF）拦截（已落地）', '运行期网络系统调用拦截（已落地）', 'NetworkPolicy/iptables 兜底（M4.2）', '浏览器抓取 Robots 校验（M4.2 规划）'],
     deps: ['sandbox-runtime'],
     acceptance: '白名单外访问 100% 被拒绝并告警'
   },
@@ -1605,20 +1619,21 @@ export const CAPABILITIES: Capability[] = [
     name: '自动化采集与沙箱独立服务',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-12',
-    progress: 0,
-    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合；同时作为执行/检索/编码能力扩展的统一运行底座，只产出结果包、不直连业务库或结果表；支持接入层多副本 + Worker 池水平扩展的多实例集群部署。',
+    progress: 65,
+    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合；同时作为执行/检索/编码能力扩展的统一运行底座，只产出结果包、不直连业务库或结果表；支持接入层多副本 + Worker 池水平扩展的多实例集群部署。M4.1 批次一已落地独立进程 sandbox-service（Node 24 零依赖，默认 3090，X-Sandbox-Token 服务令牌，/health + /api/v1/sandbox/tasks 异步协议、双运行时、白名单、依赖准入与产物区）；无状态多副本与 Worker 池水平扩展随 M4.2 sandbox-cluster/sandbox-scheduler 补齐。',
     points: [
-      '独立服务接入与平台受控工具/服务令牌通信（不直连业务库）',
-      'Python/Node 双运行时、CPU/内存/时长/磁盘限额与产物回收',
-      '出网白名单 + NetworkPolicy/iptables 兜底与违规告警',
-      '异步任务队列、状态回调、幂等重试与演练/生产环境隔离',
-      '联动 AI_SCRIPT 审批后执行、自动化编排与数据源类型注册表',
-      '通用任务协议与结果包输出，落库统一交平台受控入库入口（IngestService）',
-      '无状态接入层多副本 + 按运行时/能力分池的 Worker 池，支持水平扩缩容、滚动升级与优雅排空'
+      '独立服务接入与平台受控服务令牌通信（不直连业务库）（已落地）',
+      'Python/Node 双运行时、超时/并发/输出/行数限额与产物回收（已落地）',
+      '出网白名单 + 内网/元数据拦截与运行期网络/子进程拦截（已落地）',
+      '异步任务协议、状态查询、取消、幂等与演练/生产环境隔离（任务协议已落地，环境隔离随 M4.2）',
+      '联动 AI_SCRIPT 审批后执行（已落地）、自动化编排与数据源类型注册表（M4.2）',
+      '通用任务协议与结果包输出，落库统一交平台受控入库入口（已落地结果包 + CollectExecutor 受控链）',
+      '无状态接入层多副本 + 按运行时/能力分池的 Worker 池，支持水平扩缩容、滚动升级与优雅排空（M4.2）'
     ],
     deps: ['sandbox-runtime', 'sandbox-network', 'sandbox-dependency-policy'],
+    api: 'POST/GET http://127.0.0.1:3090/api/v1/sandbox/tasks（sandbox-service）',
     acceptance: '沙箱逃逸与白名单外访问全部拦截；独立服务不可用不影响采集主链路'
   },
   {
@@ -1626,15 +1641,15 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本依赖与安全准入',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-12',
-    progress: 0,
-    desc: '沙箱镜像预置受控依赖并锁定版本，危险 API/子进程/文件系统与出网行为静态扫描 + 运行时拦截，确保脚本只能在白名单能力内运行。',
+    progress: 70,
+    desc: '沙箱镜像预置受控依赖并锁定版本，危险 API/子进程/文件系统与出网行为静态扫描 + 运行时拦截，确保脚本只能在白名单能力内运行。M4.1 批次一已落地：平台侧 ScriptStaticChecker（PY/JS 危险调用、凭据硬编码、路径穿越、内网/元数据地址、网络与依赖白名单、输出契约）与 sandbox-service 静态准入共用规则，运行期子进程/网络/文件系统拦截生效；预置镜像依赖版本锁定与制品缓存随 M4.2 补齐。',
     points: [
-      'Python/Node 依赖白名单、版本锁定与制品缓存',
-      '危险 API、内网地址与元数据访问静态扫描',
-      '子进程/文件系统/网络系统调用运行时拦截',
-      '违规行为阻断、审计并联动告警'
+      'Python/Node 依赖白名单与版本锁定（白名单已落地，镜像制品缓存 M4.2）',
+      '危险 API、内网地址与元数据访问静态扫描（已落地）',
+      '子进程/文件系统/网络系统调用运行时拦截（已落地）',
+      '违规行为阻断、审计并联动告警（阻断与检查留痕已落地，告警联动待后续）'
     ],
     deps: ['sandbox-runtime'],
     acceptance: '未授权依赖与危险调用 100% 被拒绝并留痕'
@@ -1647,7 +1662,7 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-07/12',
     progress: 0,
-    desc: '自动化任务运行时按数据源与任务签发短期凭据/令牌，只读注入沙箱环境，脚本、模型与日志均不接触明文凭据，任务结束即回收；平台数据源凭证中心（credential-vault）为统一出站凭证事实源，沙箱按 credentialId 签发不接触原始密文。',
+    desc: '【批次二，依赖 M4.5 credential-vault】自动化任务运行时按数据源与任务签发短期凭据/令牌，只读注入沙箱环境，脚本、模型与日志均不接触明文凭据，任务结束即回收；平台数据源凭证中心（credential-vault）为统一出站凭证事实源，沙箱按 credentialId 签发不接触原始密文。',
     points: [
       '任务级短期凭据/令牌签发与最小权限授予',
       '环境变量或只读文件注入，日志自动脱敏',
@@ -1662,15 +1677,15 @@ export const CAPABILITIES: Capability[] = [
     name: '沙箱任务协议与结果产物区',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'doing',
     fr: 'FR-05/12',
-    progress: 0,
-    desc: '沙箱服务统一异步任务协议（submit → status → result artifact）与标准化结果包输出；大结果写对象存储临时区并带 sha256/TTL，小结果限量预览返回；不直连业务库/结果库，入库统一交平台 IngestService。',
+    progress: 75,
+    desc: '沙箱服务统一异步任务协议（submit → status → result artifact）与标准化结果包输出；大结果写对象存储临时区并带 sha256/TTL，小结果限量预览返回；不直连业务库/结果库，入库统一交平台 IngestService。M4.1 批次一已落地：sandbox-service 异步协议（提交/状态/结果/产物下载/取消，超时与并发上限、幂等与 TTL 清理）与平台侧 sandbox_task 台账（task_id、状态、错误码、行数、耗时、产物摘要）；对象存储临时区随 M4.2/M6 对象存储接入补齐。',
     points: [
-      'submit/status/cancel/result 异步协议：回调或轮询 + 幂等 + 超时 + 取消',
-      '结果包（Result Envelope）：schema、rowCount、artifact 引用、previewRows、watermarkHint',
-      '对象存储临时产物区、按 TTL 回收与入库后清理',
-      '执行阶段与 artifact hash/行数写入 trace 与审计'
+      'submit/status/cancel/result/artifact 异步协议：轮询 + 超时 + 取消 + 并发上限（已落地）',
+      '结果包（Result Envelope）：schema、rowCount、artifact 引用、previewRows、watermarkHint（已落地）',
+      '产物区本地临时区、按 TTL 回收与任务记录清理（已落地）；对象存储临时区（M4.2/M6）',
+      '沙箱任务台账 sandbox_task（V31）落 trace_id/状态/错误码/行数/耗时/产物摘要（已落地）'
     ],
     deps: ['sandbox-runtime', 'sandbox-service'],
     acceptance: '长任务可追踪、可取消、可幂等重试；沙箱产物不直接写入任何业务/结果表'
@@ -3017,7 +3032,7 @@ export const CAPABILITIES: Capability[] = [
  * 调整承诺分层只改本区块；校验要求：所有 planned 能力必须有 commitment，frozen 必须带 trigger。
  * ========================================================================== */
 
-/** 已承诺（P0）能力：按顺序承诺的迭代列出 P0 准出项（M4 为 M4.1 承诺集，11 项） */
+/** 已承诺（P0）能力：按顺序承诺的迭代列出 P0 准出项（M4 为 M4.1 承诺集，11 项；批次一已落地沙箱最小闭环/脚本工作台/AI_SCRIPT 执行，批次二收口 ai-result-ingest、ai-eval-scale、sandbox-credential-vault 与 AI 改稿 diff） */
 const COMMITTED_BY_STAGE: Record<string, string[]> = {
   M4: [
     'sandbox-runtime',

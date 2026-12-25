@@ -87,7 +87,7 @@ public class CollectExecutor {
             log.warn("数据源 {} 尚未完成 Robots 校验，建议在数据源管理页执行校验", demand.sourceId());
         }
 
-        Map<String, Object> fetchConfig = buildFetchConfig(demand);
+        Map<String, Object> fetchConfig = buildFetchConfig(demand, job, traceId, batchNo);
         // 水位线增量：按 (jobId, tableKey) 读取上次成功批次水位，透传适配器只拉取增量
         List<WatermarkStore> watermarks = watermarkMapper.selectList(new LambdaQueryWrapper<WatermarkStore>()
                 .eq(WatermarkStore::getJobId, job.getJobId())
@@ -383,7 +383,8 @@ public class CollectExecutor {
         return o == null ? null : String.valueOf(o);
     }
 
-    private Map<String, Object> buildFetchConfig(DemandApi.Snapshot demand) {
+    private Map<String, Object> buildFetchConfig(DemandApi.Snapshot demand, CollectJob job, String traceId,
+                                                 String batchNo) {
         Map<String, Object> base = new LinkedHashMap<>(sourceApi.loadConnConfig(demand.sourceId()));
         if (StringUtils.hasText(demand.sourceConfig())) {
             try {
@@ -395,6 +396,11 @@ public class CollectExecutor {
                 log.warn("需求采集参数解析失败 demandId={}", demand.demandId(), e);
             }
         }
+        // 平台上下文在需求配置之后注入，防止配置伪造：脚本适配器（AI_SCRIPT）按此组参并落沙箱台账
+        base.put("__sdp_demandId", demand.demandId());
+        base.put("__sdp_jobId", job.getJobId());
+        base.put("__sdp_batchNo", batchNo);
+        base.put("__sdp_traceId", traceId);
         return base;
     }
 

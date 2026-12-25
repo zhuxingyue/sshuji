@@ -104,10 +104,16 @@ docker "${BUILD_ARGS[@]}" \
   -t "sdp/agent-service:${VERSION}" \
   "${PLATFORM_DIR}"
 
+echo "==> 构建沙箱独立服务镜像 sdp/sandbox-service:${VERSION}"
+docker "${BUILD_ARGS[@]}" \
+  -f "${SCRIPT_DIR}/Dockerfile.sandbox" \
+  -t "sdp/sandbox-service:${VERSION}" \
+  "${PLATFORM_DIR}"
+
 if [[ -n "${SAVE_PATH}" && "${NO_SAVE}" != "true" ]]; then
   echo "==> 导出镜像到 ${SAVE_PATH}"
-  docker save "sdp/sdp-back:${VERSION}" "sdp/sdp-front:${VERSION}" "sdp/agent-service:${VERSION}" -o "${SAVE_PATH}"
+  docker save "sdp/sdp-back:${VERSION}" "sdp/sdp-front:${VERSION}" "sdp/agent-service:${VERSION}" "sdp/sandbox-service:${VERSION}" -o "${SAVE_PATH}"
 fi
 
-echo "==> 构建完成：sdp/sdp-back:${VERSION} / sdp/sdp-front:${VERSION} / sdp/agent-service:${VERSION}"
-echo "    部署前请在 ${SCRIPT_DIR} 下准备 .env（可参考 .env.production.example，含 SDP_AGENT_TOKEN）。"
+echo "==> 构建完成：sdp/sdp-back:${VERSION} / sdp/sdp-front:${VERSION} / sdp/agent-service:${VERSION} / sdp/sandbox-service:${VERSION}"
+echo "    部署前请在 ${SCRIPT_DIR} 下准备 .env（可参考 .env.production.example，含 SDP_AGENT_TOKEN 与 SDP_SANDBOX_TOKEN）。"

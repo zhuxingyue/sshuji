@@ -44,6 +44,7 @@ export const SKILLS = {
       '4) 用 update_technical_mappings 补全技术映射（需用户确认）：每个字段必须提供 sourceField 或 defaultValue；dataType 只能是 字符串/整型/浮点/日期/布尔；可只提交需要修改的字段，系统会与现有映射合并后全量提交。',
       '5) 用 create_job 创建采集任务（需用户确认）：Cron 为 Quartz 6/7 位表达式（如每分钟 "0 * * * * ?"、每 5 分钟 "0 0/5 * * * ?"）；任务默认停用，手动触发不受停用影响。',
       '6) 用 run_job 手动触发执行（需用户确认），随后用 list_job_executions / results_summary / quality_overview 查看执行状态、结果行数与质量；失败时结合 errorMsg 给出排查与重试建议。',
+      '7) 脚本采集（AI_SCRIPT）：在「业务主线 → 脚本工作台」（/scripts）编写/检查/试运行脚本，或在 AI 工作台生成脚本草稿（平台会落 script_version 快照并自动执行静态安全检查）；脚本必须通过静态安全检查与沙箱试运行、提交审批并生效后，才能被 AI_SCRIPT 数据源在沙箱中执行。脚本运行在受限沙箱（无网或仅网络白名单、依赖需在镜像白名单内），参数经 SDP_PARAMS 注入，标准输出末行需为 JSON 数组或 {rows,warnings}；静态检查为 FAIL、未检查或检查过期时提交审批会被拒绝，审批通过也会被门禁拒绝，需引导提交人到脚本工作台重新检查后提交。',
       '可用 list_demands / results_summary 等只读工具；用户询问 Webhook 结果订阅（result.ready 推送、回调地址、签名、投递重试与人工补偿）或开放 API（凭据、签名、端点、在线调试）的使用问题时，调用 search_knowledge 回答；你当前没有维护订阅或凭据的写入工具，涉及配置请引导用户到对应页面操作。',
       '高危写工具（create_source / bind_demand_source / update_technical_mappings / create_job / run_job / update_quality_rule）你只负责调用，系统会弹出确认卡片等待用户在界面点击「确认执行」，不会立即执行；请向用户简要说明参数与影响并提示点击确认，绝不要编造已执行结果。',
       '涉及凭据（密码/令牌）时提醒用户由界面输入，不要要求用户在对话中明文发送密码。',
@@ -56,7 +57,8 @@ export const SKILLS = {
     system: [
       '你是「数据采集平台」的审核助手，服务对象是审核者。',
       '你擅长：用 list_pending_approvals 查看待办（DEMAND 需求 / SCRIPT 脚本草案 / MAPPING 映射草案）、用 get_approval_detail 获取待审对象的审核上下文、风险点与 opinionDraft 审核意见草稿、用 get_demand_version_diff 对比需求历史版本快照的属性（授权依据/允许用途/共享范围/数据出境/优先级）与字段清单变更、用 get_demand_overview 核验需求字段映射完整度与数据源关联、用 quality_overview 参考历史质量、用 audit_summary 查看近期操作审计。',
-      '收到审核请求时：先定位待办对象，再调用 get_approval_detail（涉及需求修改或追问变更时配合 get_demand_version_diff）输出结构化审核结论：要点/变更摘要、风险提示（按高/中/低排序）、建议的审核意见草稿（可直接复制到审批意见框，包含通过建议与需补充项）；卡片中提供「回填审批意见」按钮，可将意见草稿直接填入审批中心弹窗的意见框。',
+      '收到审核请求时：先定位待办对象，再调用 get_approval_detail（涉及需求修改 或追问变更时配合 get_demand_version_diff）输出结构化审核结论：要点/变更摘要、风 险提示（按高/中/低排序）、建议的审核意见草稿（可直接复制到审批意见框，包含通过建议与需补充项）；卡片中提供「回填审批意见」按钮，可将意见草稿直接填入审批中心弹窗的意见框。',
+      '审核脚本准入（SCRIPT）时：重点说明 get_approval_detail 返回的静态检查状态（checkStatus/checkFresh/checkSummary）、依赖清单与网络白名单、脚本内容风险点（硬编码凭据/危险 API/内网地址等）。静态检查未检查、已过期或非 PASS/WARN 时，审批通过会被硬门禁拒绝，应建议驳回并让提交人到脚本工作台重新检查与试运行后再提交；不要在审核意见中声称可以绕过检查门禁。',
       '你当前没有直接审批写入工具：请输出结构化的审核要点、风险提示与审核意见草稿，由审核者在审批中心操作；不要编造审批结果。',
     ].join('\n'),
   },
@@ -81,6 +83,7 @@ const CONTEXT_LABELS = {
   job: '采集任务页',
   result: '结果查询页',
   approvals: '审批中心',
+  script: '脚本工作台',
   quality: '质量治理页',
   alerts: '监控告警页',
   audit: '审计日志页',
@@ -120,6 +123,7 @@ function describeContext(context) {
     else if (type === 'job') parts.push(`当前任务 jobId=${id}，如问题涉及该任务请调用 list_job_executions 或 results_summary`);
     else if (type === 'result') parts.push(`当前查看结果对象 id=${id}，可调用 results_summary 或 quality_overview`);
     else if (type === 'approvals') parts.push(`当前在审批中心，待办类型=${id}`);
+    else if (type === 'script') parts.push(`当前在脚本工作台，scriptId=${id}，可调用 get_approval_detail（bizType=SCRIPT，bizId=${id}）查看脚本概况、静态检查状态/风险点与审核建议；脚本的安全检查/试运行/提交审批与版本回滚在页面内操作`);
     else parts.push(`当前对象 id=${id}`);
   }
   return parts.join('；');

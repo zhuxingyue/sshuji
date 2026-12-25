@@ -223,3 +223,15 @@ sdp:
     initial-delay-ms: ${SDP_WEBHOOK_INITIAL_DELAY_MS:15000}
     poll-ms: ${SDP_WEBHOOK_POLL_MS:10000}
     timeout-seconds: ${SDP_WEBHOOK_TIMEOUT_SECONDS:5}
+
+  # 迭代四 M4.1：脚本沙箱（sandbox-service，独立进程 + X-Sandbox-Token 服务令牌）
+  sandbox:
+    enabled: ${SDP_SANDBOX_ENABLED:true}
+    base-url: ${SANDBOX_SERVICE_BASE_URL:http://127.0.0.1:3090}
+    token: ${SDP_SANDBOX_TOKEN:}
+    connect-timeout-ms: ${SDP_SANDBOX_CONNECT_TIMEOUT_MS:3000}
+    request-timeout-ms: ${SDP_SANDBOX_REQUEST_TIMEOUT_MS:15000}
+    poll-interval-ms: ${SDP_SANDBOX_POLL_INTERVAL_MS:300}
+    # 单次试运行/执行等待沙箱终态的最长时间（毫秒）
+    max-wait-ms: ${SDP_SANDBOX_MAX_WAIT_MS:150000}
+

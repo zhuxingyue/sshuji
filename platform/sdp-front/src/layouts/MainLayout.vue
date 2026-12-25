@@ -110,6 +110,7 @@ const activePath = computed(() => {
   if (route.path.startsWith('/demands')) return '/demands'
   if (route.path.startsWith('/sources')) return '/sources'
   if (route.path.startsWith('/jobs')) return '/jobs'
+  if (route.path.startsWith('/scripts')) return '/scripts'
   return route.path
 })
 

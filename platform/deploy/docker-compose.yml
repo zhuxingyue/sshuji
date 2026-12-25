@@ -110,6 +110,11 @@ services:
       SDP_AGENT_CHAT_HEARTBEAT_MS: ${SDP_AGENT_CHAT_HEARTBEAT_MS:-15000}
       SDP_AGENT_CHAT_RETENTION_DAYS: ${SDP_AGENT_CHAT_RETENTION_DAYS:-90}
       SDP_AGENT_CHAT_RETENTION_CRON: "${SDP_AGENT_CHAT_RETENTION_CRON:-0 30 3 * * ?}"
+      # ---- 迭代四 M4.1：脚本沙箱（试运行与 AI_SCRIPT 执行；不可用时置 SDP_SANDBOX_ENABLED=false 降级）----
+      # 令牌 X-Sandbox-Token 与 sandbox-service 的 SDP_SANDBOX_TOKEN 必须一致；沙箱不映射宿主机端口
+      SDP_SANDBOX_ENABLED: ${SDP_SANDBOX_ENABLED:-true}
+      SANDBOX_SERVICE_BASE_URL: ${SANDBOX_SERVICE_BASE_URL:-http://sandbox-service:3090}
+      SDP_SANDBOX_TOKEN: ${SDP_SANDBOX_TOKEN:-}
     ports:
       # 默认仅绑定宿主机回环地址，浏览器统一通过前端 Nginx 的 /api/ 访问；
       # 如需运维直连内网，设置 BACKEND_BIND=0.0.0.0 或指定网卡地址并配合防火墙策略
@@ -172,6 +177,42 @@ services:
         max-size: "20m"
         max-file: "3"
 
+  # ---- 迭代四 M4.1：沙箱独立服务（脚本试运行与 AI_SCRIPT 执行；不可用时置 SDP_SANDBOX_ENABLED=false 降级）----
+  # Python/Node 双运行时受控沙箱 + 任务协议 + 产物区；令牌 X-Sandbox-Token 与 sdp-back 的 SDP_SANDBOX_TOKEN 必须一致。
+  # 不映射宿主机端口，仅通过 compose 内部网络由 sdp-back 访问。
+  sandbox-service:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.sandbox
+    image: sdp/sandbox-service:${APP_VERSION:-1.0.0}
+    container_name: sdp-sandbox-service
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      SANDBOX_HOST: 0.0.0.0
+      SANDBOX_PORT: 3090
+      SANDBOX_DATA_DIR: /app/data
+      SANDBOX_PYTHON_BIN: python3
+      SDP_SANDBOX_TOKEN: ${SDP_SANDBOX_TOKEN:-}
+      # 并发与资源上限 / 产物与任务记录保留（小时），可按宿主规格调整
+      SANDBOX_MAX_CONCURRENT: ${SANDBOX_MAX_CONCURRENT:-2}
+      SANDBOX_DEFAULT_TIMEOUT_MS: ${SANDBOX_DEFAULT_TIMEOUT_MS:-30000}
+      SANDBOX_MAX_TIMEOUT_MS: ${SANDBOX_MAX_TIMEOUT_MS:-120000}
+      SANDBOX_MAX_SCRIPT_BYTES: ${SANDBOX_MAX_SCRIPT_BYTES:-65536}
+      SANDBOX_MAX_OUTPUT_BYTES: ${SANDBOX_MAX_OUTPUT_BYTES:-2097152}
+      SANDBOX_MAX_ROWS: ${SANDBOX_MAX_ROWS:-50000}
+      SANDBOX_ARTIFACT_TTL_HOURS: ${SANDBOX_ARTIFACT_TTL_HOURS:-24}
+      SANDBOX_TASK_TTL_HOURS: ${SANDBOX_TASK_TTL_HOURS:-72}
+    expose:
+      - "3090"
+    volumes:
+      - sdp-sandbox-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
   sdp-front:
     build:
       context: ..
@@ -192,3 +233,4 @@ services:
 volumes:
   sdp-logs:
   sdp-data:
+  sdp-sandbox-data:

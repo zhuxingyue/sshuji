@@ -132,6 +132,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '采集结果详情', perm: 'result:view' }
       },
       {
+        path: 'scripts',
+        name: 'script-list',
+        component: () => import('@/views/script/ScriptListView.vue'),
+        meta: { title: '脚本工作台', perm: 'script:view', menu: true, group: '业务主线', icon: 'Cpu' }
+      },
+      {
+        path: 'scripts/:id',
+        name: 'script-workbench',
+        component: () => import('@/views/script/ScriptWorkbenchView.vue'),
+        meta: { title: '脚本工作台', perm: 'script:view' }
+      },
+      {
         path: 'approvals',
         name: 'approval',
         component: () => import('@/views/approval/ApprovalView.vue'),

@@ -204,19 +204,20 @@
 
         <!-- 自动化脚本：AI 形式预留 -->
         <template v-else-if="form.sourceType === 'AI_SCRIPT'">
-          <el-form-item label="预留说明">
+          <el-form-item label="执行说明">
             <el-alert
-              type="info"
+              type="success"
               :closable="false"
               show-icon
-              title="自动化脚本（AI 形式）为预留能力"
-              description="当前已预留数据源类型与配置入口，后续迭代将接入 AI 生成采集脚本、沙箱执行与结果落库；可先保存配置模板占位。"
+              title="自动化脚本（AI 形式）在沙箱中执行已审批生效的脚本"
+              description="请先在「脚本工作台」编写脚本、通过静态安全检查与沙箱试运行，并提交审批生效。任务采集时按 scriptId 精确匹配，或按关联需求匹配最近一次审批生效的脚本；未生效、审批哈希不一致或检查已过期的脚本将被拒绝执行。"
             />
           </el-form-item>
           <el-form-item label="脚本配置">
             <el-input v-model="form.connConfigText" type="textarea" :rows="7" class="mono" spellcheck="false" />
             <div class="muted tip">
-              示例：<span class="mono">{ "mode": "AI", "goal": "描述采集目标与输出字段", "script": "" }</span>，敏感字段仍由后端加密脱敏。
+              示例：<span class="mono">{ "scriptId": "SCR_xxxx", "params": { "keyword": "订单" }, "maxRows": 500 }</span>；
+              留空或用 <span class="mono">params</span> 传参即可，采集时自动合并水位线与任务上下文（demandId / jobId / batchNo / traceId）。
             </div>
           </el-form-item>
         </template>
@@ -305,7 +306,7 @@ const serviceCatalog = reactive<{ defaultBaseUrl: string; platforms: ServicePlat
 const DEFAULT_TEMPLATES: Record<string, any> = {
   DB: { url: 'jdbc:mysql://<db-host>:3306/<db-name>?useSSL=false&serverTimezone=Asia/Shanghai', username: '<db-user>', password: '', sql: 'SELECT 1' },
   API: { baseUrl: 'https://example.com/api', url: '/v1/orders', method: 'GET', headers: {}, listPath: 'data.list' },
-  AI_SCRIPT: { mode: 'AI', goal: '描述采集目标与输出字段', model: 'gpt-4.1', script: '' }
+  AI_SCRIPT: { scriptId: '', params: {}, maxRows: 500 }
 }
 
 const form = reactive<any>({

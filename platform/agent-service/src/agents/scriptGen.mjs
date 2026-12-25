@@ -4,11 +4,13 @@ const ALLOWED_LANGUAGES = new Set(['python', 'javascript']);
 const MAX_CONTENT_LENGTH = 30000;
 
 const SYSTEM_PROMPT = `你是数据采集平台的"脚本生成"专职 Agent。
-任务：依据要素清单为采集需求生成脚本草稿（仅草稿，不执行、不提交审批）。
+任务：依据要素清单为采集需求生成脚本草稿（仅草稿，不执行、不提交审批；后续由人工在脚本工作台静态检查、试运行并审批生效）。
 硬性约束：
-1. 凭据只能通过 ctx.get("credential_ref") 占位获取，禁止在脚本中硬编码密码、Token、密钥或鉴权地址。
-2. 禁止生成访问非白名单地址、绕过授权、命令执行、删除文件、反弹 Shell 等危险代码。
-3. 只输出一个合法 JSON 对象，不要输出 Markdown 或解释文字。
+1. 凭据只能通过 params 中的 credential_ref 占位或环境变量注入，禁止在脚本中硬编码密码、Token、密钥或鉴权地址。
+2. 脚本运行在受限沙箱中：参数通过环境变量 SDP_PARAMS（JSON）读取，样例输入文件路径通过 SDP_INPUT_FILE，允许外网域名通过 SDP_NETWORK_WHITELIST，任务号 SDP_TASK_ID，试运行标记 SDP_DRY_RUN；禁止访问内网地址（127.0.0.1/10.x/192.168.x 等）与非白名单外网，禁止运行期安装依赖（仅可用 Python/Node 标准库与 dependencyManifest 白名单内依赖）。
+3. 禁止生成命令执行、删除文件、写系统路径、动态代码执行、绕过授权、反弹 Shell 等危险代码（静态安全扫描会直接阻断）。
+4. 输出契约：标准输出最后一行必须是 JSON 数组，或 {"rows":[...],"watermarkHint":...,"warnings":[...]}；多结果表时行内用 __sdp_result_table 标记目标表名。
+5. 只输出一个合法 JSON 对象，不要输出 Markdown 或解释文字。
 输出格式：{"name":"脚本名称","language":"python|javascript","content":"脚本正文","dependencyManifest":["依赖"],"params":{}}`;
 
 /**
@@ -100,13 +102,19 @@ function buildTemplate(elements, fallbackTag = 'template-fallback') {
     `# 需求: ${demandName} (${elements.demandId})`,
     `# 数据源类型: ${elements.sourceType || 'UNKNOWN'}，目标结果表: ${elements.resultTableName || 'UNKNOWN'}`,
     `# 目标字段: ${fieldLines}`,
-    '# 凭据通过 credential_ref 注入，禁止在脚本中硬编码密码、Token 或鉴权地址',
+    '# 凭据通过 params 占位或环境变量注入，禁止在脚本中硬编码密码、Token 或鉴权地址',
+    'import json',
+    'import os',
     '',
-    'def collect(ctx):',
-    '    credential_ref = ctx.get("credential_ref") or "credential_ref"',
-    '    # TODO: 按数据源类型实现采集逻辑，输出字段需与字段映射清单一致',
-    '    rows = []',
-    '    return {"credential_ref": credential_ref, "rows": rows}',
+    'params = json.loads(os.environ.get("SDP_PARAMS", "{}") or "{}")',
+    'input_file = os.environ.get("SDP_INPUT_FILE", "")',
+    '',
+    '# TODO: 按数据源类型实现采集逻辑，输出字段需与字段映射清单一致',
+    '# 访问外网前确认域名在 SDP_NETWORK_WHITELIST 白名单内；禁止访问内网地址',
+    'rows = []',
+    '',
+    '# 输出契约：标准输出最后一行必须是 JSON 数组（或 {"rows": [...], "warnings": [...]}）',
+    'print(json.dumps(rows, ensure_ascii=False))',
     '',
   ].join('\n');
 

@@ -12,6 +12,7 @@ import com.company.sdp.module.m3auth.application.AuthAppService;
 import com.company.sdp.module.m3auth.entity.ApprovalFlow;
 import com.company.sdp.module.m3auth.entity.ApprovalRecord;
 import com.company.sdp.module.m3auth.mapper.ApprovalFlowMapper;
+import com.company.sdp.module.m4script.application.ScriptService;
 import com.company.sdp.security.SecurityUtils;
 import com.company.sdp.security.UserPrincipal;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,11 +49,12 @@ public class ApprovalController {
     private final AuditService auditService;
     private final JdbcTemplate bizJdbc;
     private final ObjectMapper objectMapper;
+    private final ScriptService scriptService;
 
     public ApprovalController(AuthAppService authAppService, DemandAppService demandAppService,
                               DemandMapper demandMapper, ApprovalFlowMapper approvalFlowMapper,
                               AuditService auditService, @Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc,
-                              ObjectMapper objectMapper) {
+                              ObjectMapper objectMapper, ScriptService scriptService) {
         this.authAppService = authAppService;
         this.demandAppService = demandAppService;
         this.demandMapper = demandMapper;
@@ -60,6 +62,7 @@ public class ApprovalController {
         this.auditService = auditService;
         this.bizJdbc = bizJdbc;
         this.objectMapper = objectMapper;
+        this.scriptService = scriptService;
     }
 
     @GetMapping("/pending")
@@ -73,16 +76,68 @@ public class ApprovalController {
             return R.ok(list);
         }
         if ("SCRIPT".equals(bizType)) {
-            return R.ok(bizJdbc.queryForList("SELECT s.script_id AS scriptId, s.demand_id AS demandId, "
-                    + "d.demand_name AS demandName, s.name AS name, s.language AS language, s.version AS version, "
-                    + "s.status AS status, s.content_hash AS contentHash, s.update_time AS updateTime "
-                    + "FROM custom_script s LEFT JOIN collect_demand d ON d.demand_id = s.demand_id "
-                    + "WHERE s.status = '待审批' ORDER BY s.update_time DESC LIMIT 100"));
+            return R.ok(pendingScripts());
         }
         if ("MAPPING".equals(bizType)) {
             return R.ok(pendingMappingDrafts());
         }
         throw BizException.badRequest("不支持的审批业务类型：" + bizType + "（可选 DEMAND/SCRIPT/MAPPING）");
+    }
+
+    /** 脚本待办：携带内容/配置/检查摘要与最新检查 findings（按内容哈希判定检查是否新鲜），供审核人审阅。 */
+    private List<Map<String, Object>> pendingScripts() {
+        List<Map<String, Object>> rows = bizJdbc.queryForList("SELECT s.script_id AS scriptId, s.demand_id AS demandId, "
+                + "d.demand_name AS demandName, s.name AS name, s.description AS description, s.language AS language, "
+                + "s.source_type AS sourceType, s.version AS version, s.status AS status, s.content AS content, "
+                + "s.content_hash AS contentHash, s.dependency_manifest AS dependencyManifestJson, "
+                + "s.network_whitelist AS networkWhitelistJson, s.params AS paramsJson, s.timeout_ms AS timeoutMs, "
+                + "s.last_check_status AS lastCheckStatus, s.last_check_hash AS lastCheckHash, "
+                + "s.last_check_time AS lastCheckTime, s.last_check_summary AS lastCheckSummary, "
+                + "s.owner_id AS ownerId, u.real_name AS ownerName, s.create_time AS createTime, "
+                + "s.update_time AS updateTime FROM custom_script s "
+                + "LEFT JOIN collect_demand d ON d.demand_id = s.demand_id "
+                + "LEFT JOIN sys_user u ON u.user_id = s.owner_id "
+                + "WHERE s.status = '待审批' ORDER BY s.update_time DESC LIMIT 100");
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>(row);
+            Object contentHash = item.get("contentHash");
+            Object checkHash = item.remove("lastCheckHash");
+            boolean checkFresh = contentHash != null && checkHash != null
+                    && String.valueOf(checkHash).equals(String.valueOf(contentHash));
+            item.put("checkFresh", checkFresh);
+            item.put("dependencyManifest", parseJsonListItem(item.remove("dependencyManifestJson"), List.of()));
+            item.put("networkWhitelist", parseJsonListItem(item.remove("networkWhitelistJson"), List.of()));
+            item.put("params", parseJsonMapItem(item.remove("paramsJson"), Map.of()));
+            Object scriptId = item.get("scriptId");
+            item.put("latestCheck", scriptId == null ? null
+                    : scriptService.checkReportForContent(String.valueOf(scriptId),
+                    contentHash == null ? null : String.valueOf(contentHash)));
+            out.add(item);
+        }
+        return out;
+    }
+
+    private Object parseJsonListItem(Object raw, Object fallback) {
+        if (raw instanceof String text && text.trim().startsWith("[")) {
+            try {
+                return objectMapper.readValue(text, List.class);
+            } catch (Exception ignored) {
+                return fallback;
+            }
+        }
+        return raw == null ? fallback : raw;
+    }
+
+    private Object parseJsonMapItem(Object raw, Object fallback) {
+        if (raw instanceof String text && text.trim().startsWith("{")) {
+            try {
+                return objectMapper.readValue(text, Map.class);
+            } catch (Exception ignored) {
+                return fallback;
+            }
+        }
+        return raw == null ? fallback : raw;
     }
 
     private List<Map<String, Object>> pendingMappingDrafts() {
@@ -152,24 +207,21 @@ public class ApprovalController {
         return R.ok(Map.of("bizType", bizType, "bizId", bizId, "action", dto.getAction()));
     }
 
-    /** 脚本准入审批：通过→已生效，驳回→退回草稿；决策记录落 approval_record（biz_type=SCRIPT）。 */
+    /** 脚本准入审批：通过→需检查通过且哈希一致→已生效（落 approved_* 与版本快照），驳回→退回草稿；决策记录落 approval_record。 */
     private void decideScript(String scriptId, DecisionDTO dto) {
         if (!"通过".equals(dto.getAction()) && !"驳回".equals(dto.getAction())) {
             throw BizException.badRequest("审批动作仅支持 通过/驳回");
         }
-        List<Map<String, Object>> rows = bizJdbc.queryForList(
-                "SELECT status FROM custom_script WHERE script_id = ? LIMIT 1", scriptId);
-        if (rows.isEmpty()) {
-            throw BizException.notFound("脚本不存在：" + scriptId);
-        }
-        String status = String.valueOf(rows.get(0).get("status"));
-        if (!"待审批".equals(status)) {
-            throw BizException.conflict("脚本当前状态不是待审批：" + status);
+        scriptService.assertPending(scriptId);
+        String next;
+        if ("通过".equals(dto.getAction())) {
+            scriptService.approve(scriptId);
+            next = "已生效";
+        } else {
+            scriptService.reject(scriptId);
+            next = "草稿";
         }
         authAppService.record("SCRIPT", scriptId, dto.getAction(), dto.getOpinion(), dto.isHighRiskConfirm());
-        String next = "通过".equals(dto.getAction()) ? "已生效" : "草稿";
-        bizJdbc.update("UPDATE custom_script SET status = ?, update_time = NOW(3) "
-                + "WHERE script_id = ? AND status = '待审批'", next, scriptId);
         auditService.record("approval", "script.decide", scriptId, "SCRIPT 审批" + dto.getAction() + " → " + next);
     }
 

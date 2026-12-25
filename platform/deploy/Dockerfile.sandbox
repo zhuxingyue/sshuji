@@ -1,0 +1,32 @@
+# ===== 迭代四 M4.1：沙箱独立服务镜像（构建上下文为 采集平台/platform） =====
+# Node 24 LTS + python3；零第三方 npm 依赖。
+# Python 仅使用标准库（白名单三方包不预装，脚本依赖声明用于静态准入校验）；
+# M4.1 为无容器本地最小闭环（静态准入 + 运行期 guard + 并发/超时/输出/行数限额），
+# 容器级隔离（seccomp / 只读根文件系统 / NetworkPolicy / K8s 调度）随 M4.2 候选池补齐。
+FROM node:24-alpine
+
+LABEL org.opencontainers.image.title="sdp-sandbox-service" \
+      org.opencontainers.image.description="数据采集平台沙箱独立服务（迭代四 M4.1：Python/Node 双运行时受控沙箱）"
+
+RUN apk add --no-cache python3 \
+    && mkdir -p /app/data \
+    && chown -R node:node /app
+
+ENV TZ=Asia/Shanghai \
+    NODE_ENV=production \
+    SANDBOX_HOST=0.0.0.0 \
+    SANDBOX_PORT=3090 \
+    SANDBOX_DATA_DIR=/app/data \
+    SANDBOX_PYTHON_BIN=python3
+
+WORKDIR /app
+COPY sandbox-service/package.json ./
+COPY sandbox-service/src ./src
+
+USER node
+EXPOSE 3090
+
+HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=5 \
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.SANDBOX_PORT || 3090) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "src/server.mjs"]

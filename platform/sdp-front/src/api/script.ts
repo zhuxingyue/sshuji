@@ -1,0 +1,196 @@
+import { http } from '@/utils/request'
+
+/** 迭代四 M4.1：脚本工作台 API（/api/v1/scripts）。 */
+
+export interface ScriptFinding {
+  severity: 'error' | 'warning' | 'info' | string
+  code: string
+  message: string
+  line?: number
+  col?: number
+}
+
+export interface ScriptCheckView {
+  ok: boolean
+  status: 'PASS' | 'WARN' | 'FAIL' | string
+  errorCount: number
+  warningCount: number
+  contentHash: string
+  matchesCurrent?: boolean
+  checkFresh?: boolean
+  findings: ScriptFinding[]
+  reportId?: string
+  scriptId?: string
+  checkedAt?: string
+  runtime?: string
+  lastCheckStatus?: string
+  lastCheckSummary?: string
+}
+
+export interface ScriptRunView {
+  runId: string
+  scriptId: string
+  contentHash?: string
+  runtime?: string
+  mode?: string
+  taskId?: string
+  status: string
+  errorCode?: string
+  errorMessage?: string
+  rowCount?: number
+  durationMs?: number
+  schema?: any[]
+  previewRows?: Record<string, any>[]
+  warnings?: string[]
+  artifact?: Record<string, any> | null
+  inputRowCount?: number
+  operatorName?: string
+  createTime?: string
+  updateTime?: string
+  /** dry-run 响应附带：内联结果行（≤200 行）或静态拒绝 findings */
+  rows?: Record<string, any>[]
+  findings?: ScriptFinding[]
+}
+
+export interface ScriptView {
+  scriptId: string
+  demandId?: string | null
+  demandName?: string | null
+  name: string
+  description?: string | null
+  language: string
+  runtime?: string
+  sourceType?: string
+  content?: string
+  contentHash?: string
+  version: number
+  ownerId?: string
+  ownerName?: string
+  dependencyManifest: string[]
+  networkWhitelist: string[]
+  params?: Record<string, any> | null
+  timeoutMs?: number
+  status: string
+  lastCheckStatus?: string | null
+  lastCheckTime?: string | null
+  lastCheckSummary?: string | null
+  approvedVersion?: number | null
+  approvedTime?: string | null
+  checkFresh?: boolean
+  approvedMatches?: boolean
+  createTime?: string
+  updateTime?: string
+  recentRuns?: ScriptRunView[]
+  latestCheck?: ScriptCheckView | null
+}
+
+export interface ScriptVersionView {
+  versionId: string
+  scriptId: string
+  version: number
+  name?: string
+  language?: string
+  content?: string
+  contentHash?: string
+  dependencyManifest?: string[]
+  networkWhitelist?: string[]
+  params?: Record<string, any> | null
+  timeoutMs?: number
+  changeNote?: string
+  source?: string
+  operatorName?: string
+  createTime?: string
+  contentLength?: number
+}
+
+export interface ScriptRuntimeInfo {
+  sandbox: Record<string, any>
+  sandboxEnabled: boolean
+  available: boolean
+  dependencyWhitelist: Record<string, string[]>
+  languages: { language: string; runtime: string }[]
+  limits: Record<string, number>
+}
+
+export interface ScriptPayload {
+  name?: string
+  demandId?: string | null
+  language?: string
+  description?: string | null
+  content?: string
+  dependencyManifest?: string[]
+  networkWhitelist?: string[]
+  params?: Record<string, any> | null
+  timeoutMs?: number
+  sourceType?: string
+  changeNote?: string
+}
+
+export const ALLOWED_RUNTIMES = ['python', 'node'] as const
+
+export function runtimeOf(language: string): string {
+  const lang = (language || '').toLowerCase()
+  if (lang === 'javascript' || lang === 'js' || lang === 'node') return 'node'
+  return 'python'
+}
+
+export function editorLanguageOf(language: string): string {
+  return runtimeOf(language) === 'node' ? 'javascript' : 'python'
+}
+
+export const scriptApi = {
+  list(params?: { keyword?: string; status?: string; demandId?: string }) {
+    return http.get<ScriptView[]>('/scripts', params)
+  },
+  runtime() {
+    return http.get<ScriptRuntimeInfo>('/scripts/runtime')
+  },
+  detail(scriptId: string) {
+    return http.get<ScriptView>(`/scripts/${scriptId}`)
+  },
+  create(payload: ScriptPayload) {
+    return http.post<ScriptView>('/scripts', payload)
+  },
+  update(scriptId: string, payload: ScriptPayload) {
+    return http.put<ScriptView>(`/scripts/${scriptId}`, payload)
+  },
+  remove(scriptId: string) {
+    return http.delete<void>(`/scripts/${scriptId}`)
+  },
+  checkInline(payload: {
+    runtime: string
+    content: string
+    dependencyManifest?: string[]
+    networkWhitelist?: string[]
+  }) {
+    return http.post<ScriptCheckView>('/scripts/check', payload)
+  },
+  check(scriptId: string, content?: string) {
+    return http.post<ScriptCheckView>(`/scripts/${scriptId}/check`, content == null ? {} : { content })
+  },
+  dryRun(scriptId: string, payload: { params?: Record<string, any>; inputRows?: Record<string, any>[] }) {
+    // 试运行同步等待沙箱任务结束（上限约 130s），放宽前端超时
+    return http.post<ScriptRunView>(`/scripts/${scriptId}/dry-run`, payload, undefined, { timeout: 180000 })
+  },
+  runs(scriptId: string, limit = 20) {
+    return http.get<ScriptRunView[]>(`/scripts/${scriptId}/runs`, { limit })
+  },
+  cancelRun(scriptId: string, runId: string) {
+    return http.post<ScriptRunView>(`/scripts/${scriptId}/runs/${runId}/cancel`)
+  },
+  submitApproval(scriptId: string, opinion?: string) {
+    return http.post<ScriptView>(`/scripts/${scriptId}/submit-approval`, { opinion })
+  },
+  versions(scriptId: string) {
+    return http.get<ScriptVersionView[]>(`/scripts/${scriptId}/versions`)
+  },
+  versionDetail(scriptId: string, versionId: string) {
+    return http.get<ScriptVersionView>(`/scripts/${scriptId}/versions/${versionId}`)
+  },
+  restoreVersion(scriptId: string, versionId: string, changeNote?: string) {
+    return http.post<ScriptView>(`/scripts/${scriptId}/versions/${versionId}/restore`, { changeNote })
+  },
+  disable(scriptId: string) {
+    return http.post<ScriptView>(`/scripts/${scriptId}/disable`)
+  }
+}

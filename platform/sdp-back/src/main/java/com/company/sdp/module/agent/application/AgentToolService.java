@@ -21,6 +21,7 @@ import com.company.sdp.module.m1demand.entity.CollectDemand;
 import com.company.sdp.module.m2source.application.SourceAppService;
 import com.company.sdp.module.m2source.dto.SourceDTO;
 import com.company.sdp.module.m2source.entity.DataSourceEntity;
+import com.company.sdp.module.m4script.application.ScriptService;
 import com.company.sdp.module.m8schedule.application.JobAppService;
 import com.company.sdp.module.m8schedule.dto.JobDTO;
 import com.company.sdp.module.m8schedule.entity.CollectJob;
@@ -88,6 +89,7 @@ public class AgentToolService {
     private final MaskingService maskingService;
     private final DbSourceAdapter dbSourceAdapter;
     private final DataServiceSourceAdapter dataServiceSourceAdapter;
+    private final ScriptService scriptService;
     private final SourceAdapterFactory adapterFactory;
     private final GovernanceService governanceService;
     private final QualityService qualityService;
@@ -106,6 +108,7 @@ public class AgentToolService {
                            @Qualifier("resultJdbcTemplate") JdbcTemplate resultJdbc,
                            MaskingService maskingService, DbSourceAdapter dbSourceAdapter,
                            DataServiceSourceAdapter dataServiceSourceAdapter,
+                           ScriptService scriptService,
                            SourceAdapterFactory adapterFactory,
                            GovernanceService governanceService, QualityService qualityService,
                            @Qualifier("stringRedisTemplate") StringRedisTemplate redisTemplate,
@@ -123,6 +126,7 @@ public class AgentToolService {
         this.maskingService = maskingService;
         this.dbSourceAdapter = dbSourceAdapter;
         this.dataServiceSourceAdapter = dataServiceSourceAdapter;
+        this.scriptService = scriptService;
         this.adapterFactory = adapterFactory;
         this.governanceService = governanceService;
         this.qualityService = qualityService;
@@ -396,9 +400,12 @@ public class AgentToolService {
                 demandId, contentHash);
         if (!existing.isEmpty()) {
             Map<String, Object> row = existing.get(0);
-            return scriptDraftResult(String.valueOf(row.get("script_id")), demandId,
+            String existingId = String.valueOf(row.get("script_id"));
+            Map<String, Object> result = scriptDraftResult(existingId, demandId,
                     String.valueOf(row.get("status")), contentHash,
                     ((Number) row.get("version")).intValue(), true);
+            attachScriptCheck(result, existingId, req.traceId());
+            return result;
         }
 
         Integer nextVersion = bizJdbc.queryForObject(
@@ -422,7 +429,35 @@ public class AgentToolService {
                 trimToNull(snap.ownerId()), dependencyManifest, params, STATUS_DRAFT);
         auditService.record("agent", "script_draft.save", scriptId,
                 "demandId=" + demandId + " hash=" + contentHash + " traceId=" + req.traceId());
-        return scriptDraftResult(scriptId, demandId, STATUS_DRAFT, contentHash, version, false);
+        Map<String, Object> result = scriptDraftResult(scriptId, demandId, STATUS_DRAFT, contentHash, version, false);
+        attachScriptCheck(result, scriptId, req.traceId());
+        return result;
+    }
+
+    /**
+     * AI 生成草稿后落 script_version 快照（source=agent）并按当前内容执行静态安全检查，
+     * 将检查结果（last_check_*）回写给工具调用方；检查失败不阻碍保存（仍为草稿，但不允许提交审批）。
+     */
+    private void attachScriptCheck(Map<String, Object> result, String scriptId, String traceId) {
+        String note = StringUtils.hasText(traceId) ? "AI 生成脚本草稿 traceId=" + traceId : "AI 生成脚本草稿";
+        try {
+            Map<String, Object> check = scriptService.snapshotAndCheck(scriptId, note);
+            String status = String.valueOf(check.get("status"));
+            result.put("checkStatus", status);
+            result.put("checkOk", check.get("ok"));
+            result.put("checkFresh", check.get("checkFresh"));
+            result.put("checkSummary", check.get("lastCheckSummary"));
+            result.put("checkErrorCount", check.get("errorCount"));
+            result.put("checkWarningCount", check.get("warningCount"));
+            result.put("checkFindings", check.get("findings"));
+            result.put("note", "FAIL".equals(status)
+                    ? "草稿已保存，但静态安全检查未通过（存在阻断问题），需修复后重新保存草稿再提交审批；可在脚本工作台查看检查问题并试运行"
+                    : "草稿已保存并通过静态安全检查（" + status + "），可到脚本工作台试运行、调整参数后提交审批");
+        } catch (Exception e) {
+            result.put("checkStatus", "ERROR");
+            result.put("checkFresh", false);
+            result.put("note", "草稿已保存，但静态安全检查执行失败：" + e.getMessage());
+        }
     }
 
     /**
@@ -561,8 +596,14 @@ public class AgentToolService {
             } else if (!STATUS_DRAFT.equals(status)) {
                 throw BizException.conflict("当前脚本状态不允许提交审批：" + status);
             } else {
-                bizJdbc.update("UPDATE custom_script SET status = ?, update_time = NOW(3) "
-                        + "WHERE script_id = ? AND status = ?", STATUS_PENDING_APPROVAL, bizId, STATUS_DRAFT);
+                // 与工作台提交审批同口径：按当前内容重新检查静态安全准入，未通过（存在阻断问题）则拒绝提交
+                try {
+                    scriptService.submitApproval(bizId, req.opinion());
+                } catch (BizException e) {
+                    auditService.record("agent", "approval.submit.rejected", bizId,
+                            "bizType=" + bizType + " reason=" + e.getMessage() + " traceId=" + req.traceId());
+                    throw e;
+                }
             }
         } else {
             List<Map<String, Object>> rows = bizJdbc.queryForList(
@@ -1453,7 +1494,8 @@ public class AgentToolService {
         if (all || "SCRIPT".equalsIgnoreCase(bizType)) {
             out.put("scripts", bizJdbc.queryForList("SELECT s.script_id AS scriptId, s.demand_id AS demandId, "
                     + "d.demand_name AS demandName, s.name AS name, s.language AS language, s.version AS version, "
-                    + "s.status AS status, s.update_time AS updateTime FROM custom_script s "
+                    + "s.status AS status, s.last_check_status AS lastCheckStatus, s.last_check_summary AS lastCheckSummary, "
+                    + "s.update_time AS updateTime FROM custom_script s "
                     + "LEFT JOIN collect_demand d ON d.demand_id = s.demand_id "
                     + "WHERE s.status = ? ORDER BY s.update_time DESC LIMIT ?", "待审批", limit));
         }
@@ -1803,7 +1845,10 @@ public class AgentToolService {
                 List<Map<String, Object>> rows = bizJdbc.queryForList(
                         "SELECT s.script_id AS scriptId, s.demand_id AS demandId, d.demand_name AS demandName, s.name, "
                                 + "s.language, s.version, s.status, s.owner_id AS ownerId, "
-                                + "s.dependency_manifest AS dependencyManifest, s.params, "
+                                + "s.dependency_manifest AS dependencyManifest, s.params, s.network_whitelist AS networkWhitelist, "
+                                + "s.timeout_ms AS timeoutMs, s.content_hash AS contentHash, "
+                                + "s.last_check_status AS lastCheckStatus, s.last_check_hash AS lastCheckHash, "
+                                + "s.last_check_summary AS lastCheckSummary, s.last_check_time AS lastCheckTime, "
                                 + "LEFT(s.content, 600) AS contentPreview, CHAR_LENGTH(s.content) AS contentLength, "
                                 + "s.create_time AS createTime, s.update_time AS updateTime "
                                 + "FROM custom_script s LEFT JOIN collect_demand d ON d.demand_id = s.demand_id "
@@ -1813,6 +1858,23 @@ public class AgentToolService {
                 }
                 Map<String, Object> row = new LinkedHashMap<>(rows.get(0));
                 out.put("script", row);
+                Object scriptContentHash = row.remove("contentHash");
+                Object scriptCheckHash = row.remove("lastCheckHash");
+                boolean scriptCheckFresh = scriptContentHash != null && scriptCheckHash != null
+                        && String.valueOf(scriptCheckHash).equals(String.valueOf(scriptContentHash));
+                String scriptCheckStatus = strOf(row.get("lastCheckStatus"));
+                out.put("checkFresh", scriptCheckFresh);
+                out.put("checkStatus", scriptCheckStatus);
+                out.put("checkSummary", row.get("lastCheckSummary"));
+                if (!StringUtils.hasText(scriptCheckStatus)) {
+                    riskPoints.add("脚本尚未完成静态安全检查（无检查记录），无法通过提交/审批门禁，请到脚本工作台执行静态检查");
+                } else if (!scriptCheckFresh) {
+                    riskPoints.add("静态检查结果已过期（检查哈希与当前内容不一致），需重新检查后再提交审批");
+                } else if (!"PASS".equals(scriptCheckStatus) && !"WARN".equals(scriptCheckStatus)) {
+                    riskPoints.add("静态安全检查未通过（" + scriptCheckStatus + "），存在阻断问题，审批通过将被门禁拒绝");
+                } else if ("WARN".equals(scriptCheckStatus)) {
+                    suggestions.add("静态检查为 WARN（存在警告），请结合检查发现项确认风险");
+                }
                 targetName = "脚本草案「" + blankDash(strOf(row.get("name"))) + "」";
                 if (StringUtils.hasText(strOf(row.get("demandId")))) {
                     out.put("demandId", row.get("demandId"));
@@ -3713,8 +3775,15 @@ public class AgentToolService {
                     "告警记录存于 alert_record，level 为 P0/P1/P2 等级，handle_status 表示处理状态（待处理/处理中/已关闭等）；"
                             + "执行者可查看、认领和关闭本人任务的告警；告警规则由管理者或治理者维护。"},
             new String[]{"审批中心", "审批,审批流,DEMAND,SCRIPT,MAPPING,审核",
-                    "审批中心统一处理三类待办：DEMAND（待审核需求）、SCRIPT（待审批脚本草案）、MAPPING（待审批映射草案）。"
-                            + "需求审批通过进入「开发中」；脚本审批通过变为「已生效」；映射草案审批通过变为「已通过」。审批决策写入 approval_record 并记审计。"},
+                    "审批中心统一处理三类待办：DEMAND（待审核需求）、SCRIPT（待审批脚本）、MAPPING（待审批映射草案）。"
+                            + "需求审批通过进入「开发中」；脚本审批通过变为「已生效」（硬门禁：当前内容必须存在与之哈希一致的 PASS/WARN 静态检查结果，未检查、检查过期或 FAIL 时审批通过会被拒绝，需驳回让提交人在脚本工作台重新检查后提交）；"
+                            + "脚本待办列表与审批弹窗会展示安全检查状态、是否过期、依赖/网络白名单、默认参数、检查发现项与脚本内容预览；映射草案审批通过变为「已通过」。审批决策写入 approval_record 并记审计。"},
+            new String[]{"脚本工作台与沙箱执行", "脚本,脚本工作台,脚本审批,沙箱,Monaco,sandbox,AI_SCRIPT,scriptId,SDP_PARAMS,试运行,静态检查",
+                    "脚本工作台位于「业务主线 → 脚本工作台」（/scripts，权限 script:view；新建/编辑/试运行/提交审批需 script:manage，默认管理员、脚本开发者与采集执行者拥有）。"
+                            + "脚本生命周期：草稿 → 静态安全检查（PASS/WARN/FAIL）→ 沙箱试运行（mode=dry_run）→ 提交审批（门禁：当前内容静态检查无 error 并刷新 last_check_*）→ 审批通过生效（门禁：last_check 为 PASS/WARN 且哈希与当前内容一致）→ 停用/版本回滚；已生效脚本修改保存会自动退回草稿并清空检查结果。"
+                            + "脚本契约：环境变量 SDP_PARAMS（JSON 参数，自动合并水位线与任务上下文）、SDP_INPUT_FILE（样例输入 JSON 文件路径）、SDP_NETWORK_WHITELIST、SDP_TASK_ID、SDP_DRY_RUN；stdout 末行输出 JSON 数组或 {rows, watermarkHint, warnings}，行内可用 __sdp_result_table 标记多结果表。"
+                            + "安全红线：禁止内网地址与非白名单外网（网络白名单留空即禁外网）、禁止运行期安装依赖（依赖清单必须在镜像白名单内）、禁用命令执行/文件写入系统路径/动态代码执行等危险 API（静态扫描提前阻断）；沙箱服务（sandbox-service，端口 3090）不可用时仍可编辑与静态检查，但试运行与 AI_SCRIPT 采集执行会被拒绝。"
+                            + "AI_SCRIPT 数据源配置可指定 scriptId 与 params；未指定时按关联需求匹配最近一次审批生效的脚本，执行前还会再次校验已生效 + 审批哈希一致 + 检查新鲜。"},
             new String[]{"审计与合规", "审计,audit_log,合规,脱敏,导出",
                     "audit_log 记录模块/动作/业务对象/操作人/详情，按时间分区并在线保留 6 个月；脱敏规则控制敏感字段展示与导出；"
                             + "结果导出需 result:export 权限。AI 执行的每个工具调用同样写入审计（module=agent, action=tool.<name>）。"},

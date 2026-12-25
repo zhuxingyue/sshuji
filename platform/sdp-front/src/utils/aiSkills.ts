@@ -145,6 +145,7 @@ const CONTEXT_PAGE_LABELS: Record<string, string> = {
   job: '采集任务',
   result: '采集结果',
   approvals: '审批中心',
+  script: '脚本工作台',
   quality: '质量治理',
   alerts: '监控告警',
   audit: '审计日志',
@@ -191,6 +192,9 @@ export function resolveContextFromRoute(route: { path: string; query?: Record<st
   }
   if (path === '/results') return { type: 'result', id: pickQuery('demandId') }
   if (path === '/approvals') return { type: 'approvals', id: pickQuery('bizType') }
+  if ((m = path.match(/^\/scripts\/([^/]+)$/))) {
+    return { type: 'script', id: decodeURIComponent(m[1]) }
+  }
   if (path === '/governance/quality') return { type: 'quality' }
   if (path === '/monitor/alerts') return { type: 'alerts' }
   if (path === '/compliance/audit') return { type: 'audit' }

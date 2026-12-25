@@ -1,7 +1,8 @@
 # 数据采集平台 部署说明（V1.3 / 应用 1.0.0）
 
 模块化单体 `sdp-back`（Spring Boot 3.2.5 / JDK 17+，镜像运行 JDK 21）+ `sdp-front`（Vue 3 + Vite 5 + Element Plus）+
-迭代三 Agent 独立服务 `agent-service`（Node 24 LTS，旁路可降级；P1 生成流水线 + P2 对话式 AI 工作台），
+迭代三 Agent 独立服务 `agent-service`（Node 24 LTS，旁路可降级；P1 生成流水线 + P2 对话式 AI 工作台）+
+迭代四 沙箱独立服务 `sandbox-service`（Node 24 + python3，旁路可降级；Python/Node 双运行时受控沙箱，端口 3090），
 中间件复用现网 MySQL 5.7 / Redis / RabbitMQ / MinIO；数据服务（SERVICE）来源额外对接采集执行服务。
 本文覆盖部署产物、本地开发、容器部署、环境变量与验收自检；完整发布与回滚流程见仓库根目录 `发布文档.md`。
 
@@ -12,10 +13,12 @@
 ├── sdp-back                      # 后端（M1~M8 模块化单体 + Worker 执行链路）
 ├── sdp-front                     # 前端（Vite 构建产物 dist/）
 ├── agent-service                 # 迭代三：Agent 独立服务（Node 24，P1 多 Agent 流水线 + P2 对话式 AI 工作台，端口 3080）
+├── sandbox-service               # 迭代四 M4.1：沙箱独立服务（Node 24 + python3，Python/Node 双运行时受控沙箱，端口 3090）
 └── deploy
     ├── Dockerfile.backend         # 多阶段：maven:3.9-temurin-21 -> temurin-21-jre
     ├── Dockerfile.frontend        # 多阶段：node:20-alpine -> nginx:1.27-alpine
     ├── Dockerfile.agent           # 迭代三：node:24-alpine（Agent 独立服务）
+    ├── Dockerfile.sandbox         # 迭代四 M4.1：node:24-alpine + python3（沙箱独立服务）
     ├── nginx.conf                 # SPA 回退 + /api 反代 + gzip + 静态缓存 + 安全响应头 + SSE 长超时（300s）
     ├── docker-compose.yml         # 仅应用层，中间件为外部实例；必填变量做 compose 校验
     ├── .env.example               # 开发/联调环境变量模板（占位符，无真实地址/凭据）
@@ -37,7 +40,8 @@
 | MinIO | `MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY` | 结果 CSV 导出（`sdp-export`）、归档（`sdp-archive`）、需求附件（`sdp-attachment`）；桶不存在时首次使用自动创建，建议提前创建并配置保留/备份策略；可用 `SDP_MINIO_ENABLED=false` 降级本地存储 |
 | 采集执行服务（可选） | `COLLECTION_SERVICE_BASE_URL`、`COLLECTION_DB_*` | 数据服务（SERVICE）来源触发采集与状态查询，默认端口 5600；结果库 `data_center` 建议单独分配只读账号（勿给写权限） |
 | 模型网关（可选，启用 Agent 时） | `AGENT_MODEL*`、`AGENT_MODEL_API_KEY` | OpenAI/DeepSeek 兼容 `/chat/completions`；未配置 Key 时 P1 走规则/模板降级、P2 对话禁用，不影响主链路 |
-| 主机/Docker | Docker + Docker Compose v2 | 主机架构与镜像一致；仅对外暴露前端 `FRONT_PORT`，后端默认仅绑定 `127.0.0.1:${BACKEND_PORT}`，`agent-service` 不映射宿主端口 |
+| 沙箱服务（内置，可选） | `sandbox-service`（compose 内置，镜像 `node:24-alpine` + `python3`） | 迭代四 M4.1：Python/Node 双运行时受控沙箱，脚本试运行与 `AI_SCRIPT` 执行依赖；不映射宿主端口；`SDP_SANDBOX_TOKEN` 与 `sdp-back` 一致；不启用时置 `SDP_SANDBOX_ENABLED=false` |
+| 主机/Docker | Docker + Docker Compose v2 | 主机架构与镜像一致；仅对外暴露前端 `FRONT_PORT`，后端默认仅绑定 `127.0.0.1:${BACKEND_PORT}`，`agent-service` 与 `sandbox-service` 不映射宿主端口 |
 
 数据库首次启动自动建库建表：`jdbc:...createDatabaseIfNotExist=true` + 内置 `SchemaMigrator`
 按 `db/migration/{biz,result}/V{n}__*.sql` 顺序执行，并写入 `schema_history_biz` / `schema_history_result`。
@@ -73,6 +77,13 @@ npm run test:chat       # 对话 golden set 回归（7 用例：工具选择/未
 # 或一次跑完：npm test
 npm start               # 等价 node --env-file-if-exists=.env src/server.mjs
 curl -s http://127.0.0.1:3080/health | jq .   # 关注 chatEnabled=true / toolCount=19 / planFallbackEnabled / chatHeartbeatMs
+
+# 迭代四：沙箱独立服务（3090；Node 24+，零第三方依赖；需要 python3）
+cd ../sandbox-service
+cp .env.example .env    # 本地可按需留空 SDP_SANDBOX_TOKEN（启动打印 token=open(dev)），否则与 sdp-back 的 SDP_SANDBOX_TOKEN 一致
+npm test                # 15 项自测（正常/拦截/越权/超时/取消/产物/域名解析 IP 放行）
+npm start               # 默认 127.0.0.1:3090（SANDBOX_HOST/SANDBOX_PORT）
+curl -s http://127.0.0.1:3090/health | jq .   # 关注 status=ok / tokenRequired / runtimes.python / runtimes.node
 ```
 
 后端需设置 `SDP_AGENT_TOKEN`（与 agent-service 一致）后 `/api/v1/ai-tools/**` 才能通过服务令牌鉴权；未设置时该前缀返回 503。未配置 `AGENT_MODEL_API_KEY` 时 Harness 禁用，P1 自动走规则/模板降级（`model=rule-fallback/template-fallback`），P2 对话返回明确提示（`chatEnabled=false`），不影响联调。对话可选变量：`AGENT_CHAT_TIMEOUT_MS`（模型流式超时，默认 120000）、`AGENT_CHAT_MAX_ROUNDS`（单轮工具循环轮数，默认 6）；平台代理侧 SSE 流超时 `SDP_AGENT_STREAM_TIMEOUT_MS`（映射 `sdp.agent-service.stream-timeout-ms`）默认 300000，与 Nginx `/api/` 已配置的 `proxy_read_timeout` / `proxy_send_timeout` 300s 对齐，调整时需同步。
@@ -80,6 +91,8 @@ curl -s http://127.0.0.1:3080/health | jq .   # 关注 chatEnabled=true / toolCo
 迭代三 P2 收尾（对话治理）变量：平台侧 `SDP_AGENT_CHAT_QUOTA_ENABLED`（对话配额消费开关，默认 `true`）、`SDP_AGENT_CHAT_RATE_LIMIT`（每用户每分钟对话次数上限，默认 `20`）、`SDP_AGENT_CHAT_HEARTBEAT_MS`（平台 SSE 心跳注释帧间隔，默认 `15000`）、`SDP_AGENT_CHAT_RETENTION_DAYS` / `SDP_AGENT_CHAT_RETENTION_CRON`（会话保留期与清理任务，默认 `90` 天 / `0 30 3 * * ?`）；agent-service 侧 `AGENT_CHAT_HEARTBEAT_MS`（默认 `15000`，≤1000 不启用）、`AGENT_PLAN_FALLBACK_ENABLED`（模型不支持 tools 时切 JSON 计划模式兜底，默认 `true`）、`AGENT_PROMPT_VERSION` / `AGENT_SKILL_VERSION`（基线版本）与 `AGENT_PROMPT_GRAY_VERSION` / `AGENT_SKILL_GRAY_VERSION` / `AGENT_GRAY_PERCENT` / `AGENT_GRAY_ROLES` / `AGENT_GRAY_USERS`（提示词/技能灰度，生效版本随 `meta` 返回并在 `/health` 可观测）。
 
 站内用户（前端 `/ai` 对话式 AI 工作台、顶栏全局「AI 助手」抽屉、需求详情页「AI 助手 / AI 草稿」）不直连 `agent-service`，而是经 `sdp-back` 的 `/api/v1/agent/**` 受控代理（JWT + 权限 + 会话归属 + 审计）：本地开发后端默认转发到 `http://127.0.0.1:3080`，可用环境变量 `AGENT_SERVICE_BASE_URL` 覆盖；`SDP_AGENT_SERVICE_ENABLED=false` 可关闭入口（接口返回 50301，不影响人工配置流程）；`SDP_AGENT_SERVICE_TIMEOUT_MS` 控制单次生成/对话请求最长等待（默认 `120000`），SSE 流式对话由 `SDP_AGENT_STREAM_TIMEOUT_MS`（默认 `300000`）控制并与 Nginx `/api/` 读超时 300s 对齐。对话/确认请求由平台对真实用户身份、角色、权限做 HMAC-SHA256 签名后经 `X-Agent-User-Context` / `X-Agent-User-Sig` 透传，工具层按真实用户权限执行并审计；`POST /api/v1/agent/chat` 为 SSE 流式输出（`X-Accel-Buffering: no`），会话落 V29 表 `agent_session` / `agent_message`。
+
+迭代四 M4.1（脚本工作台与沙箱）变量：平台侧 `SDP_SANDBOX_ENABLED`（默认 `true`）、`SANDBOX_SERVICE_BASE_URL`（容器内 `http://sandbox-service:3090`，本地 `http://127.0.0.1:3090`）、`SDP_SANDBOX_TOKEN`（请求头 `X-Sandbox-Token`，与沙箱一致）；sandbox-service 侧 `SANDBOX_HOST`/`SANDBOX_PORT`、`SANDBOX_DATA_DIR`、`SANDBOX_PYTHON_BIN`、`SANDBOX_MAX_CONCURRENT`、`SANDBOX_DEFAULT_TIMEOUT_MS`/`SANDBOX_MAX_TIMEOUT_MS`、`SANDBOX_MAX_SCRIPT_BYTES`/`SANDBOX_MAX_OUTPUT_BYTES`/`SANDBOX_MAX_ROWS`、`SANDBOX_ARTIFACT_TTL_HOURS`/`SANDBOX_TASK_TTL_HOURS` 等（完整见 `sandbox-service/.env.example`）。脚本工作台页面 `/scripts`：静态检查 → 沙箱试运行 → 版本/回滚 → 提交审批；审批通过后 `AI_SCRIPT` 数据源才可执行脚本，执行结果经 CollectExecutor 受控链落表。`sandbox-service` 不可用时试运行会给出中文提示，不影响脚本编辑保存与其余主链路。
 
 也可用 `VITE_API_TARGET=http://<host>:8080 npm run dev` 指向远端后端。
 
@@ -92,7 +105,7 @@ chmod 600 .env                     # 限制本地 .env 文件权限
 # 开发/联调可使用 cp .env.example .env
 docker compose build
 docker compose up -d
-docker compose ps                  # sdp-back / sdp-agent-service / sdp-front 均为 healthy
+docker compose ps                  # sdp-back / sdp-agent-service / sdp-sandbox-service / sdp-front 均为 healthy
 ```
 
 compose 对 `MYSQL_HOST/USER/PASSWORD`、`REDIS_HOST`、`MQ_HOST`、`MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY`、`JWT_SECRET`、`SDP_CRYPTO_KEY` 等必填项做了 `${VAR:?}` 校验，未配置时会直接报错退出，避免误用默认凭据启动。
@@ -104,6 +117,8 @@ compose 对 `MYSQL_HOST/USER/PASSWORD`、`REDIS_HOST`、`MQ_HOST`、`MINIO_ENDPO
 不启用 Agent 能力时可单独不启动该服务，不影响主链路；若启用则 `.env` 中 `SDP_AGENT_TOKEN` 必须设置为相同的随机长令牌（同时作为用户上下文签名密钥）。
 浏览器侧一律经 Nginx `/api/` → `sdp-back` 的 `/api/v1/agent/**` 代理访问，compose 仅 `expose: 3080`，不映射宿主机端口；compose 已为 `sdp-back` 注入 `SDP_AGENT_SERVICE_ENABLED`、`AGENT_SERVICE_BASE_URL`（默认 `http://agent-service:3080`）、`SDP_AGENT_SERVICE_TIMEOUT_MS`（默认 `120000`）、`SDP_AGENT_STREAM_TIMEOUT_MS`（默认 `300000`）。Nginx `/api/` 已配置 `proxy_buffering off`（SSE 必需）与 `proxy_read_timeout` / `proxy_send_timeout` 300s，与 `SDP_AGENT_STREAM_TIMEOUT_MS` 对齐；若调大平台流超时需同步调整 `nginx.conf` 并重建前端镜像。
 
+迭代四 M4.1 `sandbox-service`（容器内端口 `3090`，镜像 `node:24-alpine` + `python3`，不映射宿主端口）提供脚本试运行与 `AI_SCRIPT` 执行；compose 已为 `sdp-back` 注入 `SDP_SANDBOX_ENABLED`、`SANDBOX_SERVICE_BASE_URL`（默认 `http://sandbox-service:3090`）、`SDP_SANDBOX_TOKEN`（与沙箱一致），沙箱产物/任务记录落 `sdp-sandbox-data` 卷。不启用脚本沙箱时置 `SDP_SANDBOX_ENABLED=false` 并可停止该服务，不影响其余主链路。
+
 ### 单独构建（离线交付）
 
 ```bash
@@ -113,7 +128,8 @@ cd deploy
 # docker build -f deploy/Dockerfile.backend  -t sdp/sdp-back:1.0.0  ..
 # docker build -f deploy/Dockerfile.frontend -t sdp/sdp-front:1.0.0 ..
 # docker build -f deploy/Dockerfile.agent    -t sdp/agent-service:1.0.0 ..
-# docker save sdp/sdp-back:1.0.0 sdp/sdp-front:1.0.0 sdp/agent-service:1.0.0 -o sdp-images-1.0.0.tar
+# docker build -f deploy/Dockerfile.sandbox  -t sdp/sandbox-service:1.0.0 ..
+# docker save sdp/sdp-back:1.0.0 sdp/sdp-front:1.0.0 sdp/agent-service:1.0.0 sdp/sandbox-service:1.0.0 -o sdp-images-1.0.0.tar
 ```
 
 目标机导入：`docker load -i sdp-images-1.0.0.tar`，并确保 `.env` 中 `APP_VERSION=1.0.0`。
@@ -169,6 +185,11 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/hea
 # curl -s -X POST http://127.0.0.1:8080/api/v1/agent/run -H "Authorization: Bearer $TOKEN" \
 #   -H 'Content-Type: application/json' -d '{"demandId":"DM_DEMO_DB01"}' | jq .
 
+# 迭代四 M4.1：sandbox-service 探活（不映射宿主端口，容器内探活；本地开发直接 curl http://127.0.0.1:3090/health）
+docker compose exec -T sdp-sandbox-service node -e "fetch('http://127.0.0.1:3090/health').then(r=>r.text()).then(console.log)"
+# 脚本工作台运行时信息（需 script:view；analyst 无该权限应返回 403）
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/scripts/runtime | jq .
+
 # 迭代三 P2：对话式 AI 工作台（/ai）会话与 SSE 对话自检
 # 会话列表（按当前用户隔离）：
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/sessions | jq .
@@ -223,6 +244,8 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
   - **P2 对话式 AI 工作台**：前端 `/ai` 三栏工作台 + 顶栏全局「AI 助手」抽屉（需求详情页「AI 助手」打开全局抽屉、「AI 草稿」保留旧弹窗）。`POST /api/v1/agent/chat` 为 SSE 流式（事件 `meta/status/delta/tool/card/confirm/done/error`，`X-Accel-Buffering: no`）；平台代理 `GET /api/v1/agent/sessions`、`GET/DELETE /api/v1/agent/sessions/{id}`、`POST /api/v1/agent/confirm`，会话落 V29 `agent_session` / `agent_message`（按用户隔离、逻辑删除，`meta_json` 保存 tools/cards/confirms/confirmResult/error），审计 `assistant.chat`。agent-service 侧 `skills.mjs` 提供 5 类角色技能（`general/submitter/executor/auditor/governor`），`tools/registry.mjs` 注册 18 个受控工具（读取 12 / 普通动作 1 / 高危需确认 5：`create_source`、`bind_demand_source`、`update_technical_mappings`、`create_job`、`run_job`）；平台 `AgentToolService` 按真实用户权限执行并审计 `tool.<name>`，`search_knowledge` 为内置静态知识条目（topK≤5）。高危双层门禁：模型只发确认卡片不执行，用户确认后经 `/api/v1/agent/confirm` → agent-service `/api/agent/tool-execute`（`confirmedByUser=true`）→ 平台 `/api/v1/ai-tools/execute`（`requireConfirm` 再校验，否则 40301）。用户上下文由平台 `AgentContextService` 以 `SDP_AGENT_TOKEN` 做 HMAC-SHA256 签名（头 `X-Agent-User-Context` + `X-Agent-User-Sig`），平台 `AgentToolAuthFilter` 验签还原真实用户身份/权限。上下文限制：历史 ≤16 条、用户消息 ≤4000 字符、工具结果 ≤12000 字符、单轮工具循环 ≤6 轮；`AGENT_CHAT_TIMEOUT_MS` 默认 120000、`AGENT_CHAT_MAX_ROUNDS` 默认 6、平台 SSE 流超时 `sdp.agent-service.stream-timeout-ms` 默认 300000。对话当前未接入配额；提交者/审核者/治理者角色以只读分析与建议为主，不提供代提交/代审批写入工具。
   - **运维与验收**：站内入口经 `sdp-back` 的 `/api/v1/agent/**` 受控代理（站内 JWT + 权限 + 会话归属 + 审计，代理层对 `submit` 再次强制 `confirmedByUser=true`；`SDP_AGENT_SERVICE_ENABLED`/`AGENT_SERVICE_BASE_URL`/`SDP_AGENT_SERVICE_TIMEOUT_MS` 控制，不可用时返回 50301 不影响人工流程）；`agent-service` 内置 `npm run check` 与 `npm run test:golden`（离线 mock 平台 + mock 模型，10 用例）；P2 收尾与 P3 自动化采集/沙箱独立服务见 `agent-service/README.md` 与 `交付方案/Phase2.5-迭代三Agent独立服务实施方案.md` §12~§13。
 
+- **迭代四·脚本工作台与沙箱**（`sandbox-service` + `biz/V31`）：静态准入（危险 API/系统命令/动态执行/硬编码凭据/路径穿越/内网与云元数据地址/外网白名单/依赖白名单）→ 沙箱试运行 → 版本快照 → 提交审批（按当前内容重检）→ 审批通过（检查结论 PASS/WARN 且检查哈希与内容哈希一致）→ 已生效；`AI_SCRIPT` 数据源执行前三重红线（已生效 + 审批哈希=内容哈希=sha256(内容) + 检查新鲜且非 FAIL）。`sandbox-service` 提供任务协议 `/api/v1/sandbox/tasks`（除 `/health` 外均校验 `X-Sandbox-Token`）与结果产物区 `data/artifacts`（TTL 24h、任务记录 72h、工作目录任务结束即删）；`SDP_SANDBOX_ENABLED=false` 或沙箱不可用时脚本试运行与 `AI_SCRIPT` 执行不可用，不影响其余主链路。本地联调若共享 RabbitMQ 存在其他环境消费者抢占 `sdp.job.execute`，可临时 `SDP_MQ_ENABLED=false`（`deploy/.env` 发布配置保持 `true`）。
+
 ## 7. 常见问题
 
 | 现象 | 处理 |
@@ -259,3 +282,6 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
 | `/ai` 或顶栏「AI 助手」入口不可见/报「请重新登录」 | 对话接口要求已登录 JWT（`isAuthenticated()`）；菜单入口按路由 meta 与角色动态生成，退出重新登录并确认 Token 有效；若后端 `SDP_AGENT_SERVICE_ENABLED=false` 仅关闭转发，不影响菜单展示 |
 | 对话会话列表为空或提示会话不存在 | 会话按登录用户隔离（`agent_session.user_id`），逻辑删除后不再返回；确认 V29 迁移已执行（`agent_session` / `agent_message` 表存在）且使用本人账号查看 |
 | 需求详情页看不到「AI 助手」/「AI 草稿」按钮 | 「AI 草稿」按 `demand:edit` / `demand:create` / `demand:mapping_edit` 任一权限显示（如 `admin`、`analyst`、`executor`）；`auditor`/`compliance` 等只读角色不显示。顶栏「AI 助手」抽屉面向所有已登录用户，按角色提供只读分析技能 |
+| 脚本试运行提示沙箱不可用/超时 | 确认 `sandbox-service` 已启动且 `/health` 正常（容器部署 `docker compose exec -T sdp-sandbox-service node -e "fetch('http://127.0.0.1:3090/health').then(r=>r.text()).then(console.log)"`，本地 `curl http://127.0.0.1:3090/health`，关注 `status=ok`、`runtimes.python/node`）；核对 `sdp-back` 的 `SANDBOX_SERVICE_BASE_URL`（容器内应为 `http://sandbox-service:3090`）、`SDP_SANDBOX_ENABLED` 未置 `false` 与 `SDP_SANDBOX_TOKEN` 一致 |
+| 沙箱任务返回 401 或脚本接口返回 403 | `sandbox-service` 返回 401 表示 `X-Sandbox-Token` 与 `SDP_SANDBOX_TOKEN` 不一致（核对两边 `.env`）；平台 `/api/v1/scripts/**` 返回 403 表示当前账号缺少 `script:view`/`script:manage`（`analyst` 无权限，使用 `admin`/`executor`） |
+| 脚本无法试运行或提交审批/执行被拒 | 静态检查存在 error 级规则（`PY-DANGER-*`/`JS-DANGER-*`/`SEC-*`/`FS-*`/`NET-*`/`DEP-*` 等）时阻断试运行与提交，按检查报告规则码修正后重新检查；`AI_SCRIPT` 执行被拒需确认脚本为「已生效」、内容与审批哈希一致且检查未过期（修改内容后需重新检查并提交审批） |

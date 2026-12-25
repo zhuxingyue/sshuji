@@ -9,7 +9,7 @@
 import { computed } from 'vue'
 
 const props = withDefaults(
-  defineProps<{ status?: string; type?: 'demand' | 'job' | 'exec' | 'source' | 'alert' }>(),
+  defineProps<{ status?: string; type?: 'demand' | 'job' | 'exec' | 'source' | 'alert' | 'script' }>(),
   { type: 'demand' }
 )
 
@@ -25,7 +25,8 @@ const MAPS: Record<string, Record<string, string>> = {
   job: { 启用: 'success', 停用: 'info', 成功: 'success', 失败: 'danger', 运行中: 'primary', 超时: 'warning', 跳过: 'info' },
   exec: { 成功: 'success', 失败: 'danger', 运行中: 'primary', 超时: 'warning', 跳过: 'info' },
   source: { 启用: 'success', 停用: 'info', 异常: 'danger' },
-  alert: { 待处理: 'warning', 处理中: 'primary', 已关闭: 'success' }
+  alert: { 待处理: 'warning', 处理中: 'primary', 已关闭: 'success' },
+  script: { 草稿: 'info', 待审批: 'warning', 已生效: 'success', 停用: 'info' }
 }
 
 const tagType = computed(() => {

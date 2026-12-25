@@ -13,6 +13,13 @@
             待办审批
             <el-badge v-if="pending.length" :value="pending.length" class="tab-badge" />
           </template>
+          <div class="toolbar">
+            <el-radio-group v-model="pendingBizType" @change="onPendingBizTypeChange">
+              <el-radio-button value="DEMAND">需求生效</el-radio-button>
+              <el-radio-button value="SCRIPT">脚本准入</el-radio-button>
+              <el-radio-button value="MAPPING">字段映射</el-radio-button>
+            </el-radio-group>
+          </div>
           <SdStateView
             :loading="loading"
             :error="!!error"
@@ -21,14 +28,7 @@
             :empty-text="`暂无待审批${bizLabel(pendingBizType)}`"
             @retry="load"
           >
-            <div class="toolbar">
-              <el-radio-group v-model="pendingBizType" @change="load">
-                <el-radio-button value="DEMAND">需求生效</el-radio-button>
-                <el-radio-button value="SCRIPT">脚本准入</el-radio-button>
-                <el-radio-button value="MAPPING">字段映射</el-radio-button>
-              </el-radio-group>
-            </div>
-            <el-table v-if="pendingBizType === 'DEMAND'" :data="pending" stripe size="small">
+            <el-table v-if="pendingBizType === 'DEMAND'" key="pending-demand" :data="pending" stripe size="small">
               <el-table-column prop="demandId" label="demand_id" width="170">
                 <template #default="{ row }">
                   <el-link type="primary" class="mono" @click="$router.push(`/demands/${row.demandId}`)">{{ row.demandId }}</el-link>
@@ -53,31 +53,50 @@
                 </template>
               </el-table-column>
             </el-table>
-            <el-table v-else-if="pendingBizType === 'SCRIPT'" :data="pending" stripe size="small">
-              <el-table-column prop="scriptId" label="script_id" width="150">
-                <template #default="{ row }"><span class="mono">{{ row.scriptId }}</span></template>
+            <el-table v-else-if="pendingBizType === 'SCRIPT'" key="pending-script" :data="pending" stripe size="small">
+              <el-table-column prop="scriptId" label="script_id" width="160">
+                <template #default="{ row }">
+                  <el-link type="primary" class="mono" @click="$router.push(`/scripts/${row.scriptId}`)">{{ row.scriptId }}</el-link>
+                </template>
               </el-table-column>
-              <el-table-column prop="demandId" label="需求" min-width="220">
+              <el-table-column prop="demandId" label="需求" min-width="200">
                 <template #default="{ row }">
                   <el-link v-if="row.demandId" type="primary" class="mono" @click="$router.push(`/demands/${row.demandId}`)">{{ row.demandId }}</el-link>
                   <span v-else class="muted">-</span>
                   <span v-if="row.demandName" class="muted"> {{ row.demandName }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="name" label="脚本名称" min-width="180" show-overflow-tooltip />
-              <el-table-column prop="language" label="语言" width="90" />
-              <el-table-column prop="version" label="版本" width="70" />
-              <el-table-column label="内容哈希" width="120">
-                <template #default="{ row }"><span class="mono muted">{{ (row.contentHash || '').slice(0, 10) }}</span></template>
+              <el-table-column label="脚本名称" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <div>{{ row.name }}</div>
+                  <div v-if="row.description" class="muted sub">{{ row.description }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="语言/版本" width="120">
+                <template #default="{ row }">{{ row.language }} / v{{ row.version }}</template>
+              </el-table-column>
+              <el-table-column label="安全检查" width="150">
+                <template #default="{ row }">
+                  <el-tag v-if="row.lastCheckStatus" size="small" :type="checkTagType(row.lastCheckStatus)">{{ row.lastCheckStatus }}</el-tag>
+                  <el-tag v-else size="small" type="danger">未检查</el-tag>
+                  <el-tag v-if="row.lastCheckStatus && !row.checkFresh" size="small" type="danger" class="tab-badge">已过期</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="依赖 / 网络" min-width="180" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span class="muted">依赖：{{ (row.dependencyManifest || []).join('、') || '无' }}</span>
+                  <div class="muted sub">网络：{{ (row.networkWhitelist || []).join('、') || '禁止外网' }}</div>
+                </template>
               </el-table-column>
               <el-table-column prop="updateTime" label="提交时间" width="160" />
-              <el-table-column label="操作" width="120" fixed="right">
+              <el-table-column label="操作" width="150" fixed="right">
                 <template #default="{ row }">
                   <el-button v-if="user.hasPerm(['demand:audit', 'approval:audit'])" link type="primary" @click="openDecide(row)">审批</el-button>
+                  <el-button link @click="$router.push(`/scripts/${row.scriptId}`)">工作台</el-button>
                 </template>
               </el-table-column>
             </el-table>
-            <el-table v-else :data="pending" stripe size="small">
+            <el-table v-else key="pending-mapping" :data="pending" stripe size="small">
               <el-table-column prop="draftId" label="draft_id" width="150">
                 <template #default="{ row }"><span class="mono">{{ row.draftId }}</span></template>
               </el-table-column>
@@ -169,8 +188,13 @@
       <el-descriptions v-else-if="current && decideBizType === 'SCRIPT'" :column="1" border size="small" class="decide-info">
         <el-descriptions-item label="脚本"><span class="mono">{{ current.scriptId }}</span> {{ current.name }}</el-descriptions-item>
         <el-descriptions-item label="需求"><span class="mono">{{ current.demandId || '-' }}</span> {{ current.demandName || '' }}</el-descriptions-item>
-        <el-descriptions-item label="语言/版本">{{ current.language }} / v{{ current.version }}</el-descriptions-item>
+        <el-descriptions-item label="语言/版本">{{ current.language }} / v{{ current.version }}（超时 {{ current.timeoutMs }} ms）</el-descriptions-item>
+        <el-descriptions-item label="说明">{{ current.description || '-' }}</el-descriptions-item>
         <el-descriptions-item label="内容哈希"><span class="mono">{{ current.contentHash }}</span></el-descriptions-item>
+        <el-descriptions-item label="依赖清单">{{ (current.dependencyManifest || []).join('、') || '无' }}</el-descriptions-item>
+        <el-descriptions-item label="网络白名单">{{ (current.networkWhitelist || []).join('、') || '禁止外网' }}</el-descriptions-item>
+        <el-descriptions-item label="默认参数"><span class="mono">{{ JSON.stringify(current.params || {}) }}</span></el-descriptions-item>
+        <el-descriptions-item label="提交人/时间">{{ current.ownerName || current.ownerId || '-' }} / {{ current.updateTime }}</el-descriptions-item>
       </el-descriptions>
       <el-descriptions v-else-if="current && decideBizType === 'MAPPING'" :column="1" border size="small" class="decide-info">
         <el-descriptions-item label="映射草稿"><span class="mono">{{ current.draftId }}</span></el-descriptions-item>
@@ -178,6 +202,42 @@
         <el-descriptions-item label="字段映射">{{ (current.items || []).map((m: any) => `${m.resultField}←${m.sourceField}`).join('；') || '-' }}</el-descriptions-item>
         <el-descriptions-item label="trace_id"><span class="mono">{{ current.traceId || '-' }}</span></el-descriptions-item>
       </el-descriptions>
+      <template v-if="current && decideBizType === 'SCRIPT'">
+        <el-alert
+          v-if="current.checkFresh && (current.lastCheckStatus === 'PASS' || current.lastCheckStatus === 'WARN')"
+          :type="current.lastCheckStatus === 'WARN' ? 'warning' : 'success'"
+          :closable="false"
+          show-icon
+          class="decide-info"
+          :title="`静态安全检查：${current.lastCheckStatus}（${current.lastCheckSummary || '与当前内容哈希一致'}）`"
+          description="审批通过后脚本将立即生效（AI_SCRIPT 数据源仅执行已生效且审批哈希一致 + 检查新鲜的脚本）。如需重新验证执行效果，请驳回让提交人在工作台重新试运行后再提交。"
+        />
+        <el-alert
+          v-else
+          type="error"
+          :closable="false"
+          show-icon
+          class="decide-info"
+          :title="!current.lastCheckStatus ? '未通过静态安全检查（禁止审批通过）' : '静态检查结果已过期或未通过（禁止审批通过）'"
+          description="当前内容没有与之哈希一致的 PASS/WARN 检查结果，审批通过将被后端门禁拒绝；请驳回并让提交人重新静态检查后提交。"
+        />
+        <div v-if="current.latestCheck && (current.latestCheck.findings || []).length" class="decide-info">
+          <div class="section-title">最新检查报告（{{ current.latestCheck.status }}，报告 {{ current.latestCheck.reportId }}，{{ current.latestCheck.operatorName || '-' }}）</div>
+          <el-table :data="current.latestCheck.findings" size="small" max-height="180" border>
+            <el-table-column prop="severity" label="级别" width="76" />
+            <el-table-column prop="code" label="规则" width="120" />
+            <el-table-column label="位置" width="72">
+              <template #default="{ row }"><span class="mono">{{ row.line ? `${row.line}:${row.col || 1}` : '-' }}</span></template>
+            </el-table-column>
+            <el-table-column prop="message" label="说明" min-width="200" show-overflow-tooltip />
+          </el-table>
+        </div>
+        <div v-else class="decide-info muted">暂无与当前内容一致的历史检查报告明细</div>
+        <div class="decide-info">
+          <div class="section-title">脚本内容（{{ current.language }}）</div>
+          <pre class="code-preview">{{ current.content || '' }}</pre>
+        </div>
+      </template>
       <el-alert
         v-if="pendingAdd"
         type="warning"
@@ -237,6 +297,7 @@ const tab = ref(canAudit.value ? 'pending' : 'records')
 const loading = ref(false)
 const error = ref('')
 const pending = ref<any[]>([])
+let loadSeq = 0
 const records = ref<any[]>([])
 const flows = ref<any[]>([])
 const recordLoading = ref(false)
@@ -257,6 +318,13 @@ function bizLabel(type: string) {
   return '需求生效'
 }
 
+function checkTagType(status: string) {
+  if (status === 'PASS') return 'success'
+  if (status === 'WARN') return 'warning'
+  if (status === 'FAIL') return 'danger'
+  return 'info'
+}
+
 function bizIdOf(type: string, row: any) {
   if (type === 'SCRIPT') return row?.scriptId
   if (type === 'MAPPING') return row?.draftId
@@ -264,15 +332,26 @@ function bizIdOf(type: string, row: any) {
 }
 
 async function load() {
+  const seq = ++loadSeq
+  const bizType = pendingBizType.value
   loading.value = true
   error.value = ''
   try {
-    pending.value = await http.get('/approvals/pending', { bizType: pendingBizType.value })
+    const data = await http.get('/approvals/pending', { bizType })
+    if (seq !== loadSeq) return
+    pending.value = data as any
   } catch (e: any) {
+    if (seq !== loadSeq) return
+    pending.value = []
     error.value = e?.message || '加载失败'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
+}
+
+function onPendingBizTypeChange() {
+  pending.value = []
+  load()
 }
 
 async function loadRecords() {
@@ -382,6 +461,32 @@ watch(
 }
 .decide-info {
   margin-bottom: 14px;
+}
+.sub {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sdp-text-sub);
+  margin-bottom: 6px;
+}
+.code-preview {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
 }
 .ai-drawer-body {
   height: calc(100vh - 80px);
