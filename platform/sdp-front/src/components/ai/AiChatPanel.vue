@@ -48,7 +48,7 @@
         </div>
         <div class="welcome-tips">
           <el-icon><InfoFilled /></el-icon>
-          <span>AI 基于平台真实数据与你的权限作答；创建需求/数据源、关联、映射、建任务、触发执行等高危操作需点击确认卡片后才会执行。</span>
+          <span>AI 基于平台真实数据与你的权限作答；创建需求/数据源、关联、映射、建任务、触发执行、更新质量规则等高危操作需点击确认卡片后才会执行。</span>
         </div>
       </div>
 
@@ -116,15 +116,41 @@
                 </div>
               </template>
 
-              <el-alert
-                v-if="m.error"
-                class="msg-error"
-                type="error"
-                :closable="false"
-                show-icon
-                :title="m.error"
-              />
-              <div v-if="m.cancelled" class="cancelled-tip">已停止生成</div>
+              <div v-if="m.error" class="msg-error-row">
+                <el-alert
+                  class="msg-error"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  :title="m.error"
+                />
+                <el-button
+                  v-if="canRetry(m)"
+                  class="msg-retry"
+                  size="small"
+                  type="primary"
+                  plain
+                  :icon="RefreshRight"
+                  :disabled="ai.sending"
+                  @click="ai.retryLast()"
+                >
+                  重试
+                </el-button>
+              </div>
+              <div v-if="m.cancelled" class="cancelled-tip">
+                <span>已停止生成</span>
+                <el-button
+                  v-if="canRetry(m)"
+                  text
+                  size="small"
+                  type="primary"
+                  :icon="RefreshRight"
+                  :disabled="ai.sending"
+                  @click="ai.retryLast()"
+                >
+                  重新生成
+                </el-button>
+              </div>
               <div v-if="!m.streaming && (m.model || (m.tokens && m.tokens > 0) || m.traceId)" class="msg-foot">
                 <span v-if="m.model">{{ m.model }}</span>
                 <span v-if="m.tokens">{{ m.tokens }} tokens</span>
@@ -174,11 +200,12 @@ import {
   MagicStick,
   Plus,
   Promotion,
+  RefreshRight,
   User,
   VideoPause
 } from '@element-plus/icons-vue'
 import AiCard from '@/components/ai/AiCard.vue'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore, type ChatMessage } from '@/stores/ai'
 import { AI_SKILLS } from '@/utils/aiSkills'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -187,6 +214,12 @@ const input = ref('')
 const scrollRef = ref<HTMLElement | null>(null)
 
 const placeholder = computed(() => `向${ai.currentSkill.name}描述你的问题…`)
+
+/** 仅最后一条且失败/已停止的助手消息可重试，避免误触历史消息 */
+function canRetry(m: ChatMessage): boolean {
+  const last = ai.messages[ai.messages.length - 1]
+  return m === last && !m.streaming && (Boolean(m.error) || Boolean(m.cancelled))
+}
 
 function submit() {
   const text = input.value.trim()
@@ -257,6 +290,15 @@ watch(
 watch(
   () => ai.activeSessionId,
   () => scrollToBottom()
+)
+watch(
+  () => ai.queuedPrompt,
+  (text) => {
+    if (!text) return
+    input.value = text
+    ai.clearQueuedPrompt()
+  },
+  { immediate: true }
 )
 onMounted(scrollToBottom)
 </script>
@@ -744,11 +786,25 @@ onMounted(scrollToBottom)
 }
 
 /* 错误与底部信息 */
-.msg-error {
+.msg-error-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   margin-top: 8px;
+}
+.msg-error {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
   border-radius: 8px;
 }
+.msg-retry {
+  flex-shrink: 0;
+}
 .cancelled-tip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 6px;
   font-size: 11.5px;
   color: var(--sdp-muted);

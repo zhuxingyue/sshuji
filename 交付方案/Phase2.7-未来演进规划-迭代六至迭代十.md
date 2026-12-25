@@ -6,6 +6,8 @@
 > 后续专项：非结构化数据采集另立《Phase2.9-非结构化数据采集演进规划.md》（蓝图 `M5.5` / 迭代六前置专项，排在 M6 数据消费与运营闭环之前）；其 P0/P1 基础能力随 M4/M4.5 先行，P2/P3 增强承接本规划的 `sensitive-discovery` / `data-lifecycle`（M8）、`connector-plugin-sdk`（M9）、`ai-multimodal-ingest`（M10），并与 M4/M4.5/M12 协同。
 > 关联迁移：规划 `biz/V31~V35`（尚未创建；全部前向兼容、expand-contract，不使用破坏性删列）；容量与高性能演进另规划 `biz/V36~V38`（Phase2.8，同样尚未创建）。
 > 总原则：不重写采集主链路；复用既有权限（`data-perm`/`rbac`）、脱敏分级、审批、审计、沙箱与唯一受控入库约束链；外部能力无旁路，AI 产出一律落草稿、人工确认后生效。
+> 迭代三遗留归集：本规划承接《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》中的遗留项——M7 `trigger-center` 承接 L-08（MQ 事件异步触发 Agent 流水线）；M8 `quality-rule-dsl` 承接 L-05（异常行字段级下钻与治理规则批量应用）；M10 `ai-governance-console` 承接 L-07（按 `source_type` 专精路由）/L-09（Token 用量明细与成本分摊）/L-10（对话治理深化）/L-03（评测报告），`ai-multimodal-ingest` 协同 L-01（需求附件解析），`ai-ops-runbook` 协同 L-06，新增 `ai-knowledge-hub` 承接 L-06（知识库管理与混合检索）。
+> 承诺层级与重基线（Phase2.11）：按《Phase2.11-迭代承诺与重基线方案.md》三层承诺制——M6 承诺 P0 为 `data-service-publish`/`data-subscription`/`result-sink`/`data-reconciliation`（语义层/NL2SQL/消费度量入候选池）；M7 承诺 P0 为 `trigger-center`/`backfill-replay`/`ops-kill-switch`/`alert-escalation`；M8 承诺 P0 为 `sensitive-discovery`/`quality-rule-dsl`/`data-lifecycle`/`audit-integrity`/`kms-key-rotation`/`crypto-sm-compat`；M10 承诺 P0 为 `ai-knowledge-hub`/`ai-governance-console`/`ai-multimodal-ingest`；M9 整体改为条件启动（触发式：≥3 个外部连接器/插件化诉求或客户合同）；其余能力入候选池。
 
 ---
 
@@ -17,7 +19,7 @@
 | 迭代七 | `M7` | 采集规模化与运行可靠性 | 4-6 周 | M4.5 多源任务、M8 调度、M5 告警与通知 | `trigger-center`、`backfill-replay`、`executor-scaling`、`sla-priority`、`ops-kill-switch`、`alert-escalation`、`notify-hub`、`observe-otel` |
 | 迭代八 | `M8` | 治理智能与合规深化 | 5-7 周 | M2 合规与凭证、M4 质量与血缘 | `sensitive-discovery`、`quality-rule-dsl`、`schema-drift-insight`、`data-standard`、`data-lifecycle`、`audit-integrity`、`kms-key-rotation`、`crypto-sm-compat` |
 | 迭代九 | `M9` | 生态扩展与平台化 | 5-7 周 | M4.5 类型注册表与凭证、M3 审批、M4 沙箱任务协议 | `connector-plugin-sdk`、`edge-collector`、`dataops-config-as-code`、`approval-workflow-config`、`collaboration-hub`、`metering-billing`、`template-market`（扩展） |
-| 迭代十 | `M10` | AI 治理与智能深化 | 4-6 周 | M4 AI 能力底座与沙箱、M6/M7/M8 | `ai-governance-console`、`ai-multimodal-ingest`、`ai-data-synthesis`、`ai-recommendation`、`ai-reconcile-copilot`、`ai-ops-runbook` |
+| 迭代十 | `M10` | AI 治理与智能深化 | 4-6 周 | M4 AI 能力底座与沙箱、M6/M7/M8 | `ai-governance-console`、`ai-multimodal-ingest`、`ai-data-synthesis`、`ai-recommendation`、`ai-reconcile-copilot`、`ai-ops-runbook`、`ai-knowledge-hub` |
 
 **排期与剪裁原则**
 
@@ -88,11 +90,11 @@
 ### 2.2 能力与详细设计
 
 #### 2.2.1 统一触发中心（`trigger-center`，P0）
-- **功能**：在 Cron/手动/DAG 上游完成/需求生效之外补齐：文件到达（目录或对象存储轮询）、MQ/Kafka 消息、HTTP API 触发、Webhook 回调触发；统一触发幂等键、优先级、触发审计与来源追溯；触发器启停与灰度。
-- **衔接**：与 `automation-orchestration` 的触发器规划统一；触发后仍走既有 `JobRunService` 校验（审批、映射完整、限流、暂停开关）。
+- **功能**：在 Cron/手动/DAG 上游完成/需求生效之外补齐：文件到达（目录或对象存储轮询）、MQ/Kafka 消息、HTTP API 触发、Webhook 回调触发；统一触发幂等键、优先级、触发审计与来源追溯；触发器启停与灰度；事件驱动 Agent 流水线（承接迭代三遗留 L-08）：MQ/Kafka 事件（如 `demand.effective`、结果就绪）可幂等异步触发受控 Agent 任务（生成草稿、通知类对话任务），失败不阻塞主链路，来源与拒绝原因可追溯。
+- **衔接**：与 `automation-orchestration` 的触发器规划统一；触发后仍走既有 `JobRunService` 校验（审批、映射完整、限流、暂停开关）；Agent 事件触发复用 M3 `ai-agent` 异步提交协议与配额/权限校验。
 - **数据模型（规划 V32）**：`trigger_config`（trigger_id、job_id、type、config JSON、idempotent_window、status）；`trigger_event`（event_id、trigger_id、source、idempotent_key、accepted、reason）。
 - **接口 / 前端**：`GET/POST /api/v1/triggers`、`POST /api/v1/triggers/{key}/fire`（签名校验）、`POST /api/v1/triggers/{key}/pause|resume`；前端任务页新增触发器配置。
-- **验收**：重复触发按幂等键去重；触发来源与拒绝原因可追溯；停用后不再触发。
+- **验收**：重复触发按幂等键去重；触发来源与拒绝原因可追溯；停用后不再触发；Agent 事件触发失败/配额超限不影响采集主链路（L-08）。
 
 #### 2.2.2 回填、重跑与重放（`backfill-replay`，P0）
 - **功能**：时间区间/业务主键集合/失败批次三种回填模式；自动拆分回填分片，限并发与限速；支持独立回填水位或指定时间窗（不回退正式水位）；失败批次一键重放；进度、差异与失败明细可查。
@@ -152,10 +154,10 @@
 - **验收**：扫描不泄露明文；确认后分级/脱敏规则生效并审计；误报可忽略并记录依据。
 
 #### 3.2.2 质量规则 DSL 与异常检测（`quality-rule-dsl`，P0）
-- **功能**：质量规则支持受控表达式 / SQL 模板（只读、行数/超时限制、参数化）；新增跨批次异常检测（同比/环比波动、新鲜度/延迟、完整性、唯一性）；规则版本化、试跑与影响评估；异常自动生成质量事件/告警并可隔离批次。
-- **数据模型（V33）**：`quality_rule` 扩展 `rule_expr`、`version`、`run_policy`；`quality_anomaly`（anomaly_id、demand_id、batch_no、rule_id、metric、expected、actual、level、status）。
-- **接口 / 前端**：扩展 `/api/v1/quality/rules`、新增 `/api/v1/quality/anomalies`；前端质量治理页新增规则编辑/试跑/异常列表。
-- **验收**：规则可试跑与版本化；异常检测阈值可调、误报可标记；越界触发告警/隔离且有证据。
+- **功能**：质量规则支持受控表达式 / SQL 模板（只读、行数/超时限制、参数化）；新增跨批次异常检测（同比/环比波动、新鲜度/延迟、完整性、唯一性）；规则版本化、试跑与影响评估；异常自动生成质量事件/告警并可隔离批次；异常行字段级下钻与治理规则批量应用（承接迭代三遗留 L-05）：按字段下钻异常行并引用真实批次/行证据，规则批量应用前预览影响面、人工确认后生效并审计。
+- **数据模型（V33）**：`quality_rule` 扩展 `rule_expr`、`version`、`run_policy`；`quality_anomaly`（anomaly_id、demand_id、batch_no、rule_id、metric、expected、actual、level、status），含字段级下钻/批量应用扩展（L-05）。
+- **接口 / 前端**：扩展 `/api/v1/quality/rules`、新增 `/api/v1/quality/anomalies`；前端质量治理页新增规则编辑/试跑/异常列表、字段级异常下钻与规则批量应用（接口命名落地评审确认，受 `quality:manage` 与数据权限约束）。
+- **验收**：规则可试跑与版本化；异常检测阈值可调、误报可标记；越界触发告警/隔离且有证据；异常行可字段级下钻定位证据，批量规则应用需人工确认并审计（L-05）。
 
 #### 3.2.3 Schema 变更影响与映射修复建议（`schema-drift-insight`，P1）
 - **功能**：定时或执行前比对源 schema 指纹，识别新增/删除/类型变化；基于 `lineage` 列出受影响映射/结果表/数据服务/订阅/Sink；生成映射修复草稿与需求变更申请草稿，人工确认后走审批；结构变更自动告警。
@@ -255,15 +257,15 @@
 ### 5.2 能力与详细设计
 
 #### 5.2.1 AI 治理控制台（`ai-governance-console`，P0）
-- **功能**：模型清单与路由策略（按数据敏感级/成本/任务类型选择模型或私有化模型）；调用与 Token 成本按部门/需求分摊；红线策略（禁输出内容/禁工具/数据范围）；提示词/技能版本发布与回滚；评测报告与灰度门禁看板。
-- **数据模型（规划 V35）**：`ai_model_registry`、`ai_routing_policy`、`ai_cost_allocation`、`ai_policy_rule`；与 `agent_trace`、`ai-eval` 数据联动。
+- **功能**：模型清单与路由策略（按数据敏感级/成本/任务类型选择模型或私有化模型）；调用与 Token 成本按部门/需求分摊；红线策略（禁输出内容/禁工具/数据范围）；提示词/技能版本发布与回滚；评测报告与灰度门禁看板；按 `source_type`（DB/API/FILE/SERVICE）与任务类型配置专精技能/模型路由（承接迭代三遗留 L-07）；Token 用量明细按用户/需求/部门/角色维度查看与成本分摊（L-09，与 M9 `metering-billing` 共用计量口径）；对话配额/限流按会话/角色/需求维度细化、多级递归摘要、长期偏好记忆显式可控（L-10）；评测报告纳入每类 `source_type` ≥20 样本与脚本语法/映射准确率门禁（协同 M4 `ai-eval-scale`，L-03）。
+- **数据模型（规划 V35）**：`ai_model_registry`、`ai_routing_policy`、`ai_cost_allocation`、`ai_policy_rule`（含对话配额维度/偏好记忆策略字段，落地评审确认）；与 `agent_trace`、`ai-eval` 数据联动。
 - **接口 / 前端**：`GET/POST /api/v1/ai-governance/models|policies`、`GET /api/v1/ai-governance/cost`、`GET /api/v1/ai-governance/eval-reports`；前端 `/ai/governance`。
-- **验收**：路由策略与红线可审计；敏感数据不发给未批准模型；成本报表可核对；提示词/技能可版本回滚。
+- **验收**：路由策略与红线可审计；敏感数据不发给未批准模型；成本报表可核对；提示词/技能可版本回滚；按 `source_type` 路由与多维度配额策略可审计（L-07/L-10）。
 
 #### 5.2.2 多模态采集辅助（`ai-multimodal-ingest`，P1）
-- **功能**：在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 `sandbox-browser`）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 `IngestService` 入库。
+- **功能**：在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 `sandbox-browser`）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 `IngestService` 入库；协同 M4 `ai-requirement-intake` 解析需求附件（PRD/截图/清单）供给规范需求草稿（承接迭代三遗留 L-01）。
 - **接口 / 工具**：`ai-capability-hub` 新增 `parse_document`、`extract_table`、`vision_crawl` 等工具；沙箱任务协议复用 `sandbox-task-protocol`。
-- **验收**：恶意文件/注入内容被隔离；OCR/表格结果可人工校对；持久化只经结果包与唯一入库入口。
+- **验收**：恶意文件/注入内容被隔离；OCR/表格结果可人工校对；持久化只经结果包与唯一入库入口；需求附件解析产物仅草稿、可人工校对（L-01）。
 
 #### 5.2.3 测试数据合成与演练数据集（`ai-data-synthesis`，P2）
 - **功能**：基于结果表 schema、脱敏规则与样本分布生成仿真数据（保留分布但不可还原真实个体），用于脚本 dry-run、沙箱演练、联调与演示；合成数据标记来源、带保留期与自动清理。
@@ -282,9 +284,16 @@
 - **验收**：归因必须有证据引用、不臆造；建议均为草稿；执行后回溯可关联原对账批次。
 
 #### 5.2.6 智能运维助手与 Runbook（`ai-ops-runbook`，P1）
-- **功能**：对话式只读运维查询（任务健康、SLA、队列、告警、死信）与受控操作草稿（暂停/恢复/重试/回填/切换模型路由）；运维 Runbook 知识库（与 `ai-rag` 合并）；高危运维动作需二次确认与双人复核。
-- **依赖**：`ai-capability-hub`、`ops-kill-switch`、`alert-escalation`、`backfill-replay`（M7）。
+- **功能**：对话式只读运维查询（任务健康、SLA、队列、告警、死信）与受控操作草稿（暂停/恢复/重试/回填/切换模型路由）；运维 Runbook 知识库并入 M10 `ai-knowledge-hub`（兼容 `ai-rag`，承接迭代三遗留 L-06）；高危运维动作需二次确认与双人复核。
+- **依赖**：`ai-capability-hub`、`ops-kill-switch`、`alert-escalation`、`backfill-replay`（M7）、`ai-knowledge-hub`。
 - **验收**：高危动作双人确认并全量审计；AI 不可用不影响运维手工操作；无自动生产变更。
+
+#### 5.2.7 知识库管理与混合检索（`ai-knowledge-hub`，P1，承接迭代三遗留 L-06）
+- **功能**：把内置静态知识（16 条）升级为企业知识库——PRD/交付方案/操作手册/历史案例/schema/运维 Runbook 版本化入库；检索升级为 MySQL 全文索引 + 向量混合检索并按 `source_type` 精确匹配加权，回答给出文档来源与版本片段；提供知识库管理界面（分类/来源类型/版本/启停/灰度/入库审核）与入库解析→切片→向量化→索引流水线；复用 M3 `ai-rag` 的 `search_knowledge` 工具与提示词/技能版本灰度。
+- **协同**：切片与证据索引协同 M5.5 `unstructured-chunk-index`；知识版本发布/回滚与评测看板协同 `ai-governance-console`；Runbook 知识并入（`ai-ops-runbook`）；长期向量承载随 M12 `lakehouse`。
+- **数据模型（规划 V35 扩展）**：建议新增 `kb_document`、`kb_chunk`、`kb_version`（字段与索引落地评审确认）；敏感内容不入索引，凭证明文永不入知识库。
+- **接口 / 前端**：复用 `POST /api/v1/ai-tools/execute`（`search_knowledge`）；新增 `GET/POST /api/v1/ai-governance/knowledge`；前端 AI 工作台/治理页新增「知识库管理」。
+- **验收**：知识命中可溯源到文档/版本/片段；管理端可审校启停并回滚版本；向量不可用时回退关键词/元数据检索；越权与敏感内容 0 放行。
 
 ---
 
@@ -293,6 +302,7 @@
 - **M4.5（迭代五）**：`credential-vault`、`source-type-registry`、`job-multi-source` 是 M9 `connector-plugin-sdk` / `edge-collector` 与 M8 `kms-key-rotation` 的前置；M6 的消费与对账建立在按源分表、按源水位之上。
 - **M4（迭代四）**：`ai-capability-hub`、`ai-result-ingest`、`sandbox-*` 是 M10 多模态、治理控制台与 M9 边缘探针结果回传的前置。
 - **FUTURE 与 M11~M13 衔接**：`kafka-stream`（流式流出）、`asset-catalog`（资产目录）、`multi-tenant`（多租户）、`lakehouse`（湖仓与隐私计算）已由《Phase2.8-容量与高性能演进规划.md》细化并前移为 M11~M13（`multi-tenant`→M11，`lakehouse`/`kafka-stream`/`asset-catalog`→M12），`asset-catalog` 与 M6 数据服务/语义层融合、`multi-tenant` 与 M9 计量配额协同；`FUTURE` 只保留 `cdc`（实时采集）、`ai-autonomous-pipeline`、`ai-capability-ecosystem`。
+- **迭代三遗留（Phase2.10）**：M4 新增 `ai-requirement-intake`、`ai-batch-review`、`ai-eval-scale` 并扩展 `ai-capability-hub`/`ai-script-studio`/`script-test-harness`；M4.5 承接 L-04；M5.5 协同 L-01/L-06；M7 `trigger-center` 承接 L-08；M8 `quality-rule-dsl` + `lineage` 承接 L-05；M10 新增 `ai-knowledge-hub` 并扩展 `ai-governance-console`/`ai-multimodal-ingest`/`ai-ops-runbook`（详见《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》）。
 - **不重复建设**：现有 `template-market`、`base-observe`、`ai-chat-governance`、`ai-rag`、`ai-eval`、`ai-quota` 等已规划能力由本规划中的对应项扩展复用，不另起炉灶。
 
 ## 7. 迁移与兼容性规划（均未创建）
@@ -300,10 +310,10 @@
 | 迁移 | 对应迭代 | 主要变更（示意） |
 | --- | --- | --- |
 | `biz/V31__data_consumption.sql` | 迭代六 | `data_service`、`data_service_call_log`、`data_subscription`、`result_sink`、`result_sink_delivery`、`semantic_model`/`semantic_dimension`/`semantic_metric`、`reconcile_task`/`reconcile_run`/`reconcile_diff` |
-| `biz/V32__reliability_and_ops.sql` | 迭代七 | `trigger_config`/`trigger_event`、`backfill_task`/`backfill_shard`、`dlq_message`、`demand_sla`/`job_priority`、`oncall_schedule`/`alert_escalation_policy`/`alert_escalation_log`、`notify_template`/`notify_preference` |
-| `biz/V33__governance_and_compliance.sql` | 迭代八 | `discovery_task`/`discovery_finding`、`quality_rule` 扩展与 `quality_anomaly`、`schema_snapshot`/`schema_drift_event`、`data_standard`/`data_dictionary_item`、`retention_policy`/`archive_record`/`deletion_request`、`audit_log` 哈希列与 `audit_evidence`、`crypto_key_meta`/`reencrypt_task` |
+| `biz/V32__reliability_and_ops.sql` | 迭代七 | `trigger_config`/`trigger_event`（含 MQ 事件触发 Agent 任务，L-08）、`backfill_task`/`backfill_shard`、`dlq_message`、`demand_sla`/`job_priority`、`oncall_schedule`/`alert_escalation_policy`/`alert_escalation_log`、`notify_template`/`notify_preference` |
+| `biz/V33__governance_and_compliance.sql` | 迭代八 | `discovery_task`/`discovery_finding`、`quality_rule` 扩展与 `quality_anomaly`（含字段级下钻/批量应用，L-05）、`schema_snapshot`/`schema_drift_event`、`data_standard`/`data_dictionary_item`、`retention_policy`/`archive_record`/`deletion_request`、`audit_log` 哈希列与 `audit_evidence`、`crypto_key_meta`/`reencrypt_task` |
 | `biz/V34__ecosystem_and_platform.sql` | 迭代九 | `connector_plugin`、`edge_probe`/`edge_probe_task`、`config_package`/`config_release`、`approval_flow`/`approval_flow_node`、`demand_comment`/`demand_subscription`/`station_message`、`usage_meter`/`quota_policy`、`template_package`/`template_install` |
-| `biz/V35__ai_governance.sql` | 迭代十 | `ai_model_registry`、`ai_routing_policy`、`ai_cost_allocation`、`ai_policy_rule`、`synth_dataset` 及相关索引 |
+| `biz/V35__ai_governance.sql` | 迭代十 | `ai_model_registry`、`ai_routing_policy`、`ai_cost_allocation`、`ai_policy_rule`、`synth_dataset`、`kb_document`/`kb_chunk`/`kb_version`（知识库，建议，落地评审确认）及相关索引 |
 
 所有迁移遵循 MySQL 5.7 兼容、只增不减与 expand-contract；新增权限点（如 `data_service:manage`、`subscription:manage`、`lifecycle:manage`、`metering:view`、`approval_flow:manage` 等）由权限配置增量脚本维护，具体命名在落地评审时确认。容量与高性能演进（迭代十一~十三，Phase2.8）另规划 `biz/V36__capacity_and_tenant_base.sql`、`biz/V37__lakehouse_and_query_service.sql`、`biz/V38__cloud_and_cell.sql`，同样尚未创建。
 
@@ -326,6 +336,9 @@
 | 边缘采集探针是否允许反向访问内网与升级通道（离线包/在线升级） | `edge-collector` 安全边界与部署形态 |
 | 计量指标口径与是否需要计费出账 | `metering-billing` 与 `multi-tenant` |
 | 多模态解析是否采购/自建模型与沙箱镜像体积限制 | `ai-multimodal-ingest` 成本与镜像策略 |
+| 知识库向量承载方式与知识入库审核责任方（L-06） | `ai-knowledge-hub` 成本、运维与入库质量 |
+| 长期偏好记忆默认策略与对话配额多维度取值（L-10） | 对话体验与合规边界 |
+| 治理规则批量应用的确认粒度与影响面预览范围（L-05） | 批量操作风险与审批门禁 |
 
 ## 9. 红线与约束
 

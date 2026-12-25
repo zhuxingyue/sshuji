@@ -14,32 +14,77 @@
           <span class="col-title">会话记录</span>
           <span class="col-count">{{ ai.sessions.length }}</span>
         </div>
+        <div class="session-search">
+          <el-input
+            v-model="keyword"
+            size="small"
+            clearable
+            placeholder="搜索会话标题/内容"
+            :prefix-icon="Search"
+            @input="onSearchInput"
+            @clear="onSearchInput"
+          />
+        </div>
         <div class="session-list">
           <div v-if="!loadingSessions && !ai.sessions.length" class="session-empty">
-            <el-empty description="暂无历史会话" :image-size="54" />
+            <el-empty :description="ai.sessionKeyword ? '未找到匹配的会话' : '暂无历史会话'" :image-size="54" />
           </div>
           <div
             v-for="s in ai.sessions"
             :key="s.sessionId"
             class="session-item"
-            :class="{ active: s.sessionId === ai.activeSessionId }"
+            :class="{ active: s.sessionId === ai.activeSessionId, pinned: s.pinned }"
             @click="ai.selectSession(s.sessionId)"
           >
             <div class="session-main">
-              <div class="session-title">{{ s.title || '新对话' }}</div>
+              <div class="session-title">
+                <el-icon v-if="s.pinned" class="pin-flag"><StarFilled /></el-icon>
+                <span class="title-text">{{ s.title || '新对话' }}</span>
+              </div>
               <div class="session-sub">
                 <span>{{ fmtTime(s.updateTime) }}</span>
                 <span v-if="s.messageCount">{{ s.messageCount }} 条消息</span>
                 <span v-if="s.roleCode">{{ skillName(s.roleCode) }}</span>
               </div>
             </div>
-            <el-button
-              class="session-del"
-              text
-              size="small"
-              :icon="Delete"
-              @click.stop="removeSession(s)"
-            />
+            <div class="session-actions">
+              <el-tooltip :content="s.pinned ? '取消置顶' : '置顶'" placement="top">
+                <el-button
+                  class="session-act"
+                  text
+                  size="small"
+                  :icon="s.pinned ? StarFilled : Star"
+                  @click.stop="ai.togglePin(s)"
+                />
+              </el-tooltip>
+              <el-tooltip content="重命名" placement="top">
+                <el-button
+                  class="session-act"
+                  text
+                  size="small"
+                  :icon="EditPen"
+                  @click.stop="renameSession(s)"
+                />
+              </el-tooltip>
+              <el-tooltip content="导出 Markdown" placement="top">
+                <el-button
+                  class="session-act"
+                  text
+                  size="small"
+                  :icon="Download"
+                  @click.stop="exportSession(s)"
+                />
+              </el-tooltip>
+              <el-tooltip content="删除" placement="top">
+                <el-button
+                  class="session-act del"
+                  text
+                  size="small"
+                  :icon="Delete"
+                  @click.stop="removeSession(s)"
+                />
+              </el-tooltip>
+            </div>
           </div>
         </div>
       </aside>
@@ -95,6 +140,50 @@
         </div>
 
         <div class="side-card">
+          <div class="side-title usage-title">
+            <span>用量与配额</span>
+            <el-button
+              text
+              size="small"
+              :icon="Refresh"
+              :loading="ai.usageLoading"
+              @click="ai.loadUsage()"
+            />
+          </div>
+          <template v-if="ai.usage">
+            <template v-if="ai.usage.quotaEnabled && ai.usage.quota">
+              <div class="usage-row">
+                <span>今日 Token</span>
+                <span class="usage-num">
+                  {{ fmtNum(ai.usage.quota.used) }} / {{ fmtNum(ai.usage.quota.limit) }}
+                </span>
+              </div>
+              <el-progress
+                :percentage="quotaPercent"
+                :stroke-width="6"
+                :status="quotaStatus"
+                :show-text="false"
+              />
+              <div class="usage-note" :class="{ warn: quotaPercent >= 100 }">
+                <template v-if="quotaPercent >= 100">今日配额已用尽，请明日再试或改走人工流程</template>
+                <template v-else>
+                  剩余 {{ fmtNum(ai.usage.quota.remaining) }} tokens · 限流
+                  {{ ai.usage.rateLimitPerMinute }} 次/分钟
+                </template>
+              </div>
+            </template>
+            <div v-else class="usage-note">对话配额未开启（不限制 Token 消耗）</div>
+            <div class="usage-sub">最近按日对话用量</div>
+            <div v-if="!ai.usage.days?.length" class="usage-empty">暂无记录</div>
+            <div v-for="d in ai.usage.days" :key="d.day" class="usage-day">
+              <span>{{ String(d.day || '').slice(5) }}</span>
+              <span>{{ fmtNum(d.tokens) }} tokens · {{ d.messages }} 条</span>
+            </div>
+          </template>
+          <div v-else class="usage-empty">{{ ai.usageLoading ? '加载中…' : '暂无法获取用量' }}</div>
+        </div>
+
+        <div class="side-card">
           <div class="side-title">使用说明</div>
           <ul class="tip-list">
             <li v-for="(tip, idx) in ai.currentSkill.tips" :key="idx">{{ tip }}</li>
@@ -110,8 +199,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import {
   ChatDotRound,
@@ -120,9 +209,14 @@ import {
   DataAnalysis,
   Delete,
   DocumentAdd,
+  Download,
+  EditPen,
   Plus,
   Refresh,
-  Stamp
+  Search,
+  Stamp,
+  Star,
+  StarFilled
 } from '@element-plus/icons-vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
 import AiChatPanel from '@/components/ai/AiChatPanel.vue'
@@ -133,6 +227,8 @@ import { AI_SKILLS } from '@/utils/aiSkills'
 
 const ai = useAiStore()
 const loadingSessions = ref(false)
+const keyword = ref(ai.sessionKeyword)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 const HEALTH_ICONS: Record<string, any> = {
   ChatDotRound,
   DocumentAdd,
@@ -146,6 +242,56 @@ const healthState = computed(() => {
   if (!healthStatus.value) return 'unknown'
   return healthStatus.value.ok ? 'ok' : 'bad'
 })
+const quotaPercent = computed(() => {
+  const q = ai.usage?.quota
+  if (!q || !q.limit || q.limit <= 0) return 0
+  return Math.min(100, Math.round(((q.used || 0) / q.limit) * 100))
+})
+const quotaStatus = computed(() => {
+  if (quotaPercent.value >= 100) return 'exception'
+  if (quotaPercent.value >= 80) return 'warning'
+  return 'success'
+})
+
+function fmtNum(value?: number | null): string {
+  const n = Number(value || 0)
+  return Number.isFinite(n) ? n.toLocaleString('zh-CN') : '0'
+}
+
+function onSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    ai.searchSessions(keyword.value)
+  }, 300)
+}
+
+async function renameSession(session: AgentSession) {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入新的会话标题（最多 60 字）', '重命名会话', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: session.title || '',
+      inputValidator: (v: string) => {
+        const t = (v || '').trim()
+        if (!t) return '标题不能为空'
+        if (t.length > 60) return '标题最多 60 个字符'
+        return true
+      }
+    })
+    await ai.renameSession(session.sessionId, value)
+  } catch {
+    /* 取消重命名 */
+  }
+}
+
+async function exportSession(session: AgentSession) {
+  try {
+    await ai.exportSession(session.sessionId)
+    ElMessage.success('已导出 Markdown 文件')
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
 const healthText = computed(() => {
   if (!healthStatus.value) return 'AI 服务状态检测中…'
   return healthStatus.value.text
@@ -204,6 +350,11 @@ async function checkHealth() {
 onMounted(() => {
   refreshSessions()
   checkHealth()
+  ai.loadUsage()
+})
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
@@ -262,6 +413,10 @@ onMounted(() => {
   border-radius: 999px;
   padding: 1px 7px;
 }
+.session-search {
+  flex-shrink: 0;
+  padding: 8px 10px 4px;
+}
 .session-list {
   flex: 1;
   min-height: 0;
@@ -296,9 +451,20 @@ onMounted(() => {
   min-width: 0;
 }
 .session-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--sdp-text);
+  min-width: 0;
+}
+.pin-flag {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--sdp-warning);
+}
+.title-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -311,14 +477,29 @@ onMounted(() => {
   font-size: 11px;
   color: var(--sdp-muted);
 }
-.session-del {
+.session-actions {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
   opacity: 0;
   transition: opacity 0.16s ease;
 }
-.session-item:hover .session-del,
-.session-item.active .session-del {
+.session-item:hover .session-actions,
+.session-item.active .session-actions,
+.session-item.pinned .session-actions {
   opacity: 1;
+}
+.session-act {
+  padding: 4px;
+  margin-left: 0;
+  color: var(--sdp-muted);
+}
+.session-act:hover {
+  color: var(--sdp-primary);
+}
+.session-act.del:hover {
+  color: var(--sdp-danger);
 }
 
 /* 右侧栏 */
@@ -493,6 +674,58 @@ onMounted(() => {
 }
 .tip-list li {
   margin-bottom: 4px;
+}
+/* 用量与配额 */
+.usage-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.usage-title .el-button {
+  padding: 2px;
+}
+.usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sdp-text-sub);
+  margin-bottom: 6px;
+}
+.usage-num {
+  font-weight: 600;
+  color: var(--sdp-text);
+}
+.usage-note {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--sdp-muted);
+}
+.usage-note.warn {
+  color: var(--sdp-danger);
+}
+.usage-sub {
+  margin: 10px 0 4px;
+  font-size: 11.5px;
+  color: var(--sdp-muted);
+}
+.usage-empty {
+  font-size: 11.5px;
+  color: var(--sdp-muted);
+}
+.usage-day {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 0;
+  font-size: 11.5px;
+  color: var(--sdp-text-sub);
+  border-bottom: 1px dashed rgba(15, 23, 42, 0.06);
+}
+.usage-day:last-child {
+  border-bottom: none;
 }
 .ai-status {
   display: flex;

@@ -234,6 +234,52 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         return out;
     }
 
+    /**
+     * 只读采样结果表（不触发采集）：按连接配置解析结果表，从采集服务结果库读取少量样例行，
+     * 供 get_source_schema 推断字段；状态类接口（无结果表）返回空列表。
+     */
+    public List<Map<String, Object>> sampleResult(Map<String, Object> config, int maxRows) {
+        String endpoint = str(config.get("endpoint"));
+        if (!StringUtils.hasText(endpoint)) {
+            throw new IllegalArgumentException("数据服务缺少 endpoint");
+        }
+        List<ResolvedTarget> targets = resolveTargets(config, endpoint);
+        if (targets.isEmpty()) {
+            return List.of();
+        }
+        int limit = Math.max(1, maxRows);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (ResolvedTarget target : targets) {
+            if (rows.size() >= limit) {
+                break;
+            }
+            int remain = limit - rows.size();
+            try {
+                List<Map<String, Object>> part = collectionJdbc.query(
+                        "SELECT * FROM `" + target.table() + "` LIMIT ?",
+                        ps -> ps.setInt(1, remain), rs -> {
+                            ResultSetMetaData meta = rs.getMetaData();
+                            int columnCount = meta.getColumnCount();
+                            List<Map<String, Object>> out = new ArrayList<>();
+                            while (rs.next()) {
+                                Map<String, Object> row = new LinkedHashMap<>();
+                                for (int i = 1; i <= columnCount; i++) {
+                                    row.put(meta.getColumnLabel(i), normalizeValue(rs.getObject(i)));
+                                }
+                                out.add(row);
+                            }
+                            return out;
+                        });
+                rows.addAll(part);
+            } catch (DataAccessException e) {
+                if (rows.isEmpty()) {
+                    throw new IllegalStateException("读取采集服务结果表失败（" + target.table() + "）：" + rootMessage(e), e);
+                }
+            }
+        }
+        return rows;
+    }
+
     private List<ResolvedTarget> resolveTargets(Map<String, Object> config, String endpoint) {
         List<CollectionResultTables.ResultTableDef> catalog = CollectionResultTables.tablesFor(endpoint);
         List<ResolvedTarget> targets = new ArrayList<>();

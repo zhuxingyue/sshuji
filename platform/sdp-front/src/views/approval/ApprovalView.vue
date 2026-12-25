@@ -204,23 +204,34 @@
         </el-form-item>
       </el-form>
       <template #footer>
+        <el-button :icon="MagicStick" :disabled="!current" @click="openAiSuggest">AI 审核建议</el-button>
         <el-button @click="decideVisible = false">取消</el-button>
         <el-button type="primary" :loading="deciding" @click="submitDecision">提交审批</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer v-model="aiDrawer" title="AI 审核建议" size="480px">
+      <div class="ai-drawer-body">
+        <AiChatPanel />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { MagicStick, Refresh } from '@element-plus/icons-vue'
+import AiChatPanel from '@/components/ai/AiChatPanel.vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
 import SdStateView from '@/components/SdStateView.vue'
 import { http } from '@/utils/request'
+import { useAiStore } from '@/stores/ai'
 import { useUserStore } from '@/stores/user'
 
 const user = useUserStore()
+const ai = useAiStore()
+const aiDrawer = ref(false)
 const canAudit = computed(() => user.hasPerm('approval:audit'))
 const tab = ref(canAudit.value ? 'pending' : 'records')
 const loading = ref(false)
@@ -333,6 +344,35 @@ onMounted(() => {
   if (canAudit.value) load()
   else loadRecords()
 })
+
+/** 打开 AI 审核建议抽屉：切到审核助手并预填当前待审对象的核对提示词 */
+function openAiSuggest() {
+  const bizId = bizIdOf(decideBizType.value, current.value)
+  if (!bizId) {
+    ElMessage.warning('缺少业务标识，无法生成 AI 审核建议')
+    return
+  }
+  const subject =
+    decideBizType.value === 'SCRIPT' ? current.value?.name || '' : current.value?.demandName || ''
+  ai.setRole('auditor')
+  ai.newSession()
+  ai.setContext({ type: 'approvals', id: decideBizType.value })
+  ai.queuePrompt(
+    `请核对待审${bizLabel(decideBizType.value)}对象 ${bizId}${subject ? `（${subject}）` : ''} 的审核要点：调用 get_approval_detail 输出风险点、审核要点与可直接回填的审核意见草稿。`
+  )
+  aiDrawer.value = true
+}
+
+// AI 审核建议卡片点击「回填审批意见」后，自动填入当前审批弹窗意见框
+watch(
+  () => ai.pendingOpinion,
+  (val) => {
+    if (!val?.text) return
+    decision.opinion = val.text
+    ai.clearPendingOpinion()
+    ElMessage.success('已填入 AI 审核意见草稿')
+  }
+)
 </script>
 
 <style scoped>
@@ -342,5 +382,9 @@ onMounted(() => {
 }
 .decide-info {
   margin-bottom: 14px;
+}
+.ai-drawer-body {
+  height: calc(100vh - 80px);
+  min-height: 480px;
 }
 </style>

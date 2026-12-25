@@ -68,12 +68,16 @@ npm run build       # 生产构建
 cd agent-service
 cp .env.example .env   # 填 SDP_AGENT_TOKEN（与 sdp-back 一致）与 SDP_PLATFORM_BASE_URL；需模型生成/对话时再填 AGENT_MODEL_API_KEY
 npm run check           # 源码语法检查
-npm run test:golden     # 离线 golden set 回归（mock 平台 + mock 模型，10 用例）
+npm run test:golden     # P1 离线 golden set 回归（mock 平台 + mock 模型，10 用例）
+npm run test:chat       # 对话 golden set 回归（7 用例：工具选择/未确认不执行/越权拦截/版本灰度/JSON 计划兜底/摘要注入/SSE 心跳）
+# 或一次跑完：npm test
 npm start               # 等价 node --env-file-if-exists=.env src/server.mjs
-curl -s http://127.0.0.1:3080/health | jq .   # 关注 chatEnabled=true / toolCount=18
+curl -s http://127.0.0.1:3080/health | jq .   # 关注 chatEnabled=true / toolCount=19 / planFallbackEnabled / chatHeartbeatMs
 ```
 
 后端需设置 `SDP_AGENT_TOKEN`（与 agent-service 一致）后 `/api/v1/ai-tools/**` 才能通过服务令牌鉴权；未设置时该前缀返回 503。未配置 `AGENT_MODEL_API_KEY` 时 Harness 禁用，P1 自动走规则/模板降级（`model=rule-fallback/template-fallback`），P2 对话返回明确提示（`chatEnabled=false`），不影响联调。对话可选变量：`AGENT_CHAT_TIMEOUT_MS`（模型流式超时，默认 120000）、`AGENT_CHAT_MAX_ROUNDS`（单轮工具循环轮数，默认 6）；平台代理侧 SSE 流超时 `SDP_AGENT_STREAM_TIMEOUT_MS`（映射 `sdp.agent-service.stream-timeout-ms`）默认 300000，与 Nginx `/api/` 已配置的 `proxy_read_timeout` / `proxy_send_timeout` 300s 对齐，调整时需同步。
+
+迭代三 P2 收尾（对话治理）变量：平台侧 `SDP_AGENT_CHAT_QUOTA_ENABLED`（对话配额消费开关，默认 `true`）、`SDP_AGENT_CHAT_RATE_LIMIT`（每用户每分钟对话次数上限，默认 `20`）、`SDP_AGENT_CHAT_HEARTBEAT_MS`（平台 SSE 心跳注释帧间隔，默认 `15000`）、`SDP_AGENT_CHAT_RETENTION_DAYS` / `SDP_AGENT_CHAT_RETENTION_CRON`（会话保留期与清理任务，默认 `90` 天 / `0 30 3 * * ?`）；agent-service 侧 `AGENT_CHAT_HEARTBEAT_MS`（默认 `15000`，≤1000 不启用）、`AGENT_PLAN_FALLBACK_ENABLED`（模型不支持 tools 时切 JSON 计划模式兜底，默认 `true`）、`AGENT_PROMPT_VERSION` / `AGENT_SKILL_VERSION`（基线版本）与 `AGENT_PROMPT_GRAY_VERSION` / `AGENT_SKILL_GRAY_VERSION` / `AGENT_GRAY_PERCENT` / `AGENT_GRAY_ROLES` / `AGENT_GRAY_USERS`（提示词/技能灰度，生效版本随 `meta` 返回并在 `/health` 可观测）。
 
 站内用户（前端 `/ai` 对话式 AI 工作台、顶栏全局「AI 助手」抽屉、需求详情页「AI 助手 / AI 草稿」）不直连 `agent-service`，而是经 `sdp-back` 的 `/api/v1/agent/**` 受控代理（JWT + 权限 + 会话归属 + 审计）：本地开发后端默认转发到 `http://127.0.0.1:3080`，可用环境变量 `AGENT_SERVICE_BASE_URL` 覆盖；`SDP_AGENT_SERVICE_ENABLED=false` 可关闭入口（接口返回 50301，不影响人工配置流程）；`SDP_AGENT_SERVICE_TIMEOUT_MS` 控制单次生成/对话请求最长等待（默认 `120000`），SSE 流式对话由 `SDP_AGENT_STREAM_TIMEOUT_MS`（默认 `300000`）控制并与 Nginx `/api/` 读超时 300s 对齐。对话/确认请求由平台对真实用户身份、角色、权限做 HMAC-SHA256 签名后经 `X-Agent-User-Context` / `X-Agent-User-Sig` 透传，工具层按真实用户权限执行并审计；`POST /api/v1/agent/chat` 为 SSE 流式输出（`X-Accel-Buffering: no`），会话落 V29 表 `agent_session` / `agent_message`。
 

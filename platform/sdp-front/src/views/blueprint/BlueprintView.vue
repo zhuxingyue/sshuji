@@ -51,6 +51,9 @@
             <span class="lg"><i class="dot done" />已落地：接口与页面均可用</span>
             <span class="lg"><i class="dot doing" />演进中：核心可用，周边待补齐</span>
             <span class="lg"><i class="dot planned" />规划中：按里程碑排期</span>
+            <span class="lg"><i class="dot commit" />已承诺：本迭代 P0 准出项 {{ cmStats.commit }}</span>
+            <span class="lg"><i class="dot candidate" />候选池：按容量排队 {{ cmStats.candidate }}</span>
+            <span class="lg"><i class="dot frozen" />触发式：业务量触发 {{ cmStats.frozen }}</span>
           </div>
         </div>
       </div>
@@ -96,6 +99,12 @@
         <el-radio-button value="doing">演进中 {{ stats.doing }}</el-radio-button>
         <el-radio-button value="planned">规划中 {{ stats.planned }}</el-radio-button>
       </el-radio-group>
+      <el-select v-model="commitmentFilter" class="cm-select" placeholder="承诺层级">
+        <el-option label="全部承诺层级" value="all" />
+        <el-option :label="`已承诺 P0 · ${cmStats.commit}`" value="commit" />
+        <el-option :label="`候选池 · ${cmStats.candidate}`" value="candidate" />
+        <el-option :label="`触发式 · ${cmStats.frozen}`" value="frozen" />
+      </el-select>
       <el-select
         v-model="moduleFilter"
         class="module-select"
@@ -134,6 +143,9 @@
               </el-tag>
               <span class="chip">{{ row.stage.iteration }}</span>
               <span class="chip">{{ row.stage.weeks }}</span>
+              <span v-if="row.cm.commit" class="cm-chip commit">承诺 {{ row.cm.commit }}</span>
+              <span v-if="row.cm.candidate" class="cm-chip candidate">候选 {{ row.cm.candidate }}</span>
+              <span v-if="row.cm.frozen" class="cm-chip frozen">触发 {{ row.cm.frozen }}</span>
             </div>
             <div class="stage-right">
               <span class="stage-count">{{ row.caps.length }} / {{ row.total }} 项能力</span>
@@ -203,12 +215,15 @@
               <i class="dot" />
               <span class="cap-name">{{ c.name }}</span>
               <el-tag size="small" :type="tagTypeOf(c.status)" effect="light">{{ statusText(c.status) }}</el-tag>
+              <el-tag v-if="c.commitment" size="small" :type="cmTagTypeOf(c.commitment)" effect="plain">
+                {{ cmText(c.commitment) }}
+              </el-tag>
             </div>
             <div class="cap-desc">{{ c.desc }}</div>
             <div class="cap-foot">
               <span class="fr mono">{{ c.fr }}</span>
               <template v-if="c.status === 'planned'">
-                <span class="pct planned">待排期</span>
+                <span class="pct" :class="c.commitment ? `cm-${c.commitment}` : 'planned'">{{ plannedFootText(c) }}</span>
               </template>
               <template v-else>
                 <span class="mini-bar"><i :style="{ width: (mounted ? c.progress : 0) + '%' }" /></span>
@@ -236,6 +251,9 @@
               <span class="chip">{{ moduleOf(selectedCap.moduleKey).name }}</span>
               <span class="chip">{{ stageOf(selectedCap.stageKey).name }}</span>
               <span class="chip mono">{{ selectedCap.fr }}</span>
+              <span v-if="selectedCap.commitment" class="cm-chip" :class="selectedCap.commitment">
+                {{ cmText(selectedCap.commitment) }}
+              </span>
             </div>
           </div>
           <el-icon class="close" @click="drawerVisible = false"><Close /></el-icon>
@@ -249,6 +267,14 @@
         <div class="detail-section">
           <div class="sec-title">能力说明</div>
           <p class="sec-text">{{ selectedCap.desc }}</p>
+        </div>
+
+        <div v-if="selectedCap.commitment" class="detail-section">
+          <div class="sec-title">承诺层级</div>
+          <div class="crit-box">{{ COMMITMENT_META[selectedCap.commitment].hint }}</div>
+          <div v-if="selectedCap.trigger" class="trigger-box">
+            <span class="trigger-label">触发条件</span>{{ selectedCap.trigger }}
+          </div>
         </div>
 
         <div class="detail-section">
@@ -313,11 +339,13 @@ import { http } from '@/utils/request'
 import { useUserStore } from '@/stores/user'
 import {
   CAPABILITIES,
+  COMMITMENT_META,
   MODULES,
   STAGES,
   capMapOf,
   type CapStatus,
   type Capability,
+  type Commitment,
   type StageStatus
 } from './blueprintData'
 
@@ -334,6 +362,13 @@ const stats = computed(() => ({
   planned: allCaps.filter((c) => c.status === 'planned').length
 }))
 
+/** 三层承诺制统计（Phase2.11） */
+const cmStats = computed(() => ({
+  commit: allCaps.filter((c) => c.commitment === 'commit').length,
+  candidate: allCaps.filter((c) => c.commitment === 'candidate').length,
+  frozen: allCaps.filter((c) => c.commitment === 'frozen').length
+}))
+
 const deliveryPct = computed(() => {
   const score = allCaps.reduce(
     (sum, c) => sum + (c.status === 'done' ? 1 : c.status === 'doing' ? c.progress / 100 : 0),
@@ -348,6 +383,7 @@ const ringOffset = computed(() => RING_LEN * (1 - (mounted.value ? deliveryPct.v
 
 /** ===== 筛选 ===== */
 const statusFilter = ref<'all' | CapStatus>('all')
+const commitmentFilter = ref<'all' | Commitment>('all')
 const moduleFilter = ref<string[]>([])
 const keyword = ref('')
 
@@ -355,6 +391,7 @@ const filteredCaps = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return allCaps.filter((c) => {
     if (statusFilter.value !== 'all' && c.status !== statusFilter.value) return false
+    if (commitmentFilter.value !== 'all' && c.commitment !== commitmentFilter.value) return false
     if (moduleFilter.value.length && !moduleFilter.value.includes(c.moduleKey)) return false
     if (kw) {
       const hay = `${c.name} ${c.desc} ${c.fr} ${c.points.join(' ')}`.toLowerCase()
@@ -382,7 +419,11 @@ const stageRows = computed(() =>
       0
     )
     const pct = all.length ? Math.round((score / all.length) * 100) : 0
-    return { stage, caps, total: all.length, pct }
+    const cm = { commit: 0, candidate: 0, frozen: 0 }
+    all.forEach((c) => {
+      if (c.commitment) cm[c.commitment] += 1
+    })
+    return { stage, caps, total: all.length, pct, cm }
   })
 )
 
@@ -440,6 +481,19 @@ function tagTypeOf(status: CapStatus | StageStatus) {
 }
 function statusText(status: CapStatus | StageStatus) {
   return status === 'done' ? '已落地' : status === 'doing' ? '演进中' : '规划中'
+}
+
+/** ===== 承诺层级映射（Phase2.11 三层承诺制） ===== */
+function cmText(cm: Commitment) {
+  return COMMITMENT_META[cm].label
+}
+function cmTagTypeOf(cm: Commitment) {
+  if (COMMITMENT_META[cm].tone === 'blue') return 'primary'
+  if (COMMITMENT_META[cm].tone === 'amber') return 'warning'
+  return 'info'
+}
+function plannedFootText(c: Capability) {
+  return c.commitment ? COMMITMENT_META[c.commitment].label : '待排期'
 }
 
 /** ===== 演进播放 ===== */
@@ -634,6 +688,67 @@ onUnmounted(stopPlay)
 .dot.planned {
   background: #cbd5e1;
   box-shadow: inset 0 0 0 1px rgba(100, 116, 139, 0.5);
+}
+.dot.commit {
+  background: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+.dot.candidate {
+  background: #94a3b8;
+}
+.dot.frozen {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.14);
+}
+.cm-select {
+  width: 152px;
+}
+.cm-chip {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  line-height: 1.6;
+}
+.cm-chip.commit {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.09);
+  border-color: rgba(37, 99, 235, 0.26);
+}
+.cm-chip.candidate {
+  color: #475569;
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+.cm-chip.frozen {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+.cap-foot .pct.cm-commit {
+  color: #1d4ed8;
+}
+.cap-foot .pct.cm-candidate {
+  color: var(--sdp-muted);
+  font-weight: 400;
+}
+.cap-foot .pct.cm-frozen {
+  color: #b45309;
+}
+.trigger-box {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 10px 12px;
+  border-radius: var(--sdp-radius-sm);
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px dashed rgba(245, 158, 11, 0.35);
+}
+.trigger-label {
+  font-weight: 600;
+  margin-right: 6px;
 }
 @keyframes pulse {
   0%,

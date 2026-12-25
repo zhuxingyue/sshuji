@@ -5,6 +5,7 @@
 > 状态：**规划中（未开始实施）**；本文定义可行性结论、现状能力与缺口、目标范式、逐能力详细设计、分期路线、迁移规划、验收与红线。
 > 关联蓝图阶段：**M5.5 非结构化数据采集（迭代六前置专项，排在 M6 数据消费与运营闭环之前）**。
 > 关联迁移：规划 `biz/V39__unstructured_ingestion.sql`（尚未创建）。
+> 承诺层级与重基线（Phase2.11）：按《Phase2.11-迭代承诺与重基线方案.md》，M5.5 改为「P0 最小集与 M6 并行、不阻塞 M6」——P0 承诺 4 项（`unstructured-asset-store` / `unstructured-parse-pipeline` / `unstructured-result-model` / `unstructured-quality-evidence`）；其余 3 项（`unstructured-source-connectors` / `unstructured-chunk-index` / `unstructured-governance`）入候选池，分别并入 M4/M8/M10/M12 协同推进。
 
 ---
 
@@ -101,7 +102,7 @@
 
 #### 3.2.3 解析编排与结果包（`unstructured-parse-pipeline`，P1）
 - **功能**：原件的解析走异步任务协议：提交 → 状态 / 心跳 → 结果获取，支持重试、取消、租约重派与分片；解析能力（PDF / OCR / 表格 / 图片 / 网页正文 / 音视频转写）在沙箱或独立解析服务内执行，产出标准化 Result Envelope（schema、rowCount、artifact 引用、previewRows、定位证据与置信度）；解析产物临时落对象存储临时区并按 TTL 清理。
-- **衔接**：复用 M4 `sandbox-task-protocol` / `sandbox-service` / `ai-result-ingest`；工具入口复用 M10 `ai-multimodal-ingest`（`parse_document / extract_table / vision_crawl`）；不可信文件 / 页面内容隔离，防提示词注入；解析调用计入 M9 `metering-billing`。
+- **衔接**：复用 M4 `sandbox-task-protocol` / `sandbox-service` / `ai-result-ingest`；工具入口复用 M10 `ai-multimodal-ingest`（`parse_document / extract_table / vision_crawl`）；不可信文件 / 页面内容隔离，防提示词注入；解析调用计入 M9 `metering-billing`；协同 M4 `ai-requirement-intake`：需求附件（PRD/截图/清单）深度解析供给规范需求草稿（Phase2.10 L-01）。
 - **数据模型（规划 V39）**：`parse_task`（task_id、file_id、demand_id、job_id、batch_no、trace_id、parser_type、parser_version、params JSON、status、retry_count、error_summary、result_envelope_ref、started_at、finished_at）；`parse_artifact`（artifact_id、task_id、file_id、page_no、block_index、artifact_type、lang、confidence、bbox JSON、content_ref、token_count、create_time）。
 - **接口 / 前端**：`GET/POST /api/v1/parse-tasks`、`POST /api/v1/parse-tasks/{id}/retry|cancel`、`GET /api/v1/parse-tasks/{id}/artifacts`；前端新增「解析任务」列表与失败明细；结果页可查看解析证据（页码 / 坐标 / 时间戳）。
 - **验收**：长耗时解析不阻塞主链路；失败可重试且幂等；恶意文件 / 注入内容被隔离；解析产物只经结果包进入平台，无业务库 / 结果库直连。
@@ -120,7 +121,7 @@
 
 #### 3.2.6 切片与语义检索（`unstructured-chunk-index`，P2）
 - **功能**：对解析产物按段落 / 页 / 时间戳切片并生成向量索引（`content_chunk` + Embedding），支持语义检索与带证据的问答（返回 `file_id` / 页码 / 片段）；检索由只读查询链路提供，结果引用而非改写主结果表；Embedding 模型与版本可追踪。
-- **衔接**：复用 `ai-rag`（知识检索与提示词版本化）、M6 `semantic-layer` / `ai-data-qa`；只读访问经 M12 `query-gateway` 与权限 / 脱敏；向量与切片长期承载依赖 `lakehouse` / `columnar-mpp`；Token 与存储成本计入 M9 `metering-billing`。
+- **衔接**：复用 `ai-rag`（知识检索与提示词版本化）、M6 `semantic-layer` / `ai-data-qa`；只读访问经 M12 `query-gateway` 与权限 / 脱敏；向量与切片长期承载依赖 `lakehouse` / `columnar-mpp`；Token 与存储成本计入 M9 `metering-billing`；协同 M10 `ai-knowledge-hub` 与 `ai-rag`：切片/证据检索作为平台知识库混合检索来源（Phase2.10 L-06）。
 - **数据模型（规划 V39）**：`content_chunk`（chunk_id、file_id、artifact_id、demand_id、chunk_no、text_preview、token_count、page_from、page_to、ts_from_ms、ts_to_ms、embedding_model、embedding_version、vector_ref、status、create_time）。
 - **接口 / 前端**：`POST /api/v1/chunks/query`（语义检索）、`GET /api/v1/chunks?fileId=`；AI 工作台新增「问文档」技能；检索结果展示证据来源。
 - **验收**：检索结果可追溯到原文定位与版本；越权字段 / 文件不可检索或返回脱敏片段；检索不改变结果表口径；向量不可用时回退关键词 / 元数据检索。

@@ -28,6 +28,9 @@ public class AgentSessionService {
 
     private static final int MAX_MESSAGES = 200;
     private static final int HISTORY_LIMIT = 16;
+    /** 长会话摘要压缩触发阈值（消息条数超过该值时对较早轮次生成摘要）。 */
+    private static final int SUMMARY_TRIGGER = 32;
+    private static final int SUMMARY_MAX_CHARS = 1800;
 
     private final JdbcTemplate bizJdbc;
     private final ObjectMapper objectMapper;
@@ -56,7 +59,7 @@ public class AgentSessionService {
         List<Map<String, Object>> rows = bizJdbc.queryForList(
                 "SELECT session_id AS sessionId, user_id AS userId, title, role_code AS roleCode, "
                         + "context_type AS contextType, context_id AS contextId, message_count AS messageCount, "
-                        + "create_time AS createTime, update_time AS updateTime "
+                        + "pinned, create_time AS createTime, update_time AS updateTime "
                         + "FROM agent_session WHERE session_id = ? AND is_deleted = 0 LIMIT 1",
                 sessionId.trim());
         if (rows.isEmpty()) {
@@ -70,14 +73,214 @@ public class AgentSessionService {
     }
 
     public List<Map<String, Object>> listSessions(String userId, int limit) {
+        return listSessions(userId, limit, null);
+    }
+
+    /** 会话列表：置顶优先、按最近更新倒序；keyword 同时匹配标题与会话消息内容。 */
+    public List<Map<String, Object>> listSessions(String userId, int limit, String keyword) {
         int size = limit <= 0 || limit > 100 ? 50 : limit;
-        List<Map<String, Object>> rows = bizJdbc.queryForList(
+        String kw = keyword == null ? null : keyword.trim();
+        StringBuilder sql = new StringBuilder(
                 "SELECT session_id AS sessionId, title, role_code AS roleCode, context_type AS contextType, "
-                        + "context_id AS contextId, message_count AS messageCount, create_time AS createTime, "
+                        + "context_id AS contextId, message_count AS messageCount, pinned, create_time AS createTime, "
                         + "update_time AS updateTime FROM agent_session "
-                        + "WHERE user_id = ? AND is_deleted = 0 ORDER BY update_time DESC LIMIT ?",
-                userId, size);
-        return rows;
+                        + "WHERE user_id = ? AND is_deleted = 0");
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+        if (StringUtils.hasText(kw)) {
+            String like = "%" + escapeLike(kw.length() > 50 ? kw.substring(0, 50) : kw) + "%";
+            sql.append(" AND (title LIKE ? OR session_id IN (SELECT session_id FROM agent_message "
+                    + "WHERE content LIKE ? AND role IN ('user','assistant')))");
+            args.add(like);
+            args.add(like);
+        }
+        sql.append(" ORDER BY pinned DESC, update_time DESC LIMIT ?");
+        args.add(size);
+        return bizJdbc.queryForList(sql.toString(), args.toArray());
+    }
+
+    /** 会话重命名（不改 update_time，避免影响最近会话排序）。 */
+    public Map<String, Object> renameSession(String sessionId, String userId, String title) {
+        requireOwned(sessionId, userId);
+        if (!StringUtils.hasText(title)) {
+            throw BizException.badRequest("会话标题不能为空");
+        }
+        String safe = title.replaceAll("\\s+", " ").trim();
+        if (safe.length() > 60) {
+            safe = safe.substring(0, 60);
+        }
+        bizJdbc.update("UPDATE agent_session SET title = ? WHERE session_id = ? AND user_id = ? AND is_deleted = 0",
+                safe, sessionId, userId);
+        return requireOwned(sessionId, userId);
+    }
+
+    /** 会话置顶/取消置顶。 */
+    public Map<String, Object> pinSession(String sessionId, String userId, boolean pinned) {
+        requireOwned(sessionId, userId);
+        bizJdbc.update("UPDATE agent_session SET pinned = ? WHERE session_id = ? AND user_id = ? AND is_deleted = 0",
+                pinned ? 1 : 0, sessionId, userId);
+        return requireOwned(sessionId, userId);
+    }
+
+    /** 导出会话为 Markdown 文本（含工具步骤与高危确认记录摘要）。 */
+    public String exportMarkdown(String sessionId, String userId) {
+        Map<String, Object> detail = detail(sessionId, userId);
+        Map<?, ?> session = detail.get("session") instanceof Map<?, ?> sm ? sm : Map.of();
+        Object rawMessages = detail.get("messages");
+        List<?> messages = rawMessages instanceof List<?> list ? list : List.of();
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ").append(textOr(session.get("title"), "AI 对话")).append("\n\n");
+        sb.append("- 会话ID：").append(sessionId).append("\n");
+        sb.append("- 创建时间：").append(textOr(session.get("createTime"), "-")).append("\n");
+        sb.append("- 最近更新：").append(textOr(session.get("updateTime"), "-")).append("\n");
+        sb.append("- 角色技能：").append(textOr(session.get("roleCode"), "-")).append("\n\n");
+        for (Object item : messages) {
+            if (!(item instanceof Map<?, ?> m)) {
+                continue;
+            }
+            boolean user = "user".equals(String.valueOf(m.get("role")));
+            sb.append("## ").append(user ? "用户" : "AI 助手");
+            if (m.get("createTime") != null) {
+                sb.append("（").append(m.get("createTime")).append("）");
+            }
+            sb.append("\n\n").append(textOr(m.get("content"), "")).append("\n\n");
+            if (!user && m.get("meta") instanceof Map<?, ?> meta) {
+                if (meta.get("tools") instanceof List<?> tools && !tools.isEmpty()) {
+                    sb.append("工具步骤：\n");
+                    for (Object t : tools) {
+                        if (!(t instanceof Map<?, ?> tm)) {
+                            continue;
+                        }
+                        sb.append("- ").append(textOr(tm.get("label"), tm.get("name")))
+                                .append(" [").append(textOr(tm.get("phase"), "-")).append("] ")
+                                .append(textOr(tm.get("summary"), "")).append("\n");
+                    }
+                    sb.append("\n");
+                }
+                if (meta.get("confirms") instanceof List<?> confirms && !confirms.isEmpty()) {
+                    sb.append("高危确认记录：\n");
+                    for (Object c : confirms) {
+                        if (!(c instanceof Map<?, ?> cm)) {
+                            continue;
+                        }
+                        sb.append("- ").append(textOr(cm.get("label"), cm.get("tool")))
+                                .append("：").append(textOr(cm.get("summary"), "")).append("\n");
+                    }
+                    sb.append("\n");
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 读取长会话摘要（较早轮次压缩内容，供多轮上下文注入）。 */
+    public String summary(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            return null;
+        }
+        List<Map<String, Object>> rows = bizJdbc.queryForList(
+                "SELECT summary FROM agent_session WHERE session_id = ? LIMIT 1", sessionId);
+        if (rows.isEmpty() || rows.get(0).get("summary") == null) {
+            return null;
+        }
+        return String.valueOf(rows.get(0).get("summary"));
+    }
+
+    /**
+     * 长会话摘要压缩：消息条数超过阈值时，对最近 HISTORY_LIMIT 条之前的较早轮次生成摘要，
+     * 落 agent_session.summary / summary_upto_id（原始消息保留），避免多轮上下文成本线性增长。
+     */
+    public boolean maybeSummarize(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            return false;
+        }
+        Integer count = bizJdbc.queryForObject(
+                "SELECT COUNT(*) FROM agent_message WHERE session_id = ?", Integer.class, sessionId);
+        if (count == null || count <= SUMMARY_TRIGGER) {
+            return false;
+        }
+        List<Map<String, Object>> boundaryRows = bizJdbc.queryForList(
+                "SELECT message_id AS messageId FROM agent_message WHERE session_id = ? ORDER BY message_id DESC LIMIT 1 OFFSET ?",
+                sessionId, HISTORY_LIMIT);
+        if (boundaryRows.isEmpty() || !(boundaryRows.get(0).get("messageId") instanceof Number boundaryNum)) {
+            return false;
+        }
+        long boundary = boundaryNum.longValue();
+        List<Map<String, Object>> sessionRows = bizJdbc.queryForList(
+                "SELECT summary_upto_id AS upto FROM agent_session WHERE session_id = ? LIMIT 1", sessionId);
+        if (!sessionRows.isEmpty() && sessionRows.get(0).get("upto") instanceof Number upto
+                && upto.longValue() >= boundary) {
+            return false;
+        }
+        List<Map<String, Object>> questions = bizJdbc.queryForList(
+                "SELECT content FROM agent_message WHERE session_id = ? AND message_id <= ? AND role = 'user' "
+                        + "AND content IS NOT NULL AND content <> '' ORDER BY message_id ASC LIMIT 60",
+                sessionId, boundary);
+        if (questions.isEmpty()) {
+            return false;
+        }
+        List<String> points = new ArrayList<>();
+        for (Map<String, Object> q : questions) {
+            String c = String.valueOf(q.get("content")).replaceAll("\\s+", " ").trim();
+            if (c.length() > 60) {
+                c = c.substring(0, 60) + "…";
+            }
+            points.add(c);
+            if (points.size() >= 12) {
+                break;
+            }
+        }
+        StringBuilder sb = new StringBuilder("较早轮次共 ").append(Math.max(0, count - HISTORY_LIMIT))
+                .append(" 条消息，用户主要提问：");
+        for (int i = 0; i < points.size(); i++) {
+            sb.append(i + 1).append(") ").append(points.get(i)).append("；");
+        }
+        String summary = sb.toString();
+        if (summary.length() > SUMMARY_MAX_CHARS) {
+            summary = summary.substring(0, SUMMARY_MAX_CHARS);
+        }
+        bizJdbc.update("UPDATE agent_session SET summary = ?, summary_upto_id = ? WHERE session_id = ?",
+                summary, boundary, sessionId);
+        return true;
+    }
+
+    /** 当前用户按日助手消息 Token 用量统计（用量看板）。 */
+    public List<Map<String, Object>> usageByDay(String userId, int days) {
+        int span = days <= 0 || days > 30 ? 7 : days;
+        return bizJdbc.queryForList(
+                "SELECT DATE_FORMAT(m.create_time, '%Y-%m-%d') AS day, COALESCE(SUM(m.tokens), 0) AS tokens, "
+                        + "COUNT(*) AS messages FROM agent_message m JOIN agent_session s ON m.session_id = s.session_id "
+                        + "WHERE s.user_id = ? AND m.role = 'assistant' "
+                        + "AND m.create_time >= DATE_SUB(CURDATE(), INTERVAL " + (span - 1) + " DAY) "
+                        + "GROUP BY DATE_FORMAT(m.create_time, '%Y-%m-%d') ORDER BY day DESC",
+                userId);
+    }
+
+    /** 保留期清理：超过保留天数未更新的会话软删，并物理删除其消息。 */
+    public Map<String, Integer> cleanupExpired(int retentionDays) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        result.put("sessions", 0);
+        result.put("messages", 0);
+        if (retentionDays <= 0) {
+            return result;
+        }
+        List<String> sessionIds = bizJdbc.queryForList(
+                "SELECT session_id FROM agent_session WHERE is_deleted = 0 "
+                        + "AND update_time < DATE_SUB(NOW(), INTERVAL " + retentionDays + " DAY) LIMIT 500",
+                String.class);
+        if (sessionIds.isEmpty()) {
+            return result;
+        }
+        int messages = 0;
+        int sessions = 0;
+        for (String sid : sessionIds) {
+            messages += bizJdbc.update("DELETE FROM agent_message WHERE session_id = ?", sid);
+            sessions += bizJdbc.update("UPDATE agent_session SET is_deleted = 1, summary = NULL, summary_upto_id = NULL, "
+                    + "update_time = NOW(3) WHERE session_id = ?", sid);
+        }
+        result.put("sessions", sessions);
+        result.put("messages", messages);
+        return result;
     }
 
     public Map<String, Object> detail(String sessionId, String userId) {
@@ -235,6 +438,18 @@ public class AgentSessionService {
         } catch (Exception e) {
             return "{}";
         }
+    }
+
+    private String escapeLike(String keyword) {
+        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private String textOr(Object value, Object fallback) {
+        if (value == null) {
+            return fallback == null ? "" : String.valueOf(fallback);
+        }
+        String text = String.valueOf(value);
+        return text.isEmpty() && fallback != null ? String.valueOf(fallback) : text;
     }
 
     private String trimToNull(String s) {

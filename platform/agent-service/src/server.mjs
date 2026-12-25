@@ -97,6 +97,13 @@ const server = http.createServer(async (req, res) => {
         quotaEnabled: config.quotaEnabled,
         promptVersion: config.promptVersion,
         skillVersion: config.skillVersion,
+        promptGrayVersion: config.promptGrayVersion,
+        skillGrayVersion: config.skillGrayVersion,
+        grayPercent: config.grayPercent,
+        grayRoles: config.grayRoles,
+        grayUsersCount: Array.isArray(config.grayUsers) ? config.grayUsers.length : 0,
+        planFallbackEnabled: config.planFallbackEnabled,
+        chatHeartbeatMs: config.chatHeartbeatMs,
         tokenConfigured: Boolean(config.agentToken),
         chatEnabled: harness.enabled,
         toolCount: TOOLS.length,
@@ -124,7 +131,32 @@ const server = http.createServer(async (req, res) => {
           closed = true;
         }
       };
+      // 迭代三 P2 收尾：SSE 心跳注释帧，避免长工具链/慢模型期间中间代理或浏览器空闲超时断开
+      const heartbeatMs = Number(config.chatHeartbeatMs) || 0;
+      let heartbeatTimer = null;
+      const stopHeartbeat = () => {
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+      };
+      if (heartbeatMs >= 1000) {
+        heartbeatTimer = setInterval(() => {
+          if (closed || res.writableEnded) {
+            stopHeartbeat();
+            return;
+          }
+          try {
+            res.write(': ping\n\n');
+          } catch {
+            closed = true;
+            stopHeartbeat();
+          }
+        }, heartbeatMs);
+        if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
+      }
       res.on('close', () => {
+        stopHeartbeat();
         if (!res.writableEnded) {
           closed = true;
           controller.abort();
@@ -139,6 +171,8 @@ const server = http.createServer(async (req, res) => {
           emit('error', { code: err?.code || 50001, message: err?.message || 'AI 对话失败' });
           emit('done', { status: 'FAILED' });
         }
+      } finally {
+        stopHeartbeat();
       }
       if (!res.writableEnded) res.end();
       return;

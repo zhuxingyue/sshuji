@@ -85,6 +85,9 @@ export const http = {
   put<T = any>(url: string, data?: any, params?: any): Promise<T> {
     return instance.put(url, data, { params }) as unknown as Promise<T>
   },
+  patch<T = any>(url: string, data?: any, params?: any): Promise<T> {
+    return instance.patch(url, data, { params }) as unknown as Promise<T>
+  },
   delete<T = any>(url: string): Promise<T> {
     return instance.delete(url) as unknown as Promise<T>
   }

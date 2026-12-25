@@ -3,6 +3,14 @@ const num = (value, fallback) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
+const numOrZero = (value, fallback) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+const list = (value) => String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
+
 const bool = (value, fallback) => {
   if (value === undefined || value === null || value === '') return fallback;
   return !['false', '0', 'no', 'off'].includes(String(value).trim().toLowerCase());
@@ -25,9 +33,18 @@ export const config = {
   modelMaxRetries: num(process.env.AGENT_MODEL_MAX_RETRIES, 2),
   chatTimeoutMs: num(process.env.AGENT_CHAT_TIMEOUT_MS, 120000),
   chatMaxRounds: num(process.env.AGENT_CHAT_MAX_ROUNDS, 6),
+  chatHeartbeatMs: numOrZero(process.env.AGENT_CHAT_HEARTBEAT_MS, 15000),
   quotaEnabled: bool(process.env.AGENT_QUOTA_ENABLED, true),
   quotaEstimateTokens: num(process.env.AGENT_QUOTA_ESTIMATE_TOKENS, 1500),
   promptVersion: process.env.AGENT_PROMPT_VERSION || 'p1-0.1.0',
   skillVersion: process.env.AGENT_SKILL_VERSION || 'p1-0.1.0',
+  // 迭代三 P2 收尾：提示词/技能版本灰度（名单优先，其次按 用户+角色 稳定哈希百分比）
+  promptGrayVersion: process.env.AGENT_PROMPT_GRAY_VERSION || '',
+  skillGrayVersion: process.env.AGENT_SKILL_GRAY_VERSION || '',
+  grayPercent: Math.min(100, numOrZero(process.env.AGENT_GRAY_PERCENT, 0)),
+  grayRoles: list(process.env.AGENT_GRAY_ROLES).map((s) => s.toLowerCase()),
+  grayUsers: list(process.env.AGENT_GRAY_USERS),
+  // 模型/网关不支持 function calling 时是否使用 JSON 计划模式兜底
+  planFallbackEnabled: bool(process.env.AGENT_PLAN_FALLBACK_ENABLED, true),
   httpTimeoutMs: num(process.env.AGENT_HTTP_TIMEOUT_MS, 15000),
 };

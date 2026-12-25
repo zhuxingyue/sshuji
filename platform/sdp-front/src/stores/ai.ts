@@ -1,13 +1,17 @@
 import { defineStore } from 'pinia'
 import router from '@/router'
 import {
+  agentUsage,
   confirmTool,
   deleteSession as apiDeleteSession,
+  exportSession as apiExportSession,
   getSession,
   listSessions,
+  pinSession as apiPinSession,
+  renameSession as apiRenameSession,
   streamAgentChat
 } from '@/api/agent'
-import type { AgentSession } from '@/api/agent'
+import type { AgentSession, AgentUsage } from '@/api/agent'
 import {
   AI_SKILLS,
   contextLabel,
@@ -62,8 +66,24 @@ export interface ChatMessage {
   traceId?: string
   model?: string
   tokens?: number
+  promptVersion?: string
+  skillVersion?: string
   createTime?: string
   status?: string
+}
+
+/** 会话排序：置顶优先，其次按最近更新时间倒序（与后端 ORDER BY pinned DESC, update_time DESC 对齐）。 */
+function sortSessions(list: AgentSession[]): AgentSession[] {
+  const ts = (v?: string) => {
+    const t = v ? Date.parse(v.replace(' ', 'T')) : NaN
+    return Number.isFinite(t) ? t : 0
+  }
+  return [...list].sort((a, b) => {
+    const pa = a.pinned ? 1 : 0
+    const pb = b.pinned ? 1 : 0
+    if (pa !== pb) return pb - pa
+    return ts(b.updateTime) - ts(a.updateTime)
+  })
 }
 
 const ROLE_KEY = 'sdp_ai_role'
@@ -73,7 +93,8 @@ const CONFIRM_LABELS: Record<string, string> = {
   bind_demand_source: '关联数据源',
   update_technical_mappings: '补全技术映射',
   create_job: '创建采集任务',
-  run_job: '触发任务执行'
+  run_job: '触发任务执行',
+  update_quality_rule: '更新质量规则'
 }
 
 let activeController: AbortController | null = null
@@ -188,6 +209,7 @@ function confirmSummary(tool: string, data: any): string {
   if (d.sourceId) detail = `（sourceId=${d.sourceId}）`
   else if (d.jobId) detail = `（jobId=${d.jobId}）`
   else if (d.demandId) detail = `（demandId=${d.demandId}）`
+  else if (d.ruleId) detail = `（ruleId=${d.ruleId}）`
   return `已确认并${label}${detail}，操作已记录审计。`
 }
 
@@ -206,6 +228,8 @@ function confirmCards(tool: string, data: any): ChatCard[] {
       return [{ type: 'job', title: '采集任务已创建', data }]
     case 'run_job':
       return [{ type: 'execution', title: '任务已触发', data }]
+    case 'update_quality_rule':
+      return [{ type: 'quality_rule_updated', title: '质量规则已更新', data }]
     default:
       return []
   }
@@ -215,12 +239,19 @@ export const useAiStore = defineStore('ai', {
   state: () => ({
     sessions: [] as AgentSession[],
     sessionsLoaded: false,
+    sessionKeyword: '',
     activeSessionId: '',
     messages: [] as ChatMessage[],
     sending: false,
+    usage: null as AgentUsage | null,
+    usageLoading: false,
     roleCode: localStorage.getItem(ROLE_KEY) || '',
     activeContext: null as AiContext | null,
-    drawerVisible: false
+    drawerVisible: false,
+    /** 审批意见回填：AI 审核建议卡片点击「回填审批意见」后暂存，审批中心监听消费 */
+    pendingOpinion: null as { text: string; ts: number } | null,
+    /** 预填输入框：其它页面（如审批中心）请求打开 AI 抽屉并自动填入提示词 */
+    queuedPrompt: ''
   }),
   getters: {
     effectiveRoleCode(state): string {
@@ -247,6 +278,22 @@ export const useAiStore = defineStore('ai', {
     clearContext() {
       this.activeContext = null
     },
+    /** 审批意见回填：由 AI 卡片按钮触发，审批中心监听后填入审批弹窗意见框 */
+    pushApprovalOpinion(text: string) {
+      const safe = String(text || '').trim()
+      if (!safe) return
+      this.pendingOpinion = { text: safe, ts: Date.now() }
+    },
+    clearPendingOpinion() {
+      this.pendingOpinion = null
+    },
+    /** 全局 AI 抽屉预填输入框（如审批中心「AI 审核建议」按钮） */
+    queuePrompt(text: string) {
+      this.queuedPrompt = String(text || '')
+    },
+    clearQueuedPrompt() {
+      this.queuedPrompt = ''
+    },
     openDrawer(context?: AiContext) {
       this.activeContext = context || resolveContextFromRoute(router.currentRoute.value)
       this.drawerVisible = true
@@ -263,25 +310,86 @@ export const useAiStore = defineStore('ai', {
       }
       this.sessions = []
       this.sessionsLoaded = false
+      this.sessionKeyword = ''
       this.activeSessionId = ''
       this.messages = []
       this.sending = false
+      this.usage = null
+      this.usageLoading = false
       this.roleCode = ''
       this.activeContext = null
       this.drawerVisible = false
+      this.pendingOpinion = null
+      this.queuedPrompt = ''
       localStorage.removeItem(ROLE_KEY)
     },
     async loadSessions() {
       const epoch = authEpoch
+      const keyword = this.sessionKeyword.trim()
       try {
-        const list = await listSessions()
+        const list = await listSessions(keyword || undefined)
         if (epoch !== authEpoch) return
-        this.sessions = Array.isArray(list) ? list : []
+        this.sessions = sortSessions(Array.isArray(list) ? list : [])
       } catch {
         if (epoch !== authEpoch) return
         /* 拦截器已提示 */
       } finally {
         if (epoch === authEpoch) this.sessionsLoaded = true
+      }
+    },
+    /** 会话搜索：关键字同时匹配标题与消息内容（后端 LIKE 转义） */
+    async searchSessions(keyword: string) {
+      this.sessionKeyword = keyword || ''
+      await this.loadSessions()
+    },
+    /** 会话重命名 */
+    async renameSession(sessionId: string, title: string) {
+      const safe = (title || '').replace(/\s+/g, ' ').trim()
+      if (!sessionId || !safe) return
+      const epoch = authEpoch
+      try {
+        const updated = await apiRenameSession(sessionId, safe.slice(0, 60))
+        if (epoch !== authEpoch) return
+        const target = this.sessions.find((s) => s.sessionId === sessionId)
+        if (target) target.title = updated?.title || safe.slice(0, 60)
+      } catch {
+        /* 拦截器已提示 */
+      }
+    },
+    /** 会话置顶 / 取消置顶 */
+    async togglePin(session: AgentSession) {
+      if (!session?.sessionId) return
+      const next = !session.pinned
+      const epoch = authEpoch
+      try {
+        const updated = await apiPinSession(session.sessionId, next)
+        if (epoch !== authEpoch) return
+        const target = this.sessions.find((s) => s.sessionId === session.sessionId)
+        if (target) target.pinned = updated?.pinned ?? (next ? 1 : 0)
+        this.sessions = sortSessions(this.sessions)
+      } catch {
+        /* 拦截器已提示 */
+      }
+    },
+    /** 导出会话为 Markdown */
+    async exportSession(sessionId: string) {
+      const target = this.sessions.find((s) => s.sessionId === sessionId)
+      if (!sessionId) return
+      await apiExportSession(sessionId, target?.title)
+    },
+    /** 刷新当前用户对话用量（今日配额 + 按日 Token 消耗） */
+    async loadUsage(days = 7) {
+      if (this.usageLoading) return
+      const epoch = authEpoch
+      this.usageLoading = true
+      try {
+        const data = await agentUsage(days)
+        if (epoch !== authEpoch) return
+        this.usage = data || null
+      } catch {
+        /* 拦截器已提示 */
+      } finally {
+        if (epoch === authEpoch) this.usageLoading = false
       }
     },
     async selectSession(sessionId: string) {
@@ -331,15 +439,20 @@ export const useAiStore = defineStore('ai', {
         activeController.abort()
       }
     },
-    async sendMessage(text: string) {
+    /**
+     * 发送消息；appendUser=false 用于错误重试（保留原用户提问不重复追加）。
+     */
+    async sendMessage(text: string, options: { appendUser?: boolean } = {}) {
       const content = (text || '').trim()
       if (!content || this.sending) return
-      this.messages.push({
-        id: uid('u'),
-        role: 'user',
-        content,
-        createTime: new Date().toISOString()
-      })
+      if (options.appendUser !== false) {
+        this.messages.push({
+          id: uid('u'),
+          role: 'user',
+          content,
+          createTime: new Date().toISOString()
+        })
+      }
       this.messages.push({
         id: uid('a'),
         role: 'assistant',
@@ -377,6 +490,8 @@ export const useAiStore = defineStore('ai', {
               }
               if (d?.traceId) aiMsg.traceId = String(d.traceId)
               if (d?.model) aiMsg.model = String(d.model)
+              if (d?.promptVersion) aiMsg.promptVersion = String(d.promptVersion)
+              if (d?.skillVersion) aiMsg.skillVersion = String(d.skillVersion)
               if (isValidRoleCode(d?.roleCode)) this.roleCode = String(d.roleCode)
               aiMsg.statusText = ''
             },
@@ -459,6 +574,8 @@ export const useAiStore = defineStore('ai', {
               if (d?.cancelled) {
                 aiMsg.cancelled = true
               }
+              if (d?.promptVersion) aiMsg.promptVersion = String(d.promptVersion)
+              if (d?.skillVersion) aiMsg.skillVersion = String(d.skillVersion)
               if (d?.status === 'FAILED' && !aiMsg.content && !aiMsg.error && !d?.cancelled) {
                 aiMsg.error = 'AI 请求失败，请稍后重试'
               }
@@ -490,7 +607,31 @@ export const useAiStore = defineStore('ai', {
             }
           }
           this.loadSessions()
+          this.loadUsage()
         }
+      }
+    },
+    /**
+     * 迭代三 P2 收尾：流式错误重试。
+     * 移除最后一个失败/已停止的助手消息，并用其对应的用户提问重新发起对话（不重复追加提问）。
+     */
+    retryLast() {
+      if (this.sending) return
+      for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+        const m = this.messages[i]
+        if (m.role !== 'assistant') continue
+        if (m.streaming || (!m.error && !m.cancelled)) return
+        let userText = ''
+        for (let j = i - 1; j >= 0; j -= 1) {
+          if (this.messages[j].role === 'user') {
+            userText = this.messages[j].content
+            break
+          }
+        }
+        if (!userText) return
+        this.messages.splice(i, 1)
+        this.sendMessage(userText, { appendUser: false })
+        return
       }
     },
     async confirmAction(message: ChatMessage, confirm: ConfirmItem) {

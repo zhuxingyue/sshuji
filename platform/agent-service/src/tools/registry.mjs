@@ -10,6 +10,7 @@ export const HIGH_RISK_TOOLS = new Set([
   'update_technical_mappings',
   'create_job',
   'run_job',
+  'update_quality_rule',
 ]);
 
 export const TOOL_META = {
@@ -28,9 +29,17 @@ export const TOOL_META = {
   list_job_executions: { label: '查询任务执行记录', risk: 'normal' },
   results_summary: { label: '查看结果与执行摘要', risk: 'normal' },
   list_pending_approvals: { label: '查询待办审批', risk: 'normal' },
+  get_approval_detail: { label: '查看待审对象上下文', risk: 'normal' },
+  get_demand_version_diff: { label: '对比需求版本差异', risk: 'normal' },
+  assess_demand_feasibility: { label: '需求可行性评估与查重', risk: 'normal' },
   quality_overview: { label: '查看质量概览', risk: 'normal' },
+  quality_root_cause: { label: '分析质量根因', risk: 'normal' },
+  quality_rule_advice: { label: '质量规则与阈值建议', risk: 'normal' },
+  update_quality_rule: { label: '更新质量规则', risk: 'high' },
   alert_overview: { label: '查看告警概览', risk: 'normal' },
   audit_summary: { label: '查看审计摘要', risk: 'normal' },
+  governance_compliance_check: { label: '治理合规检查', risk: 'normal' },
+  get_lineage_impact: { label: '血缘影响分析', risk: 'normal' },
   search_knowledge: { label: '检索平台知识', risk: 'normal' },
 };
 
@@ -105,7 +114,7 @@ export const TOOLS = [
     }),
 
   fn('get_source_schema',
-    '读取数据源信息（连接配置凭据脱敏）并拉取样例字段：DB/FILE/API 类型可推断字段名与数据类型，样例值强制脱敏。用于设计字段映射。',
+    '读取数据源信息（连接配置凭据脱敏）并拉取样例字段：DB 限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样结果表（不触发采集，按 resultTable/resultTables 解析）；样例值强制脱敏。用于设计字段映射。',
     {
       type: 'object',
       properties: {
@@ -263,6 +272,69 @@ export const TOOLS = [
       },
     }),
 
+  fn('get_approval_detail',
+    '读取待审对象的审核上下文、风险点与审核意见草稿（opinionDraft）：DEMAND（需求元数据、字段清单、映射完整度、审批记录、风险点）、SCRIPT（脚本草案摘要/依赖/内容预览、风险点）或 MAPPING（映射草稿项、校验问题数、风险点）。仅返回审核参考信息，不执行审批。',
+    {
+      type: 'object',
+      properties: {
+        bizType: { type: 'string', enum: ['DEMAND', 'SCRIPT', 'MAPPING'], description: '审批对象类型：DEMAND 需求 / SCRIPT 脚本草案 / MAPPING 映射草案' },
+        bizId: { type: 'string', description: '对象ID（如 DM/SC/MD 开头）' },
+      },
+      required: ['bizType', 'bizId'],
+    }),
+
+  fn('assess_demand_feasibility',
+    '需求提交者评估采集需求可行性并查重（只读，不创建需求）：校验需求名称/说明/授权依据/字段清单/允许用途/共享范围/数据出境声明等要素，按名称 bigram 相似度、字段重合与结果表名比对平台已有需求给出相似候选，输出可行性等级（可行/有条件可行/不可行）、评分、blockers/cautions/strengths/suggestions、missingElements、fieldInsights 与规范 draft。建议在调用 create_demand 前先评估。',
+    {
+      type: 'object',
+      properties: {
+        demandName: { type: 'string', description: '需求名称（必填，≤100 字符）' },
+        description: { type: 'string', description: '需求说明（采集目的、使用方、更新频率、字段口径等）' },
+        resultTableName: { type: 'string', description: '结果表名描述（选填）' },
+        authBasis: { type: 'string', description: '授权依据（合规硬门禁）' },
+        priority: { type: 'integer', minimum: 1, maximum: 5, description: '优先级 1-5，默认 3' },
+        usageLimit: {
+          type: 'array',
+          items: { type: 'string', enum: ['内部分析', '报表统计', '模型训练', '对外服务', '二次交易'] },
+          description: '允许用途（选填）',
+        },
+        shareScope: { type: 'string', enum: ['仅本人', '部门内', '跨部门', '对外共享'], description: '共享范围上限' },
+        crossBorder: { type: 'boolean', description: '是否涉及数据出境，默认 false' },
+        fields: {
+          type: 'array',
+          description: '字段清单（同 create_demand 字段结构）',
+          items: {
+            type: 'object',
+            properties: {
+              tableKey: { type: 'string', description: '所属结果表名（单表留空）' },
+              resultField: { type: 'string', description: '目标字段' },
+              sourceField: { type: 'string', description: '源字段（选填）' },
+              dataType: { type: 'string', description: '数据类型：字符串/整型/浮点/日期/布尔（整数/小数自动归一）' },
+              transformRule: { type: 'string', description: '转换规则（选填）' },
+              validateRule: { type: 'string', description: '校验规则（选填）' },
+              defaultValue: { type: 'string', description: '默认值（选填）' },
+              isRequired: { type: 'boolean', description: '是否必填' },
+              bizMeaning: { type: 'string', description: '业务含义（选填）' },
+            },
+            required: ['resultField'],
+          },
+        },
+      },
+      required: ['demandName'],
+    }),
+
+  fn('get_demand_version_diff',
+    '对比需求历史版本（collect_demand_history 快照）的差异：授权依据/允许用途/共享范围/数据出境/优先级等属性变更、字段清单新增/删除/修改与风险点；默认对比最新版本与其上一版本。',
+    {
+      type: 'object',
+      properties: {
+        demandId: { type: 'string', description: '需求ID（如 DM 开头）' },
+        fromVersion: { type: 'integer', description: '对比起始版本（选填，默认上一版本）' },
+        toVersion: { type: 'integer', description: '对比目标版本（选填，默认最新版本）' },
+      },
+      required: ['demandId'],
+    }),
+
   fn('quality_overview',
     '查看批次质量概览与最近批次明细（通过率、平均质量分、失败批次数、总行数/通过/失败）。',
     {
@@ -272,6 +344,45 @@ export const TOOLS = [
         jobId: { type: 'string', description: '任务ID（选填）' },
         limit: { type: 'integer', description: '最近批次数，默认 10，最大 50' },
       },
+    }),
+
+  fn('quality_root_cause',
+    '分析质量失败批次的根因线索：聚合最近失败批次的 rule_detail（各结果表异常行分布/阈值/得分）、任务执行错误（job_exec_log）、质量规则、关联告警与 fieldClues 字段级线索（结合 validateRule/transformRule/字段级规则/必填与源字段缺失），输出根因线索与排查建议；只读。',
+    {
+      type: 'object',
+      properties: {
+        demandId: { type: 'string', description: '需求ID（选填）' },
+        jobId: { type: 'string', description: '任务ID（选填）' },
+        limit: { type: 'integer', description: '分析最近失败批次数，默认 5，最大 20' },
+      },
+    }),
+
+  fn('quality_rule_advice',
+    '基于近 N 个质量批次的通过率/质量分统计与现有质量规则，给出阈值调整、规则权重与处置动作建议（含推荐阈值）；只读，不修改规则配置。',
+    {
+      type: 'object',
+      properties: {
+        demandId: { type: 'string', description: '需求ID（必填）' },
+        jobId: { type: 'string', description: '任务ID（选填）' },
+        window: { type: 'integer', description: '统计最近批次数，默认 10，范围 2-50' },
+      },
+      required: ['demandId'],
+    }),
+
+  fn('update_quality_rule',
+    '【高危·需用户确认】数据治理者更新质量规则（字段级/需求级/全局规则）：可修改 fieldName/ruleType（完整性/唯一性/有效性/一致性/及时性/波动性）/ruleExpr（合法 JSON）/action（告警/隔离/阻断）/weight（0~1）/status（启用/停用）。调用前需先展示当前规则与拟修改项，等待用户确认卡片确认后执行；全局质量阈值属部署配置，无法在线修改。',
+    {
+      type: 'object',
+      properties: {
+        ruleId: { type: 'string', description: '质量规则ID（QR 开头）' },
+        fieldName: { type: 'string', description: '字段名（选填，清空可传空字符串）' },
+        ruleType: { type: 'string', enum: ['完整性', '唯一性', '有效性', '一致性', '及时性', '波动性'], description: '规则类型（选填）' },
+        ruleExpr: { type: 'object', description: '规则表达式 JSON 对象（选填）' },
+        action: { type: 'string', enum: ['告警', '隔离', '阻断'], description: '处置动作（选填）' },
+        weight: { type: 'number', minimum: 0, maximum: 1, description: '权重 0~1（选填）' },
+        status: { type: 'string', enum: ['启用', '停用'], description: '状态（选填）' },
+      },
+      required: ['ruleId'],
     }),
 
   fn('alert_overview',
@@ -296,12 +407,36 @@ export const TOOLS = [
       },
     }),
 
+  fn('governance_compliance_check',
+    '治理合规巡检：检查涉数据出境但评估未通过、对外共享、授权依据缺失的需求，停用质量规则、未关闭 P0/P1 告警，以及近 N 天经人工确认的 AI 高危写操作，输出风险项与处理路径；只读。',
+    {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', description: '审计统计天数，默认 30，最大 180' },
+        limit: { type: 'integer', description: '每类风险项返回上限，默认 10，最大 50' },
+      },
+    }),
+
+  fn('get_lineage_impact',
+    '血缘影响分析（只读）：按 assetId（资产ID）或 demandId（需求ID）分析上下游血缘影响，direction 支持 upstream/downstream/both（默认 both，最大深度 6），返回上下游节点/边、受影响需求（impactedDemands）与任务（impactedJobs）、风险提示与影响建议；不修改血缘。',
+    {
+      type: 'object',
+      properties: {
+        assetId: { type: 'string', description: '资产ID（assetId 与 demandId 至少填一个）' },
+        demandId: { type: 'string', description: '需求ID（按需求血缘反推资产再分析影响）' },
+        field: { type: 'string', description: '字段名（选填）' },
+        direction: { type: 'string', enum: ['upstream', 'downstream', 'both'], description: '分析方向，默认 both' },
+      },
+    }),
+
   fn('search_knowledge',
-    '检索平台内置知识库：业务流程、角色权限、数据源配置、技术映射规则、任务调度、结果与质量、告警、审批、审计、Webhook 结果订阅（回调地址/签名/投递重试）、开放 API（凭据/签名/端点/在线调试）、企业 SSO 接入（OIDC/IdP/回调/角色映射）、AI 助手能力等。',
+    '检索平台内置知识库（支持按分类与数据源类型过滤，结果带命中标签与缓存标记）：业务流程、角色权限、数据源配置与样例字段、技术映射规则、任务调度、结果与质量、告警、审批、审计、血缘与影响分析、质量规则与阈值、Webhook 结果订阅、开放 API、企业 SSO 接入、AI 助手能力等。',
     {
       type: 'object',
       properties: {
         query: { type: 'string', description: '要查询的问题或关键词' },
+        category: { type: 'string', description: '知识分类过滤（选填）：流程/权限/数据源/映射/任务/结果质量/告警/审批/审计合规/AI/集成/治理' },
+        sourceType: { type: 'string', description: '数据源类型偏好（选填）：DB/API/FILE/SERVICE，命中时加权优先' },
         topK: { type: 'integer', description: '返回条数，默认 3，最大 5' },
       },
       required: ['query'],

@@ -4,8 +4,9 @@
 > 状态：**规划中（未开始实施）**；本文只定义目标模型、迁移路径、接口/前端改动与验收口径。
 > 方案基线：数据源改造采用「凭证 / 连接 / 采集参数 / 参数变量」四层拆分；需求多源与任务执行采用 **A 方案**（需求 1:N 绑定数据源，**1 个任务 = 1 个数据源绑定 = 1 次执行**）。
 > 关联蓝图能力 key：`source-type-registry`、`credential-vault`、`source-config-layers`、`param-variables`、`demand-multi-source`、`job-multi-source`；衔接 `sandbox-credential-vault`、`ai-external-connectors`。
-> 关联迁移：规划 `biz/V30__credential_vault_and_multi_source.sql`（尚未创建）。
-> 后续演进：迭代六~迭代十（蓝图 M6~M10）见《Phase2.7-未来演进规划-迭代六至迭代十.md》；本方案的类型注册表、凭证中心与每源一任务是 M6 消费/对账、M8 KMS 轮换与 M9 连接器插件/边缘探针的前置基座。迭代十一~迭代十三（容量与高性能，蓝图 M11~M13）见《Phase2.8-容量与高性能演进规划.md》，其中 M11 容量底座与 M12 湖仓/统一查询网关关联本方案的按源分表与水位。
+> 关联迁移：规划 `credential_vault_and_multi_source.sql`（尚未创建；原规划 `biz/V30`，V30 已用于迭代三对话治理，实际编号待迭代五落地时统一分配）。
+> 后续演进：迭代六~迭代十（蓝图 M6~M10）见《Phase2.7-未来演进规划-迭代六至迭代十.md》；本方案的类型注册表、凭证中心与每源一任务是 M6 消费/对账、M8 KMS 轮换与 M9 连接器插件/边缘探针的前置基座。迭代十一~迭代十三（容量与高性能，蓝图 M11~M13）见《Phase2.8-容量与高性能演进规划.md》，其中 M11 容量底座与 M12 湖仓/统一查询网关关联本方案的按源分表与水位。迭代三遗留项 L-04（FILE/API 样例 schema 稳定性与凭据安全表单）归入本迭代，见《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》。
+> 承诺层级与重基线（Phase2.11）：按《Phase2.11-迭代承诺与重基线方案.md》三层承诺制，本迭代 6 项能力（`source-type-registry` / `credential-vault` / `source-config-layers` / `param-variables` / `demand-multi-source` / `job-multi-source`）全部为已承诺 P0，无候选池项；L-04（FILE/API 样例 schema 稳定性与凭据安全表单）随本迭代 P0 一并交付，不额外占名额；凭证中心/四层拆分/多源任务为 M6 消费对账、M8 密钥轮换、M9 连接器插件与 M11 容量底座的先决基座，不得裁剪。
 
 ---
 
@@ -108,6 +109,7 @@ connection（conn_config，无凭证）
 - 开放 API 的 `api_credential` 是「调用方入站凭证」，与数据源「出站凭证」方向不同，**不复用**该表；独立 `credential` 表。
 - 加密复用 `CredentialCipher`；`MaskingService`、`OpenApiCredentialService` 无需修改。
 - 远期对接 `sandbox-credential-vault`：沙箱任务按 `credentialId` 签发短期只读凭据注入，凭证中心为平台统一出站凭证事实源；后续外部 MCP/连接器复用同一凭证中心。
+- 凭据安全表单（承接迭代三遗留 Phase2.10 L-04）：数据源/凭证页按 `credentialSchema` + `bindingSchema` 动态渲染；凭据仅由凭证中心/数据源页面录入，AI 对话与模型只见脱敏摘要、不接触明文；`get_source_schema` 的 FILE/API 样例 schema 推断纳入注册表能力声明并保证稳定性（失败可重试并返回明确原因）。
 
 ## 4. 数据源通用化（连接层 + 采集参数层）
 
@@ -237,7 +239,7 @@ connection（conn_config，无凭证）
 - `AgentToolService` 的 `get_source_schema / test_source / loadSourceSchema` 从「需求唯一源」改为按 `sourceKey` 或绑定列表查询；只返回凭证类型与脱敏摘要，绝不返回凭证字段；支持带绑定参数与变量试运行。
 - `AI_SCRIPT` 作为某个源绑定的适配器；沙箱结果包（Result Envelope）经 `IngestService` 入库时按 `demand_source` 对应结果表 `tableKey` 落表，`traceId + artifact.sha256` 幂等。
 
-## 7. 数据模型与迁移（规划 `V30`）
+## 7. 数据模型与迁移（规划，原 `V30`）
 
 | 变更 | 内容 |
 | --- | --- |
@@ -266,7 +268,7 @@ connection（conn_config，无凭证）
 | `CollectExecutor` / `JobRunService` | 执行上下文改读任务绑定 + 四层合并；多轮排空/水位/去重/质量/告警按源绑定执行；新增连接级分布式限流 |
 | `CollectExecutor.buildFetchConfig` | 改为调用 `SourceApi.resolveRuntimeConfig`；`SKIP_TRIGGER`/`applyWatermarks` 按绑定任务传递（单源任务天然隔离） |
 | 适配器 | `ApiSourceAdapter` / `DataServiceSourceAdapter` 经 `AuthInjector` 注入认证；`DbSourceAdapter` 字段归属调整保持 `username/password` 展开兼容；`FileSourceAdapter` rootPath 规范化与防路径穿越；`AiScriptSourceAdapter` 占位按 Phase2.5 §13.6 接沙箱 |
-| 迁移 | `V30__credential_vault_and_multi_source.sql`；`BootstrapRunner`/启动迁移辅助或管理脚本完成旧 `conn_config` 抽取与 `demand_source` 回填；权限点 `credential:view`/`credential:manage` |
+| 迁移 | 规划 `credential_vault_and_multi_source.sql`（原规划 `V30`，已被迭代三对话治理占用，实际编号待落地时分配）；`BootstrapRunner`/启动迁移辅助或管理脚本完成旧 `conn_config` 抽取与 `demand_source` 回填；权限点 `credential:view`/`credential:manage` |
 
 **前端**
 
@@ -280,7 +282,7 @@ connection（conn_config，无凭证）
 
 | 阶段 | 蓝图能力 key | 交付内容 | 验收要点 |
 | --- | --- | --- | --- |
-| P0 凭证与分层底座 | `source-type-registry`、`credential-vault`、`source-config-layers` | `credential` 表与模块、`credential_ref` 启用、四层合并解析、注册表 schema、旧数据迁移与双读兼容、凭证管理页、数据源表单凭证选择；修复 API 嵌套 `headers` 明文与数据服务无认证 | 同一凭证可被多个数据源引用；删除被引用凭证被拦截；更新凭证后无需改数据源即可生效；旧数据无需停机迁移即可运行；`headers` 敏感键落库为 `ENC(...)`；明文凭据不出现在接口/日志/审计 |
+| P0 凭证与分层底座 | `source-type-registry`、`credential-vault`、`source-config-layers` | `credential` 表与模块、`credential_ref` 启用、四层合并解析、注册表 schema、旧数据迁移与双读兼容、凭证管理页、数据源表单凭证选择；修复 API 嵌套 `headers` 明文与数据服务无认证；承接迭代三遗留 L-04（FILE/API 样例 schema 稳定性与凭据安全表单） | 同一凭证可被多个数据源引用；删除被引用凭证被拦截；更新凭证后无需改数据源即可生效；旧数据无需停机迁移即可运行；`headers` 敏感键落库为 `ENC(...)`；明文凭据不出现在接口/日志/审计；FILE/API 样例 schema 稳定可推断，凭据仅由安全表单录入且不经对话/模型 |
 | P1 参数变量与多源绑定 | `param-variables`、`demand-multi-source` | 参数变量定义与模板解析（SQL 参数化/HTTP 编码）、数据源默认参数、需求绑定多源与参数/变量编辑、按绑定试运行、状态派生与变更语义 | 同一 DB/API/SERVICE/FILE 连接可在不同需求填不同 sql/path/url/endpoint/params 正常采集；绑定参数不能覆盖连接/凭证键；必填变量缺失被拦截；注入字符不生效 |
 | P2 多源任务执行与治理 | `job-multi-source` | `collect_job` 绑定 `demand_source`、执行上下文改读绑定、结果表按源 `table_key`、`timeline` 冲突按源、告警/Webhook/审计带源标识、同源并发分布式限流、AI 工具按绑定查询 | 同一需求绑定 2+ 数据源后各自任务独立成功/失败/重试/水位/告警；结果按源分表且映射不串；同需求不同源任务不被误报冲突；同源并发受限流约束；单源失败不影响其他源；存量单源需求行为不回退 |
 

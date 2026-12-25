@@ -207,6 +207,15 @@ sdp:
     timeout-ms: ${SDP_AGENT_SERVICE_TIMEOUT_MS:120000}
     # SSE 流式对话超时（毫秒），需与 Nginx /api/ proxy_read_timeout（300s）对齐
     stream-timeout-ms: ${SDP_AGENT_STREAM_TIMEOUT_MS:300000}
+    # 迭代三 P2 收尾（ai-chat-governance）：对话 Token 配额开关、每用户每分钟对话限流、SSE 心跳间隔（毫秒）
+    chat-quota-enabled: ${SDP_AGENT_CHAT_QUOTA_ENABLED:true}
+    chat-rate-limit-per-minute: ${SDP_AGENT_CHAT_RATE_LIMIT:20}
+    chat-heartbeat-ms: ${SDP_AGENT_CHAT_HEARTBEAT_MS:15000}
+
+  # 迭代三 P2 收尾：AI 会话保留期清理（天数<=0 不清理；默认每天 03:30 执行）
+  agent:
+    chat-retention-days: ${SDP_AGENT_CHAT_RETENTION_DAYS:90}
+    chat-retention-cron: "${SDP_AGENT_CHAT_RETENTION_CRON:0 30 3 * * ?}"
 
   # 迭代二：Webhook 结果事件投递
   webhook:

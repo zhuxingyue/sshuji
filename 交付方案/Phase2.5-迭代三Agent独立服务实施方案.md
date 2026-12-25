@@ -2,7 +2,7 @@
 
 > 定位：迭代三（FR-05 AI 智能体）与迭代四（FR-12 自动化采集）的**服务化落地实施方案**。
 > 关系：在《Phase2-智能体编排方案.md》的应用设计基础上，明确"Agent 独立服务 + 受约束多 Agent + 自动化执行独立服务"的架构决策与分期落地路径；总体选型沿用 Phase1/Phase2，不推翻既有结论（DeepSeek Harness、Node 24 LTS、端口 3080、一套沙箱/审批/来源标签）。
-> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 18 个受控工具 + 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；**能力边界扩展（执行/检索/编码、浏览器驱动、平台 MCP 网关与第三方技能、外部数据连接）与沙箱结果受控落库（结果包 + 平台唯一入库入口）规划见 §13.6**；**数据源通用化（凭证/连接/采集参数/参数变量四层）与需求多源、任务多源（A 方案）已立项为迭代五（蓝图 M4.5），见 §13.7 与《Phase2.6-迭代五数据源通用化与多源任务实施方案》**；**迭代六~迭代十的未来演进规划（数据消费与运营闭环、采集规模化与运行可靠性、治理智能与合规深化、生态扩展与平台化、AI 治理与智能深化）见 §13.8 与《Phase2.7-未来演进规划-迭代六至迭代十》**；**非结构化数据采集专项（原件资产/解析流水线/结果建模/切片检索/自由文本治理，蓝图 M5.5 / 迭代六前置专项，排在 M6 之前）见 §13.8 与《Phase2.9-非结构化数据采集演进规划.md》**；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
+> 状态：P1 方案已定稿并落地（平台侧 `/api/v1/ai-tools/**` 含样例脱敏/映射草稿/配额、`V27`+`V28` 迁移、`agent-service` 含模型接缝与三级降级、审批中心支持 SCRIPT/MAPPING、golden set 离线回归 10/10 通过、站内 `/api/v1/agent/**` 受控代理）；**迭代三 P2「对话式 AI 工作台」已落地**（多角色技能 + SSE 流式 + 24 个受控工具（含审核上下文/版本对比/质量根因/规则阈值/治理合规只读工具）+ 高危确认卡片 + 会话持久化 `V29` + `/ai` 独立工作台与全局抽屉，详见 §12）；真实模型已接入并完成 P1 端到端联调。官方 Cordis 包锁版本替换、MQ 异步触发、对话配额/知识库增强与自动化采集独立服务见 §13；**能力边界扩展（执行/检索/编码、浏览器驱动、平台 MCP 网关与第三方技能、外部数据连接）与沙箱结果受控落库（结果包 + 平台唯一入库入口）规划见 §13.6**；**数据源通用化（凭证/连接/采集参数/参数变量四层）与需求多源、任务多源（A 方案）已立项为迭代五（蓝图 M4.5），见 §13.7 与《Phase2.6-迭代五数据源通用化与多源任务实施方案》**；**迭代六~迭代十的未来演进规划（数据消费与运营闭环、采集规模化与运行可靠性、治理智能与合规深化、生态扩展与平台化、AI 治理与智能深化）见 §13.8 与《Phase2.7-未来演进规划-迭代六至迭代十》**；**非结构化数据采集专项（原件资产/解析流水线/结果建模/切片检索/自由文本治理，蓝图 M5.5 / 迭代六前置专项，排在 M6 之前）见 §13.8 与《Phase2.9-非结构化数据采集演进规划.md》**；模型与 Token 单价、golden set 真实样本量等仍标【待确认】。
 
 ---
 
@@ -156,7 +156,7 @@ graph TB
 - Harness 接缝（`harness/plugin.mjs`）：调用 OpenAI 兼容 `/chat/completions`（DeepSeek 协议），模型地址/密钥/超时/重试数由环境变量注入；未配密钥时 `enabled=false`；待官方 Cordis 插件包版本锁定后仅替换 `invoke` 实现。
 - prompt/skill 版本化：`prompt_version` / `skill_version` 只存版本引用，内容由 Harness 侧管理，写入 `agent_trace`。
 - 灰度：按 `demand_id` 哈希分流（5% → 20% → 100%），回滚切换灰比例为 0。
-- 回归门禁：prompt/skill/模型变更必须跑 golden set 回归（`agent-service/test/golden-set.mjs` 离线 mock 平台 + mock 模型，已覆盖 DB/API 闭环、缺要素、H3 门禁、幂等、配额超限、JSON 重试、主备切换、模板降级 10 个用例），幻觉率/越权率/可执行率/P95 任一不达标禁止灰度和发布。
+- 回归门禁：prompt/skill/模型变更必须跑 golden set 回归（`agent-service/test/golden-set.mjs` 离线 mock 平台 + mock 模型，已覆盖 DB/API 闭环、缺要素、H3 门禁、幂等、配额超限、JSON 重试、主备切换、模板降级 10 个用例；`agent-service/test/chat-golden-set.mjs` 覆盖对话 10 个用例），并可通过 `npm run test:gate` 评测门禁（`test/gate.mjs`：各套件用例数下限 10、通过率 ≥95%，否则退出码 1）一次性校验，幻觉率/越权率/可执行率/P95 任一不达标禁止灰度和发布。
 
 ---
 
@@ -256,8 +256,8 @@ graph TB
 | `platform/deploy/` | `docker-compose.yml`（`agent-service` 环境变量、`SDP_AGENT_DAILY_TOKEN_LIMIT`、站内代理 `SDP_AGENT_SERVICE_ENABLED`/`AGENT_SERVICE_BASE_URL`/`SDP_AGENT_SERVICE_TIMEOUT_MS`）、`Dockerfile.agent`、`.env*.example` 模型/配额/代理变量、`release.sh` 纳管 Agent 镜像、`README.md` 同步 |
 | `sdp-back/.../db/migration/biz/V29__iteration4_agent_chat.sql` | 迭代三 P2 会话表 `agent_session`、消息表 `agent_message`（`meta_json` 聚合工具步骤/卡片/确认记录） |
 | `sdp-back/.../module/agent/`（P2 增量） | `AgentProxyController`/`AgentChatService`/`AgentSessionService`/`AgentContextService`（流式 `/api/v1/agent/chat`、会话 CRUD、`/confirm` 高危确认、HMAC-SHA256 签名用户上下文透传、SSE 透传聚合落库与审计） |
-| `sdp-back/.../module/agent/application/AgentToolService.java`（P2 增量） | 统一工具执行入口 `executeTool`：19 个工具、按真实用户权限断言、高危 `confirmedByUser=true` 二次校验、归属校验、样例脱敏与平台知识检索 |
-| `platform/agent-service/`（P2 增量） | `src/chatOrchestrator.mjs`（多轮流式 + 工具循环 + 确认事件）、`src/skills.mjs`（5 类角色技能 + 页面上下文 + 系统约束）、`src/tools/registry.mjs`（19 个工具与高危标记）、`src/harness/plugin.mjs#streamChat`（OpenAI 兼容流式 + tools 增量聚合）；`server.mjs` 增加 `/api/agent/chat`（SSE）与 `/api/agent/tool-execute` |
+| `sdp-back/.../module/agent/application/AgentToolService.java`（P2 增量） | 统一工具执行入口 `executeTool`：27 个工具（读取 19 / 普通动作 1 / 高危 7）、按真实用户权限断言、高危 `confirmedByUser=true` 二次校验、归属校验、样例脱敏（含 SERVICE 只读采样）、平台知识检索（分类过滤 + Redis 缓存）、可行性评估与语义查重、审核意见草稿、字段级根因线索、血缘影响分析、质量规则更新（审计 `rule_update`） |
+| `platform/agent-service/`（P2 增量） | `src/chatOrchestrator.mjs`（多轮流式 + 工具循环 + 确认事件）、`src/skills.mjs`（5 类角色技能 + 页面上下文 + 系统约束）、`src/tools/registry.mjs`（27 个工具与高危标记：读取 19 / 普通 1 / 高危 7）、`src/harness/plugin.mjs#streamChat`（OpenAI 兼容流式 + tools 增量聚合）；`server.mjs` 增加 `/api/agent/chat`（SSE）与 `/api/agent/tool-execute`；`test/chat-golden-set.mjs`（10 用例）与 `test/gate.mjs`（评测门禁） |
 | `sdp-front/src/`（P2 增量） | `views/ai/AiWorkbenchView.vue`（三栏工作台 `/ai`）、`components/ai/{AiChatPanel,AiCard,AiDrawer}.vue`、`stores/ai.ts`、`api/agent.ts`（SSE over fetch + 会话/确认 API）、`utils/{aiSkills,markdown}.ts`；`router/index.ts` 新增 `/ai` 菜单，`MainLayout.vue` 顶栏「AI 助手」全局抽屉，`DemandDetailView.vue` 改为打开全局抽屉并保留「AI 草稿」旧弹窗 |
 | `README.md` / `完整交付方案` / 未来蓝图 | 目录结构、迁移至 V29、迭代三配置、文档索引与蓝图能力项同步（含 P2 与演进规划） |
 
@@ -298,10 +298,10 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | 角色技能（`roleCode`） | 面向角色 | 已落地能力 |
 | --- | --- | --- |
 | `general` 通用助手 | 全部 | 查询需求/数据源/任务/结果/质量/告警/审批/审计，解释平台流程与权限 |
-| `submitter` 需求提交助手 | 需求提交者 | 需求可行性分析、规范描述与字段清单建议、按列表/关键词查重、需求进度与映射完整度追踪、平台知识问答；经高危确认卡片确认后可创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据/字段类型/重复与多结果表 `tableKey`，对话不支持附件；不编辑已有需求、不代审批） |
-| `executor` 采集执行助手 | 采集执行者（重点） | 端到端引导：定位需求 → 检索/创建数据源 → 测试连通性 → 读取脱敏样例字段 → 关联需求 → 补全技术映射 → 创建任务 → 触发执行 → 查看执行/结果/质量；5 个写操作均需确认卡片 |
-| `auditor` 审核助手 | 审核者 | 汇总 DEMAND/SCRIPT/MAPPING 待办、核验需求映射完整度、参考历史质量与审计给出审核建议（不代为审批） |
-| `governor` 数据治理助手 | 数据治理者 | 质量概览/失败批次分析、告警分布与待处理项、审计摘要与治理建议 |
+| `submitter` 需求提交助手 | 需求提交者 | 需求可行性评估与语义查重（`assess_demand_feasibility`：可行性结论/评分 0~100/阻塞项/注意事项/亮点/建议，bigram Dice + 字段重合度查重候选 Top5 与 `similarity%`/`reasons`，字段逐项规范校验与可直接作为 `create_demand` 参数的规范需求草稿）、规范描述与字段清单建议、按列表/关键词查重、需求进度与映射完整度追踪、平台知识问答；经高危确认卡片确认后可创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据/字段类型/重复与多结果表 `tableKey`，对话不支持附件；不编辑已有需求、不代审批） |
+| `executor` 采集执行助手 | 采集执行者（重点） | 端到端引导：定位需求 → 检索/创建数据源 → 测试连通性 → 读取脱敏样例字段（DB/API/FILE/SERVICE，SERVICE 只读采样结果表不触发采集）→ 关联需求 → 补全技术映射 → 创建任务 → 触发执行 → 查看执行/结果/质量；5 个写操作均需确认卡片 |
+| `auditor` 审核助手 | 审核者 | 汇总 DEMAND/SCRIPT/MAPPING 待办、待审对象上下文与风险点核验（`get_approval_detail` 输出风险点/建议/`opinionDraft` 审核意见草稿）、需求版本差异对比（`get_demand_version_diff`）、核验需求映射完整度、参考历史质量与审计输出风险提示与可复制审核意见草稿（卡片支持复制/回填审批弹窗，不代为审批） |
+| `governor` 数据治理助手 | 数据治理者 | 质量概览与失败批次根因分析（`quality_root_cause` 含 `fieldClues` 字段级线索）、质量规则与阈值建议（`quality_rule_advice`）、规则更新（`update_quality_rule`，高危确认后写入并审计 `rule_update`）、血缘影响分析（`get_lineage_impact`）、治理合规巡检（`governance_compliance_check`）、告警分布与待处理项、审计摘要与治理建议 |
 
 角色推断规则：前端 `inferRoleCode` 与 `agent-service/src/skills.mjs#normalizeRoleCode` 保持一致（管理员→general，执行者→executor，审核者→auditor，治理者→governor，提交者→submitter），用户可在工作台/抽屉切换技能；真实权限始终由平台工具层二次校验，不因切换技能放大。
 
@@ -333,7 +333,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | `/api/agent/chat` | POST | SSE 流式对话；请求含 `sessionId/message/roleCode/context/history/user/traceId`，回传 `meta/status/delta/tool/card/confirm/done/error` 事件；单轮最多 6 轮工具循环，历史最多 16 条，工具结果截断 12000 字符 |
 | `/api/agent/tool-execute` | POST | 单次工具执行；高危工具必须 `confirmedByUser=true`（否则 40301）；后端服务令牌 + 签名用户上下文原样传给平台 `/api/v1/ai-tools/**` |
 | `/api/agent/run`、`/api/agent/submit` | POST | P1 固定流水线与提交审批（保留兼容） |
-| `/health` | GET | 新增返回 `chatEnabled`、`toolCount`（当前 19） |
+| `/health` | GET | 新增返回 `chatEnabled`、`toolCount`（当前 27） |
 
 **SSE 事件**：
 
@@ -343,33 +343,37 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | `status` | 阶段提示（正在思考… / 正在调用工具：xxx…） |
 | `delta` | 助手文本增量 |
 | `tool` | 工具步骤 `{name,label,phase,ok,summary,elapsedMs,pendingConfirm}` |
-| `card` | 结构化摘要卡片（需求概览/需求列表/需求已创建/数据源列表/数据源/映射/任务/任务列表/执行/结果与执行摘要/质量/告警/待办审批） |
+| `card` | 结构化摘要卡片（需求概览/需求列表/需求已创建/数据源列表/数据源/映射/任务/任务列表/执行/结果与执行摘要/质量/告警/待办审批/版本对比/质量根因/规则阈值建议/规则已更新/合规检查/审批上下文/可行性评估/血缘影响/知识检索） |
 | `confirm` | 高危操作确认卡片 `{id,tool,label,args,summary,risk:"high"}` |
 | `done` | `status`（DONE/FAILED）、`model`、`tokens`、`traceId`、可选 `cancelled`/`finishReason` |
 | `error` | `{code,message}` 中文友好文案（模型鉴权失败、超时、配额/未配置等） |
 
-### 12.4 工具注册表（19 个）
+### 12.4 工具注册表（27 个）
 
 | 类别 | 工具 | 所需权限（工具层校验） |
 | --- | --- | --- |
-| 读取（12） | `get_demand_overview`、`list_demands` | `demand:view` |
-| | `get_source_schema`、`list_sources` | `source:view` |
+| 读取（19） | `get_demand_overview`、`list_demands`、`assess_demand_feasibility`（可行性评估与语义查重、规范需求草稿） | `demand:view` |
+| | `get_source_schema`（DB/API/FILE 样例，SERVICE 只读采样结果表）、`list_sources` | `source:view` |
 | | `list_jobs`、`list_job_executions` | `job:view` |
 | | `results_summary` | `result:view` |
-| | `list_pending_approvals` | `approval:view` |
+| | `list_pending_approvals`、`get_approval_detail`（DEMAND/SCRIPT/MAPPING 待审上下文、风险点与 `opinionDraft` 审核意见草稿） | `approval:view` |
+| | `get_demand_version_diff`（历史版本属性/字段差异与风险点） | `demand:view` |
 | | `quality_overview` | `quality:view` |
+| | `quality_root_cause`（失败批次根因分析，含 `fieldClues` 字段级线索）、`quality_rule_advice`（规则与阈值建议） | `quality:view` |
+| | `get_lineage_impact`（节点/边、受影响需求与启用任务、风险与建议） | `lineage:view` |
 | | `alert_overview` | `monitor:view` |
-| | `audit_summary` | `audit:view` |
-| | `search_knowledge` | 登录即可（内置平台知识库关键词/bigram 检索，topK≤5） |
+| | `audit_summary`、`governance_compliance_check`（治理合规巡检） | `audit:view` |
+| | `search_knowledge` | 登录即可（内置平台知识库 16 条，支持 `category`/`sourceType` 过滤、bigram/关键词检索、topK≤5、Redis 热点缓存 600s） |
 | 普通动作（1） | `test_source`（连通性测试，仅本人源或管理员） | `source:manage` |
-| **高危·需确认（6）** | `create_demand`（需求提交者创建采集需求，初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段合法性） | `demand:create` |
+| **高危·需确认（7）** | `create_demand`（需求提交者创建采集需求，初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段合法性） | `demand:create` |
 | | `create_source`（创建数据源） | `source:manage` |
 | | `bind_demand_source`（关联需求与数据源，需求进入「采集中」） | `source:manage` |
 | | `update_technical_mappings`（合并式补全技术映射，支持只传需改字段） | `demand:mapping_edit` |
 | | `create_job`（创建采集任务，默认停用，Quartz Cron） | `job:config` |
 | | `run_job`（手动触发执行，异步投递） | `job:run` |
+| | `update_quality_rule`（更新字段级质量规则：fieldName/ruleType/ruleExpr/action/weight/status，确认后写入并审计 `rule_update`） | `quality:manage` |
 
-- `get_source_schema` 读取数据源（凭据脱敏）并拉取样例字段：DB 走 `DbSourceAdapter.sample`（5s/最多 5 行），FILE/API 走 `SourceAdapter.fetch` 限量样例；样例值经 `MaskingService` 强制脱敏；SERVICE 暂不支持样例推断（返回 `UNSUPPORTED`），见 §13.4。
+- `get_source_schema` 读取数据源（凭据脱敏）并拉取样例字段：DB 走 `DbSourceAdapter.sample`（5s/最多 5 行），FILE/API 走 `SourceAdapter.fetch` 限量样例，SERVICE 通过 `DataServiceSourceAdapter.sampleResult` 只读采样采集服务结果表（不触发采集）；样例值经 `MaskingService` 强制脱敏；见 §13.4。
 - 所有工具结果统一经 `auditService.record("agent", "tool."+name, bizId, "traceId=... confirmed=...")` 记审计；工具层对需求/数据源/任务归属复用 `DemandAppService`/`SourceAppService`/`JobAppService` 的本人/管理员校验。
 
 ### 12.5 用户上下文、安全与高危门禁
@@ -393,32 +397,41 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 ### 12.7 配置与验证
 
 - 新增/使用配置：`AGENT_CHAT_TIMEOUT_MS`（agent-service 单次流式模型调用超时，默认 `120000`）、`AGENT_CHAT_MAX_ROUNDS`（单轮工具循环上限，默认 `6`）；平台侧 `sdp.agent-service.timeout-ms`（`SDP_AGENT_SERVICE_TIMEOUT_MS`，`/run`、`/submit`、`/confirm` 超时，默认 `120000`）与 `sdp.agent-service.stream-timeout-ms`（SSE 流超时，内置默认 `300000`）；其余沿用 §8。
-- 已验证（dev 环境）：`sdp-back` 打包重启且 `V29` 迁移生效；`agent-service` 重启后 `/health` 返回 `chatEnabled=true`、`toolCount=19`；Vite 代理 `/api/v1/agent/chat` 的 SSE 透传可收到 `meta→status→error/delta→tool→card→confirm→done`；会话创建/列表/详情/删除正常；`/api/v1/agent/confirm → /api/agent/tool-execute → /api/v1/ai-tools/execute` 整链路及签名用户上下文恢复通过；未确认高危工具返回 403、无服务令牌调用 ai-tools 返回 401；前端 `npm run build` 与 `vue-tsc --noEmit` 通过；真实模型（`deepseek-flash` / `deepseek-v4-pro`）已打通 P1 解析/脚本/映射端到端与 P2 模型连通性；`create_demand` 已实测：151 字段/缺 `authBasis`/重复字段/多表缺 `tableKey`/非法数据类型/非法用途与共享范围均拒绝，150 字段两结果表创建成功进入「待审核」并归属当前用户，未确认（含 agent-service 直调）返回 40301，模型对话会先查重再触发确认卡片且不执行，`/api/v1/agent/confirm` 确认链路创建成功并记审计 `tool.confirm` / `tool.create_demand`。
+- 已验证（dev 环境）：`sdp-back` 打包重启且 `V29` 迁移生效；`agent-service` 重启后 `/health` 返回 `chatEnabled=true`、`toolCount=27`；Vite 代理 `/api/v1/agent/chat` 的 SSE 透传可收到 `meta→status→error/delta→tool→card→confirm→done`；会话创建/列表/详情/删除正常；`/api/v1/agent/confirm → /api/agent/tool-execute → /api/v1/ai-tools/execute` 整链路及签名用户上下文恢复通过；未确认高危工具返回 403、无服务令牌调用 ai-tools 返回 401；前端 `npm run build` 与 `vue-tsc --noEmit` 通过；真实模型（`deepseek-flash` / `deepseek-v4-pro`）已打通 P1 解析/脚本/映射端到端与 P2 模型连通性；`create_demand` 已实测：151 字段/缺 `authBasis`/重复字段/多表缺 `tableKey`/非法数据类型/非法用途与共享范围均拒绝，150 字段两结果表创建成功进入「待审核」并归属当前用户，未确认（含 agent-service 直调）返回 40301，模型对话会先查重再触发确认卡片且不执行，`/api/v1/agent/confirm` 确认链路创建成功并记审计 `tool.confirm` / `tool.create_demand`。审核/治理只读工具（`get_approval_detail`/`get_demand_version_diff`/`quality_root_cause`/`quality_rule_advice`/`get_lineage_impact`/`governance_compliance_check`）已通过权限校验、对话工具循环、摘要与业务卡片（version_diff/quality_root/quality_rule_advice/compliance/lineage）验证，`assess_demand_feasibility`（feasibility 卡片）、`search_knowledge` 分类过滤与缓存（knowledge 卡片）、`get_lineage_impact` 输出已验证；`auditor`/`compliance` 角色只读调用正常，写入链路仍由人工在对应页面完成；`update_quality_rule` 已验证未确认（含 `confirmedByUser=false` 直调）返回 403/40301、确认后写入并审计 `rule_update`；审批弹窗「AI 审核建议」抽屉与意见草稿复制/回填、`quality_root_cause` 字段级线索、`get_source_schema` SERVICE 只读采样、评测门禁 `npm run test:gate`（P1 10/10 + 对话 10/10）均已验证通过。
 
 ---
 
 ## 13. 后续演进路线（P2 收尾 → 脚本开发、自动化执行、能力边界扩展与数据源通用化）
 
+> 归集说明：本节中尚未纳入具体迭代的遗留规划项已统一盘点并归集，见《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》（编号 L-01~L-13，归入 M4 / M4.5 / M5.5 / M7 / M8 / M10 及承载能力 key）；下列条目保留原描述，归入迭代与验收口径以 Phase2.10 为准；各归入项的承诺层级（已承诺 P0 / 候选池 / 触发式）与迭代容量红线见《Phase2.11-迭代承诺与重基线方案.md》。
+
 ### 13.1 对话式 AI 工作台收尾（优先）
 
 | 方向 | 现状缺口 | 演进内容 |
 | --- | --- | --- |
-| 配额与成本治理 | 对话链路尚未调用 `/api/v1/ai-tools/quota/consume`，`agent_message.tokens` 已记录但未纳入日配额与看板 | 每轮 chat 消费配额并写 `agent_trace`（stage=CHAT/TOOL），按用户/会话限流；Token 用量与降级看板；超限友好提示并保留人工流程 |
-| 会话治理 | 会话仅列表/详情/删除，无搜索、重命名、置顶、导出、保留期 | 会话重命名/置顶/搜索/导出；长会话摘要压缩（控制上下文成本）；消息与工具结果保留期与脱敏策略；清理任务 |
-| 流式稳定性 | SSE 断开仅提示错误，无重连/续传；Nginx 120s 读超时与长工具链存在冲突 | 心跳注释帧、断线重试与幂等恢复、前端错误重试；将 `stream-timeout-ms` 与 Nginx/网关超时纳入配置模板并对齐 |
-| 评测与灰度 | golden set 覆盖 P1 流水线 10 用例，未覆盖对话工具选择/越权/确认 | 扩充对话评测（是否调用正确工具、未确认不执行、越权拦截、幻觉率、P95 延迟）；prompt/skill 版本化（`AGENT_PROMPT_VERSION`/`AGENT_SKILL_VERSION`）与按角色/用户灰度；模型不支持 tools 时的 JSON 计划模式兜底 |
+| 配额与成本治理 | ~~对话链路尚未调用 `/api/v1/ai-tools/quota/consume`~~（已完成） | 每轮 chat 消费配额并写 `agent_trace`（stage=CHAT/TOOL），按用户/会话限流；Token 用量与降级看板；超限友好提示并保留人工流程；管理端按用户/需求/部门查看 Token 用量明细与成本分摊（归入迭代十 M10 `ai-governance-console`，L-09） |
+| 会话治理 | ~~会话仅列表/详情/删除，无搜索、重命名、置顶、导出、保留期~~（已完成） | 会话重命名/置顶/搜索/导出；长会话摘要压缩（控制上下文成本）；消息与工具结果保留期与脱敏策略；清理任务 |
+| 流式稳定性 | ~~SSE 断开仅提示错误，无重连/续传~~（已完成） | 心跳注释帧、断线重试与幂等恢复、前端错误重试；将 `stream-timeout-ms` 与 Nginx/网关超时纳入配置模板并对齐 |
+| 评测与灰度 | ~~golden set 覆盖 P1 流水线 10 用例，未覆盖对话工具选择/越权/确认~~（已完成：对话 golden set 10 用例 + 评测门禁 `npm run test:gate`，可继续扩充样本） | 扩容每类 `source_type` ≥20 样本；脚本语法正确率 ≥95% / 映射准确率 ≥90% 门禁并阻断灰度（归入迭代四 M4 `ai-eval-scale`，L-03） |
+
+**落地状态（已完成，对应迁移 `biz/V30`）：**
+
+- **配额与成本治理**：平台代理 `AgentChatService` 每轮对话预检 `quota/consume`（tokens=0，超限返回友好提示并保留人工流程），流式结束按实际 tokens 消费并回填 `done.quota`，scope=`chat:<userId>`；每轮写 `agent_trace`（`stage=CHAT` 汇总 / `stage=TOOL` 逐工具，含版本与模型）；按用户每分钟固定窗口限流（`SDP_AGENT_CHAT_RATE_LIMIT`，默认 20，Redis 不可用时降级本地计数）；前端工作台展示今日 Token 用量、配额进度与近 7 日用量（`GET /api/v1/agent/usage`）。
+- **会话治理**：`agent_session` 增加 `pinned/summary/summary_upto_id`（V30）；支持搜索（标题+消息内容）、重命名、置顶、导出 Markdown；长会话较早轮次自动摘要并随请求下发注入；`AgentChatRetentionJob` 按 `SDP_AGENT_CHAT_RETENTION_CRON`/`DAYS`（默认 90 天）清理过期会话与消息。
+- **流式稳定性**：`agent-service` 与平台代理均支持 SSE 心跳注释帧（`: ping`，agent 侧 `AGENT_CHAT_HEARTBEAT_MS` 默认 15000，≤1000 禁用）；前端失败/停止消息支持「重试 / 重新生成」；`SDP_AGENT_STREAM_TIMEOUT_MS` 与 Nginx 300s 对齐并写入配置模板。
+- **评测与灰度**：新增 `test/chat-golden-set.mjs`（10 用例：工具选择、未确认不执行、越权拦截、版本灰度、JSON 计划模式兜底、审核/治理新工具、审批意见草稿/可行性评估/血缘影响卡片、知识检索与质量规则高危确认、摘要注入、SSE 心跳）与 `test/gate.mjs` 评测门禁（`npm run test:gate`，解析各套件通过率，用例数 <10 或通过率 <95% 退出码 1，支持 `AGENT_GATE_MIN_PASS_RATE` / `AGENT_GATE_MIN_CASES` 覆盖）；`versions.mjs` 实现提示词/技能版本按用户名单 → 角色名单 → 百分比稳定分桶灰度，生效版本随 `meta` 返回并写入 `agent_trace` 与 `/health`；模型/网关不支持 `tools` 时自动切 JSON 计划模式兜底（`AGENT_PLAN_FALLBACK_ENABLED`）。
 
 ### 13.2 角色能力深化
 
-- **需求提交者**：已支持经高危确认卡片直接创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段类型/重复/多结果表 `tableKey`，对话不支持附件；无编辑已有需求/代审批工具）；后续可增加规范需求草稿生成（需求名称/说明/结果表/字段清单与类型/优先级/授权依据/用途与出境声明）并逐项确认后回填需求登记页的可选入口；基于字段/数据源/结果表元数据的语义查重与已有结果推荐；结合数据源能力、授权与合规约束输出「可行/有条件可行/不可行」可行性结论；附件解析（PRD/截图/清单）。
-- **采集执行者**：数据源配置草稿与**凭据安全表单**（凭据不经对话与模型）；技术映射建议表批量确认；失败批次根因分析与重试建议；Cron/DAG 依赖与并发建议；将 P1 脚本草稿能力并入工作台「快捷技能」。
-- **审核者**：需求版本对比、字段/用途/出境/分级变更风险清单、参照历史质量与审计的风险摘要、审核意见草稿（仍由审核者在审批中心人工决策）。
-- **数据治理者**：质量失败批次下钻与根因分析（字段级/规则级）、告警趋势与关联批次/任务分析、规则/静默窗口建议草稿（确认后创建）、血缘影响面解读。
+- **需求提交者**：已支持经高危确认卡片直接创建采集需求（初始「待审核」、归属当前用户、字段上限 150，校验授权依据与字段类型/重复/多结果表 `tableKey`，对话不支持附件；无编辑已有需求/代审批工具）；已支持 `assess_demand_feasibility` 可行性评估与语义查重（可行性结论/评分 0~100/阻塞项/注意事项/亮点/建议，bigram Dice + 字段重合度查重候选 Top5 与 `similarity%`/`reasons`，字段逐项规范校验与可直接作为 `create_demand` 参数的规范需求草稿）；后续可增加需求附件解析（PRD/截图/清单）与草稿一键回填需求登记页（已归入迭代四 M4 `ai-requirement-intake`，L-01）。
+- **采集执行者**：已支持 `get_source_schema` 对 SERVICE 只读采样结果表（不触发采集）推断字段；后续可增加数据源配置草稿与**凭据安全表单**（凭据不经对话与模型，FILE/API 样例 schema 稳定性）、技术映射建议表批量确认、失败批次根因分析与重试建议、Cron/DAG 依赖与并发建议、将 P1 脚本草稿能力并入工作台「快捷技能」（上述延伸项已归入迭代四 M4 `ai-capability-hub`/`ai-script-studio` 等扩展 L-13；凭据安全表单与 FILE/API 样例稳定性归入迭代五 M4.5 L-04）。
+- **审核者**：已支持 `get_approval_detail`（DEMAND/SCRIPT/MAPPING 待审上下文、风险点与 `opinionDraft` 审核意见草稿）、`get_demand_version_diff`（历史版本属性/字段差异、授权/用途/共享/出境/优先级变更风险提示）、审批弹窗「AI 审核建议」抽屉与卡片一键复制/回填审批意见（仍由审核者在审批中心人工决策）；后续可增加批量审核视图与需求版本关系图（已归入迭代四 M4 `ai-batch-review`，L-02）。
+- **数据治理者**：已支持 `quality_root_cause`（失败批次 rule_detail/执行错误/规则/告警聚合根因分析 + `fieldClues` 字段级线索）、`quality_rule_advice`（近 N 批统计与规则/阈值建议）、`update_quality_rule`（高危确认后更新字段级规则并审计 `rule_update`）、`get_lineage_impact`（血缘影响分析）、`governance_compliance_check`（出境评估/对外共享/授权依据/停用规则/未关闭高等级告警/高危 AI 操作巡检）；后续可增加异常行字段级下钻与治理规则批量应用（已归入迭代八 M8 `quality-rule-dsl` + `lineage`，L-05）。
 
 ### 13.3 知识库与多 Agent 深化
 
-- `search_knowledge` 目前为 `AgentToolService` 内置静态知识条目 + bigram/关键词打分；下一步将 PRD、交付方案、操作手册、历史案例与 schema 纳入知识库，升级为「关键词 + 向量」混合检索（可按 `source_type` 精确匹配优先、Redis 热点缓存），并在回答中给出文档来源。
-- 按 `source_type`（DB/API/FILE/SERVICE）路由专精 Agent 技能；多轮对话的会话摘要/用户长期偏好记忆（显式开启并可控）；由 MQ `demand.effective` 等事件异步触发 Agent，失败不阻塞主链路。
+- `search_knowledge` 目前为 `AgentToolService` 内置静态知识条目（16 条）+ bigram/关键词打分，已支持按分类 `category` 与 `sourceType` 过滤、命中词 `matched`、Redis 热点缓存（`sdp:agent:kb:v2:*`，TTL 600s）；下一步将 PRD、交付方案、操作手册、历史案例与 schema 纳入知识库，升级为「关键词 + 向量」混合检索（可按 `source_type` 精确匹配优先）并建设知识库管理界面，在回答中给出文档来源（已归入迭代十 M10 `ai-knowledge-hub`，L-06）。
+- 按 `source_type`（DB/API/FILE/SERVICE）路由专精 Agent 技能（归入迭代十 M10 `ai-governance-console`，L-07）；多轮对话的会话摘要/用户长期偏好记忆（显式开启并可控）（归入迭代十 M10 `ai-governance-console`，L-10）；由 MQ `demand.effective` 等事件异步触发 Agent，失败不阻塞主链路（归入迭代七 M7 `trigger-center`，L-08）。
 
 ### 13.4 数据源模块配套改造与 AI 联动
 
@@ -426,7 +439,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 
 1. **先解耦**：引入统一「数据源类型注册表」（类型、配置 JSON Schema、能力声明、示例），驱动后端校验、前端动态表单、AI 提示与样例能力；将 `GovernanceService`/`DashboardController` 直读 `SourceMapper`、`AgentToolService` 依赖具体类 `DbSourceAdapter` 收敛到 `SourceApi`（补充 `brief/sampleFields` 等）。
 2. **配置单一事实源**：明确 `data_source.conn_config` 与 `collect_demand.source_config` 覆盖关系（建议数据源唯一配置源，需求覆盖显式可见/可清理），避免数据源页改配置不生效与 AI 读取不一致。
-3. **AI 能力对齐**：`get_source_schema` 全类型样例/字段推断（含 SERVICE）、凭据独立表单/托管（`credential_ref`）、健康巡检结果供 AI 可行性/执行建议引用；凭据模型变更需同步 `MaskingService`、`OpenApiCredentialService`。
+3. **AI 能力对齐**：`get_source_schema` 已支持 DB/API/FILE 样例与 SERVICE 只读采样结果表（不触发采集）推断字段，后续对齐注册表能力声明、凭据独立表单/托管（`credential_ref`）、健康巡检结果供 AI 可行性/执行建议引用；凭据模型变更需同步 `MaskingService`、`OpenApiCredentialService`（凭据安全表单与 FILE/API 样例 schema 稳定性归入迭代五 M4.5，L-04）。
 4. **再动执行契约**：适配器分页/游标/异步、异常分类、限流重试内置等 L3 改造需连同 `CollectExecutor`、水位/去重/质量、AI 草稿校验与 golden set 一并回归。
 
 > 本项规划已于迭代五（蓝图 M4.5）细化为《Phase2.6-迭代五数据源通用化与多源任务实施方案.md》：数据源按「凭证 / 连接 / 采集参数 / 参数变量」四层拆分，需求 1:N 绑定数据源、每源一任务（A 方案），详见 §13.7。
@@ -441,7 +454,7 @@ P1 的 `/api/v1/agent/run` 是固定流水线，强依赖需求已关联数据�
 | M4 沙箱试运行与自修复 | `ai-script-debug-loop`、`ai-script-sandbox` | 生成脚本以只读样例/模拟数据在沙箱 dry-run，错误定位与字段差异回传模型在限定轮次内自修复（每轮可追溯、可回退上一版本），产物隔离不写生产表；`custom_script` 草稿经检查与试运行后进入 `SCRIPT` 审批，`AI_SCRIPT` 从占位改为审批后沙箱真实执行，`exec_type=ai_generated` 与人工脚本共用调度/入库/质量/审计，版本哈希与来源可追溯。 |
 | M4 安全沙箱与独立服务 | `sandbox-runtime`、`sandbox-network`、`sandbox-dependency-policy`、`sandbox-credential-vault`、`sandbox-service` | 拆为独立服务（Python3/Node 双运行时、CPU/内存/时长/磁盘限额、出网白名单/NetworkPolicy、产物回收、异步任务/状态回调/幂等重试、演练与生产隔离）；镜像预置并锁定依赖白名单，危险 API/内网访问静态扫描 + 运行时拦截；按任务/数据源签发短期凭据只读注入，脚本/模型/日志不接触明文，结束即回收；与 `sdp-back`/`agent-service` 独立部署扩容（接入层多副本 + 按运行时/能力分池的 Worker 池，支持多实例集群、租约重派与滚动升级，详见 §13.6.5），挂掉不影响主链路 |
 | M4 自动化执行编排 | `automation-orchestration`、`ai-automation-copilot`、`automation-self-healing` | 将脚本/配置/API 采集统一为可审批发布的 Pipeline：Cron、需求生效事件、上游 DAG 完成、手动试运行触发，贯通参数与水位、失败重试/并发错峰，支持启停/灰度/版本回滚；对话生成任务、DAG、Cron、重试/告警策略草稿并做映射完整性、水位、频率、审批/合规冲突预检，发布/启停走高危确认卡片与审批；失败/异常时基于执行日志、批次轨迹与水位给出根因、重试/调参/修复草稿，变更必须重新试运行与审批并由人工确认。 |
-| FUTURE 端到端自主流水线 | `ai-autonomous-pipeline` | M4 稳定后推进：AI 在审批与沙箱红线内自动串联需求解析→数据源/映射→脚本/配置生成→测试→提交审批→发布监控→复盘，按 `source_type` 路由专精 Agent 与 RAG 知识增强，支持失败降级/回滚与人工接管；全流程可审计、可中断、可回滚，审批与沙箱红线不放宽。 |
+| FUTURE 端到端自主流水线 | `ai-autonomous-pipeline` | M4 稳定后推进：AI 在审批与沙箱红线内自动串联需求解析→数据源/映射→脚本/配置生成→测试→提交审批→发布监控→复盘，按 `source_type` 路由专精 Agent 与 RAG 知识增强，支持失败降级/回滚与人工接管；全流程可审计、可中断、可回滚，审批与沙箱红线不放宽（专精路由与知识库能力分别在 M10 `ai-governance-console` 与 `ai-knowledge-hub` 先行落地，L-07/L-06）。 |
 
 - 数据采集自动化任务可由 Agent 生成配置建议/脚本/任务草稿，但**执行必须经过审批与沙箱**；P1 的「AI 草稿 → 人工确认提交审批」与 P2 工作台快捷技能在 M4 贯通。
 

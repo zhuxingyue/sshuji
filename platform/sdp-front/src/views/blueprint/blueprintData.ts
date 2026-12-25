@@ -11,8 +11,8 @@
  * 开放 API 签名限流与文档调试台、结果 Webhook 推送、告警静默窗口、脱敏规则按角色生效、
  * 字段分类分级与用途/出境/Robots 限制已落地；SSO、可观测底座与开放 API 多语言 SDK 仍在演进。
  * 迭代三 AI 校准：agent-service 独立服务 + 受约束多 Agent 流水线（P1）与对话式 AI 工作台（P2：/ai、
- * 全局抽屉、SSE 流式、5 类角色技能、19 个受控工具、高危双层确认、V29 会话持久化、用户上下文签名透传）
- * 已落地；采集执行闭环、角色能力深化、对话配额/会话治理、RAG 与评测、AI 脚本沙箱与自动化采集独立服务仍在演进。
+ * 全局抽屉、SSE 流式、5 类角色技能、27 个受控工具、高危双层确认、V29 会话持久化、用户上下文签名透传）
+ * 已落地；可行性评估/审批意见回填/血缘影响/质量规则更新/知识分类缓存/评测门禁已补齐，采集执行闭环、角色能力深化、对话配额/会话治理、RAG 与评测、AI 脚本沙箱与自动化采集独立服务仍在演进。
  * AI 脚本与自动化执行规划：围绕「AI 脚本开发工作台 → 静态检查与样例测试 → 沙箱试运行与自修复 →
  * 审批与版本治理 → 自动化编排与运行自愈」补齐 M4 演进能力；最终在远期演进形成受审批/沙箱约束的端到端自动采集流水线。
  * 能力边界扩展规划（Phase2.5 §13.6）：agent-service 固定为 AI 编排与交互入口，执行/检索/编码能力经平台
@@ -37,10 +37,35 @@
  * 非结构化数据采集演进规划（Phase2.9，蓝图 M5.5 / 迭代六前置专项，提前至 M6 数据消费与运营闭环之前）：原件资产与对象存储、非结构化采集适配器与连接器、
  * 解析编排与结果包（OCR/PDF/表格/ASR/网页正文经 Result Envelope 与 IngestService 入库）、结果建模与引用、
  * 解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；分 P0~P3 四期，承接 M4/M4.5/M6/M8/M9/M10/M12。
+ * 迭代三遗留 AI 规划项整理（Phase2.10，M3 遗留项归入后续迭代）：归入 M4：需求附件解析与草稿回填（ai-requirement-intake）、
+ * 批量审核视图与需求版本关系图（ai-batch-review）、评测样本扩容与准确率门禁（ai-eval-scale）、执行者能力延伸（ai-capability-hub/ai-script-studio 等扩展）
+ * 与 Harness 接缝工程项；归入 M4.5：FILE/API 样例 schema 稳定性与凭据安全表单；协同 M5.5：需求附件深度解析与切片检索；
+ * 归入 M7：MQ 事件异步触发 Agent 流水线（trigger-center）；归入 M8：异常行字段级下钻与治理规则批量应用（quality-rule-dsl）；
+ * 归入 M10：知识库管理与混合检索（ai-knowledge-hub）、按 source_type 专精路由、Token 用量明细与成本分摊、对话治理深化；
+ * 已在 M4 规划内的沙箱与 AI 脚本自动执行不重复立项。
+ * 迭代承诺与重基线（Phase2.11）：蓝图定位为「能力地图 + 三层承诺制」（commit 已承诺 P0 / candidate 候选池 / frozen 触发式）；
+ * M2/M3 收口（遗留分别进候选池与 Phase2.10 承载）；M4 拆 M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 +
+ * AI_SCRIPT 审批后受控落库 + L-03 评测准确率门禁）与 M4.2 候选池；M5.5 P0 最小集 4 项与 M6 并行、不阻塞 M6；M9 改为条件启动；
+ * M11~M13 与 FUTURE 改为业务量阈值触发（M11 先做 M11.1 最小底座）；承诺分层统一在文件末尾 COMMITMENT 区块赋值，
+ * 度量看「承诺交付率 / 溢出率」。
  */
 
 export type CapStatus = 'done' | 'doing' | 'planned'
 export type StageStatus = 'done' | 'doing' | 'planned'
+
+/**
+ * 迭代承诺层级（Phase2.11 三层承诺制）：
+ * - commit    已承诺：当前/顺序承诺迭代的 P0 准出项，迭代内冻结，准出必须通过
+ * - candidate 候选池：蓝图可见但不计准出，按容量排队（未列入 commit/frozen 的规划能力默认）
+ * - frozen    触发式：附业务量/事件触发器，不按周计划推进，触发后才排期
+ */
+export type Commitment = 'commit' | 'candidate' | 'frozen'
+
+export const COMMITMENT_META: Record<Commitment, { label: string; tone: string; hint: string }> = {
+  commit: { label: '已承诺', tone: 'blue', hint: '本迭代 P0 准出项，迭代内冻结，准出必须通过' },
+  candidate: { label: '候选池', tone: 'slate', hint: '蓝图可见但不计准出，按容量排队，溢出项回登记' },
+  frozen: { label: '触发式', tone: 'amber', hint: '附业务量/事件触发器，不按周计划推进，触发后才排期' }
+}
 
 export interface ModuleInfo {
   key: string
@@ -75,6 +100,10 @@ export interface Capability {
   api?: string
   deps?: string[]
   acceptance?: string
+  /** 迭代承诺层级（Phase2.11 三层承诺制，由文件末尾 COMMITMENT 区块统一赋值） */
+  commitment?: Commitment
+  /** 触发式能力的业务量/事件触发器（commitment === 'frozen' 时必填） */
+  trigger?: string
 }
 
 export const STATUS_META: Record<CapStatus, { label: string; tone: string }> = {
@@ -121,18 +150,18 @@ export const STAGES: StageInfo[] = [
     name: 'M2 可观测与质量',
     iteration: '迭代二',
     weeks: '4-6 周',
-    status: 'doing',
-    goal: '质量治理、运行看板、开放 API 与数据权限下沉',
-    criteria: ['可观测项齐备', '接口测试全量通过', '质量评分可复算']
+    status: 'done',
+    goal: '质量治理、运行看板、开放 API 与数据权限下沉；按 Phase2.11 收口：SSO 的 SAML 适配、外部指标/日志聚合接入、开放 API 多语言 SDK 降级为候选池（P1），不再阻塞 M2 收口',
+    criteria: ['[P0] 可观测项齐备', '[P0] 接口测试全量通过', '[P0] 质量评分可复算', '[P1 候选池] SAML 适配 / 外部指标日志接入 / 开放 API 多语言 SDK（已登记候选池，不阻塞收口）']
   },
   {
     key: 'M3',
     name: 'M3 AI 与沙箱底座',
     iteration: '迭代三',
     weeks: '4-6 周',
-    status: 'doing',
-    goal: '独立 agent-service 与受约束多 Agent 已落地；P1 脚本/映射草稿 + P2 对话式 AI 工作台（/ai、SSE、19 工具、高危确认），沙箱底座与 AI 脚本执行待 P3',
-    criteria: ['golden set 回归通过', 'AI 工作台采集闭环与高危确认可用', 'AI 不可用不影响主链路']
+    status: 'done',
+    goal: '独立 agent-service 与受约束多 Agent 已落地；P1 脚本/映射草稿 + P2 对话式 AI 工作台（/ai、SSE、27 个受控工具〔读取 19 / 普通动作 1 / 高危 7〕、高危确认）与对话治理收尾（配额/限流/会话治理/SSE 心跳/版本灰度/JSON 计划兜底）已完成；可行性评估/审批意见回填/血缘影响/质量规则更新/知识分类缓存/评测门禁已补齐，沙箱底座与 AI 脚本执行待 P3；剩余规划项已按《Phase2.10》归入后续迭代（M4/M4.5/M7/M8/M10，L-01~L-13）；按 Phase2.11 收口：遗留项按三层承诺制（已承诺/候选池/触发式）归入后续迭代，不再阻塞 M3 收口',
+    criteria: ['[P0] golden set 评测门禁通过（P1 10 用例 + 对话 10 用例，通过率 ≥95%）', '[P0] AI 工作台采集闭环与高危确认可用', '[P0] 对话用量可控可审计且会话可治理', '[P0] AI 不可用不影响主链路', '[P0] 遗留规划项均已归入后续迭代并标注承载能力（Phase2.10）与承诺层级（Phase2.11）']
   },
   {
     key: 'M4',
@@ -140,8 +169,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代四',
     weeks: '6-8 周',
     status: 'planned',
-    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库',
-    criteria: ['AU-01~09 全通过', 'AI 脚本经试运行、审批后在沙箱自动执行', '自动化编排发布/启停/回滚可审计', '沙箱隔离验收通过', '扩展能力经平台动态工具目录接入，沙箱/AI 产出仅经受控入库入口落表', '沙箱多实例水平扩展与节点宕机任务恢复验收通过']
+    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库；承接迭代三遗留（Phase2.10）：需求附件解析与表单回填、批量审核与需求版本关系图、评测样本扩容与准确率门禁、执行者能力延伸与 Harness 接缝；按 Phase2.11 拆两段：M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 + AI_SCRIPT 审批后执行与受控落库 + L-03 评测准确率门禁），M4.2 余项（多实例/分布式队列/浏览器/MCP/外部连接器/编排自愈/L-01/L-02）为候选池',
+    criteria: ['[P0] AU-01~09 全通过', '[P0] AI 脚本经试运行、审批后在沙箱自动执行', '[P0] 沙箱隔离验收通过（双运行时、网络白名单、依赖准入、凭据短期注入）', '[P0] 沙箱/AI 产出仅经受控入库入口落表', '[P0] 每类 source_type ≥20 样本，脚本语法正确率 ≥95% 与映射准确率 ≥90% 门禁生效并阻断不达标灰度', '[P1 候选池 M4.2] 自动化编排发布/启停/回滚可审计', '[P1 候选池 M4.2] 扩展能力经平台动态工具目录接入', '[P1 候选池 M4.2] 沙箱多实例水平扩展与节点宕机任务恢复验收通过', '[P1 候选池 M4.2] 需求附件解析仅产草稿并可回填表单，批量审核不代审批']
   },
   {
     key: 'M4.5',
@@ -149,8 +178,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代五',
     weeks: '3-4 周',
     status: 'planned',
-    goal: '数据源拆为凭证/连接/采集参数/参数变量四层（凭证独立维护与引用、同一连接按需求关联改参数复用）；需求可关联多个数据源并按 A 方案「每源一任务」执行，结果按源分表、治理按源独立',
-    criteria: ['同一凭证/连接可被多个数据源与需求复用，关联时改采集参数即可采集，无需新建数据源', '凭证明文不落库不进日志，API 嵌套 headers 与数据服务认证统一由凭证中心注入', '需求多源绑定后各源任务独立成功/失败/水位/告警，结果按源分表且映射不串', '存量单源需求与旧配置双读兼容不回退']
+    goal: '数据源拆为凭证/连接/采集参数/参数变量四层（凭证独立维护与引用、同一连接按需求关联改参数复用）；需求可关联多个数据源并按 A 方案「每源一任务」执行，结果按源分表、治理按源独立；承接迭代三遗留（Phase2.10 L-04）：FILE/API 样例 schema 稳定性与凭据安全表单（凭据不经对话/模型）；按 Phase2.11 保持 6 项整体已承诺（凭据安全表单 P0，FILE/API 样例稳定性 P1 候选）',
+    criteria: ['[P0] 同一凭证/连接可被多个数据源与需求复用，关联时改采集参数即可采集，无需新建数据源', '[P0] 凭证明文不落库不进日志，API 嵌套 headers 与数据服务认证统一由凭证中心注入', '[P0] 需求多源绑定后各源任务独立成功/失败/水位/告警，结果按源分表且映射不串', '[P0] 存量单源需求与旧配置双读兼容不回退', '[P1 候选] FILE/API 样例 schema 稳定可推断，凭据仅由数据源/凭证中心安全表单录入，对话与模型只见脱敏摘要']
   },
   {
     key: 'M5',
@@ -167,8 +196,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代六前置专项',
     weeks: '8-10 周（分四期）',
     status: 'planned',
-    goal: '提前至数据消费与运营闭环（M6）之前立项：在既有需求/数据源/映射/结果表/权限审计主链路上补齐「原件层 + 解析层 + 结果层 + 检索层」：原件资产与对象存储、非结构化来源适配器与连接器、解析编排与结果包（OCR/PDF/表格/ASR/网页正文）、结果建模与引用、解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；P0 元数据台账与 P1 解析型结构化行先行，P2/P3 随 M8/M10/M12 增强',
-    criteria: ['文档台账元数据行（原件引用型）可采集入库且原件授权访问', '解析型采集经结果包与唯一受控入库入口落表，长任务可重试/取消/幂等', '同文档重解析不重复入库且版本可追溯，原文不落结果表', '解析质量可统计、低置信度可隔离与人工校对', '语义检索可追溯到原文定位且越权 0 放行', '自由文本敏感识别与保留期/合规删除可审计']
+    goal: '提前至数据消费与运营闭环（M6）之前立项：在既有需求/数据源/映射/结果表/权限审计主链路上补齐「原件层 + 解析层 + 结果层 + 检索层」：原件资产与对象存储、非结构化来源适配器与连接器、解析编排与结果包（OCR/PDF/表格/ASR/网页正文）、结果建模与引用、解析质量与人工校对、切片与语义检索、自由文本敏感发现与原件生命周期；P0 元数据台账与 P1 解析型结构化行先行，P2/P3 随 M8/M10/M12 增强；协同承接迭代三遗留：需求附件深度解析（Phase2.10 L-01）与平台知识库切片检索（Phase2.10 L-06）；按 Phase2.11 重基线：P0 最小集 4 项（原件台账/解析结果包/结果引用建模/人工校对）与 M6 并行、不阻塞 M6；连接器/切片检索/自由文本敏感与生命周期入候选池并入 M8/M10/M12',
+    criteria: ['[P0] 文档台账元数据行（原件引用型）可采集入库且原件授权访问', '[P0] 解析型采集经结果包与唯一受控入库入口落表，长任务可重试/取消/幂等', '[P0] 同文档重解析不重复入库且版本可追溯，原文不落结果表', '[P0] 解析质量可统计、低置信度可隔离与人工校对', '[P1 候选池] 语义检索可追溯到原文定位且越权 0 放行', '[P1 候选池] 自由文本敏感识别与保留期/合规删除可审计', '[P1 候选池] 需求附件与平台知识库可复用解析/切片产物（协同 L-01/L-06）']
   },
   {
     key: 'M6',
@@ -176,8 +205,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代六',
     weeks: '4-6 周',
     status: 'planned',
-    goal: '把采集结果从“可查可导出”升级为可发布、可订阅、可对账、可度量的数据产品：数据服务与订阅授权、结果 Sink 反向同步、语义层与自然语言查询、跨源对账、消费价值度量',
-    criteria: ['结果表可发布为受控服务并按订阅/配额/脱敏授权', 'Sink 投递幂等可补偿且不影响入库主链路', '自然语言查询只读、越权与注入 100% 拦截', '对账差异可定位到主键并联动告警']
+    goal: '把采集结果从“可查可导出”升级为可发布、可订阅、可对账、可度量的数据产品：数据服务与订阅授权、结果 Sink 反向同步、语义层与自然语言查询、跨源对账、消费价值度量；按 Phase2.11：P0 承诺为数据服务发布、订阅授权、结果 Sink、跨源对账；语义层/NL2SQL/消费度量入候选池（触发器：出现真实消费方）',
+    criteria: ['[P0] 结果表可发布为受控服务并按订阅/配额/脱敏授权', '[P0] Sink 投递幂等可补偿且不影响入库主链路', '[P1 候选池] 自然语言查询只读、越权与注入 100% 拦截', '[P0] 对账差异可定位到主键并联动告警']
   },
   {
     key: 'M7',
@@ -185,8 +214,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代七',
     weeks: '4-6 周',
     status: 'planned',
-    goal: '支撑任务与数据量增长：统一触发中心、回填/重放、执行器水平扩展与优先级 SLA、全局止血开关、值班升级与通知偏好、外部可观测接入',
-    criteria: ['多触发器幂等去重且可追溯', '回填/重放不损坏增量水位且不重复落库', '多执行器不重复执行且节点宕机可恢复', '未确认告警可按升级链触达，全局暂停可控可审计']
+    goal: '支撑任务与数据量增长：统一触发中心、回填/重放、执行器水平扩展与优先级 SLA、全局止血开关、值班升级与通知偏好、外部可观测接入；统一触发中心同时承接 MQ 事件异步触发 Agent 流水线/对话任务（Phase2.10 L-08）；按 Phase2.11：P0 为触发中心（含 L-08）、回填重放、全局止血、告警升级；执行器扩展/SLA 优先级/通知中心/OpenTelemetry 入候选池（触发器：任务数达数百级）',
+    criteria: ['[P0] 多触发器幂等去重且可追溯', '[P0] 回填/重放不损坏增量水位且不重复落库', '[P1 候选池] 多执行器不重复执行且节点宕机可恢复', '[P0] 未确认告警可按升级链触达，全局暂停可控可审计', '[P0] MQ/Kafka 事件可幂等触发 Agent 任务且失败不阻塞主链路（L-08）']
   },
   {
     key: 'M8',
@@ -194,8 +223,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代八',
     weeks: '5-7 周',
     status: 'planned',
-    goal: '从人工配置规则走向自动发现与全生命周期合规：敏感发现、质量规则 DSL 与异常检测、Schema 变更影响与修复建议、数据标准、生命周期归档与合规删除、审计防篡改、外部 KMS/国密与信创适配',
-    criteria: ['敏感字段自动发现建议准确且人工确认后生效', '源结构变更可定位受影响对象并生成修复草稿', '到期数据按策略归档/删除且可追溯', '密钥可轮换且国密/信创环境主链路验证通过']
+    goal: '从人工配置规则走向自动发现与全生命周期合规：敏感发现、质量规则 DSL 与异常检测、Schema 变更影响与修复建议、数据标准、生命周期归档与合规删除、审计防篡改、外部 KMS/国密与信创适配；承接迭代三遗留：异常行字段级下钻与治理规则批量应用（Phase2.10 L-05）；按 Phase2.11：P0 为敏感发现、质量规则 DSL（含 L-05）、生命周期与合规删除、审计防篡改、KMS 轮换、国密信创（私有化交付硬指标）；Schema 漂移与数据标准入候选池',
+    criteria: ['[P0] 敏感字段自动发现建议准确且人工确认后生效', '[P1 候选池] 源结构变更可定位受影响对象并生成修复草稿', '[P0] 到期数据按策略归档/删除且可追溯', '[P0] 密钥可轮换且国密/信创环境主链路验证通过', '[P0] 异常行可按字段下钻定位证据，治理规则批量应用前可预览影响面且人工确认后审计（L-05）']
   },
   {
     key: 'M9',
@@ -203,8 +232,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代九',
     weeks: '5-7 周',
     status: 'planned',
-    goal: '开放连接器插件 SDK 与边缘采集探针、DataOps 配置即代码与环境发布、可配置审批流、协作订阅与消息中心、计量计费配额、模板与行业方案市场',
-    criteria: ['新增连接器/探针不改主流程且受签名与审计约束', '配置包不含明文凭据且可校验回滚', '审批流多级/会签/条件路由可配置', '用量可核对、配额生效、模板安装仅生成草稿']
+    goal: '开放连接器插件 SDK 与边缘采集探针、DataOps 配置即代码与环境发布、可配置审批流、协作订阅与消息中心、计量计费配额、模板与行业方案市场；按 Phase2.11 改为条件启动（触发式）：触发器为 ≥3 个外部连接器/插件化诉求或客户合同要求，启动后第一批为 connector-plugin-sdk 与 dataops-config-as-code',
+    criteria: ['[触发式] 新增连接器/探针不改主流程且受签名与审计约束', '[触发式] 配置包不含明文凭据且可校验回滚', '[触发式] 审批流多级/会签/条件路由可配置', '[触发式] 用量可核对、配额生效、模板安装仅生成草稿']
   },
   {
     key: 'M10',
@@ -212,8 +241,8 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代十',
     weeks: '4-6 周',
     status: 'planned',
-    goal: '把 AI 能力做成可控、可审计、可成本运营的组织级智能：AI 治理控制台与模型路由、多模态采集辅助、测试数据合成、需求/映射智能推荐、对账归因与运维助手',
-    criteria: ['模型路由/成本分摊/红线策略可审计', '多模态产物仅经结果包受控入库', '合成数据不可还原真实个体', '所有 AI 建议均为草稿且人工确认后生效']
+    goal: '把 AI 能力做成可控、可审计、可成本运营的组织级智能：AI 治理控制台与模型路由、多模态采集辅助、测试数据合成、需求/映射智能推荐、对账归因与运维助手；承接迭代三遗留：知识库管理与混合检索（ai-knowledge-hub，L-06）、按 source_type 专精路由（L-07）、Token 用量明细与成本分摊（L-09）、对话治理深化（L-10）；按 Phase2.11：P0 为 ai-knowledge-hub（L-06）、ai-governance-console 最小集（L-07/L-09）、ai-multimodal-ingest 最小（复用 M5.5 解析）；数据合成/智能推荐/对账归因/运维助手深化入候选池',
+    criteria: ['[P0] 模型路由/成本分摊/红线策略可审计', '[P0] 多模态产物仅经结果包受控入库', '[P1 候选池] 合成数据不可还原真实个体', '[P0] 所有 AI 建议均为草稿且人工确认后生效', '[P0] 知识检索可溯源到文档/版本/片段且越权 0 放行（L-06）', '[P0] Token 用量可核对并按部门/需求分摊（L-09）']
   },
   {
     key: 'M11',
@@ -221,7 +250,7 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代十一',
     weeks: '6-8 周',
     status: 'planned',
-    goal: '面向千亿结果行、千万级业务元数据与千万 QPS 峰值打底座：多租户隔离与租户分级、业务元数据分片与读写分离、结果逻辑表与统一分区大表、IngestService 前置 Kafka 写入缓冲与异步双写、去重分层、权限决策缓存与脱敏投影、审计流式化',
+    goal: '面向千亿结果行、千万级业务元数据与千万 QPS 峰值打底座：多租户隔离与租户分级、业务元数据分片与读写分离、结果逻辑表与统一分区大表、IngestService 前置 Kafka 写入缓冲与异步双写、去重分层、权限决策缓存与脱敏投影、审计流式化；按 Phase2.11 触发式：按业务量触发器启动，先做 M11.1 最小底座（tenant_id / 逻辑结果表抽象 / 权限决策缓存 / 统一查询网关最小），其余按触发器分批',
     criteria: ['跨租户访问 0 放行，租户配额与分片路由生效', '千万级需求/字段元数据下 CRUD 与查询 p99 < 100ms', '物理结果表数量可控，存量结果表双读兼容且分区裁剪生效', '峰值 10 万行/秒写入不阻塞主链路，端到端可见 < 1s，缓存/点查 p99 < 50ms，源站 1 万 QPS 压测通过']
   },
   {
@@ -230,7 +259,7 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代十二',
     weeks: '8-10 周',
     status: 'planned',
-    goal: '湖仓统一存储与查询、列存 MPP 与物化视图、统一查询网关与查询预算、多级结果缓存与租户作用域键、推送优先消费分流、Kafka 消息化流出与数据资产目录：支撑千亿行长期保留、冷热统一秒级查询与热点毫秒级响应',
+    goal: '湖仓统一存储与查询、列存 MPP 与物化视图、统一查询网关与查询预算、多级结果缓存与租户作用域键、推送优先消费分流、Kafka 消息化流出与数据资产目录：支撑千亿行长期保留、冷热统一秒级查询与热点毫秒级响应；按 Phase2.11 触发式：单表 > 20 亿行或复杂分析 P95 > 5s 持续出现时启动',
     criteria: ['10^11 行长期保留可查且冷热统一无需恢复等待', '热点/物化查询 p99 毫秒级，复杂查询保底 P95 秒级', '可推送场景 90%+ 走推送，源站回源受控', '多租户并发隔离压测通过，列存/湖仓/缓存故障自动回退']
   },
   {
@@ -239,7 +268,7 @@ export const STAGES: StageInfo[] = [
     iteration: '迭代十三',
     weeks: '8-12 周',
     status: 'planned',
-    goal: '云上托管组件抽象与迁移、单元化与多可用区多活、边缘缓存与快照静态化、弹性扩缩与容量门禁、租户成本分摊 FinOps、私有化轻量降级交付档：支撑千万 QPS 峰值与多租户规模化运营',
+    goal: '云上托管组件抽象与迁移、单元化与多可用区多活、边缘缓存与快照静态化、弹性扩缩与容量门禁、租户成本分摊 FinOps、私有化轻量降级交付档：支撑千万 QPS 峰值与多租户规模化运营；按 Phase2.11 触发式：并发峰值 > 5 万 QPS 或多可用区容灾/单元化为合同要求时启动',
     criteria: ['千万 QPS 峰值模拟下 ≥99.9% 命中边缘/缓存/推送，源站回源 ≤ 1 万 QPS', '同可用区缓存 p99 毫秒级，租户级 RTO/RPO 达标', '压测门禁不达标阻断发布，弹性扩缩生效', '成本可按租户核算，私有化轻量档回归通过并可升级迁移']
   },
   {
@@ -248,7 +277,7 @@ export const STAGES: StageInfo[] = [
     iteration: 'PRD 11.x 扩展',
     weeks: '按需评估',
     status: 'planned',
-    goal: '核心稳定与规模达标后再启动：CDC 实时采集、端到端自动采集流水线与受控能力生态（第三方技能/MCP/连接器）；此前 multi-tenant、lakehouse、kafka-stream、asset-catalog 已由 M11~M13 承接',
+    goal: '核心稳定与规模达标后再启动：CDC 实时采集、端到端自动采集流水线与受控能力生态（第三方技能/MCP/连接器）；此前 multi-tenant、lakehouse、kafka-stream、asset-catalog 已由 M11~M13 承接；按 Phase2.11 为触发式，需单独立项评审后启动',
     criteria: ['核心链路稳定性与容量达标后评估启动']
   }
 ]
@@ -549,7 +578,7 @@ export const CAPABILITIES: Capability[] = [
       '类型注册表声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities',
       '收口 SourceApi，消除服务层对具体适配器与 SourceMapper 的直读',
       '连接配置单一事实源与配置版本校验；GET /api/v1/source-types 与 /sources/{id}/schema 下发元数据',
-      '全类型 schema 推断与凭据安全表单/托管（对话不收集明文凭据）',
+      '全类型 schema 推断与凭据安全表单/托管（对话不收集明文凭据；承接迭代三遗留 Phase2.10 L-04：FILE/API 样例 schema 稳定性、数据源与凭证动态表单）',
       '外部数据连接器（SaaS/消息/对象存储/第三方 MCP 数据源）按注册表扩展，AI 只读连接器沿用同一能力声明'
     ],
     deps: ['source-service'],
@@ -571,7 +600,8 @@ export const CAPABILITIES: Capability[] = [
       '凭证列表/详情仅返回摘要，支持 rotate 轮换与 usages 反查引用方',
       '被数据源引用时禁止删除；创建/更新/轮换/绑定/解绑/引用测试均审计且不记明文',
       '与入站 api_credential 不复用；远期作为 sandbox-credential-vault 平台统一出站凭证事实源',
-      '统一 AuthInjector：Basic/Bearer/API_KEY/自定义头/Service Token 注入 API 与数据服务请求'
+      '统一 AuthInjector：Basic/Bearer/API_KEY/自定义头/Service Token 注入 API 与数据服务请求',
+      '凭据安全表单（Phase2.10 L-04）：凭据仅由凭证中心/数据源页面录入，对话与模型只读取脱敏摘要，凭据不经对话与模型'
     ],
     deps: ['source-type-registry'],
     api: 'GET/POST /api/v1/credentials · POST /api/v1/credentials/{id}/rotate · GET /api/v1/credentials/{id}/usages',
@@ -1049,7 +1079,8 @@ export const CAPABILITIES: Capability[] = [
       '语法、AST、危险 API 与依赖白名单检查',
       '样例数据/模拟数据用例执行与结果断言',
       '输出字段与需求技术映射一致性校验',
-      '检查报告回显脚本编辑页与审批页'
+      '检查报告回显脚本编辑页与审批页',
+      '与 M4 ai-eval-scale 协同：每类 source_type ≥20 样本与脚本语法正确率 ≥95% / 映射准确率 ≥90% 门禁（Phase2.10 L-03）'
     ],
     deps: ['script-editor', 'sandbox-runtime'],
     acceptance: '不合规脚本无法提交审批；报告可定位到行列与字段'
@@ -1120,10 +1151,10 @@ export const CAPABILITIES: Capability[] = [
     status: 'done',
     fr: 'FR-05',
     progress: 100,
-    desc: '平台内置多角色对话工作台：/ai 三栏页 + 顶栏全局 AI 抽屉，SSE 流式输出与 19 个受控工具，覆盖通用、需求提交、采集执行、审核、数据治理 5 类角色技能。',
+    desc: '平台内置多角色对话工作台：/ai 三栏页 + 顶栏全局 AI 抽屉，SSE 流式输出与 27 个受控工具（读取 19 / 普通动作 1 / 高危 7），覆盖通用、需求提交、采集执行、审核、数据治理 5 类角色技能。',
     points: [
       '/ai 三栏工作台（会话列表/对话区/角色与快捷） + 全局 AI 抽屉；需求详情「AI 助手」自动携带页面上下文',
-      'SSE 事件流（meta/status/delta/tool/card/confirm/done/error）与停止/重试',
+      'SSE 事件流（meta/status/delta/tool/card/confirm/done/error）与停止/重试；卡片支持需求/数据源/映射/任务/执行/质量/告警/审批/版本对比/根因/规则建议/合规/审批上下文/可行性/血缘/知识/规则已更新',
       '5 类角色技能（general/submitter/executor/auditor/governor），按登录角色推断默认技能',
       '会话持久化 V29 agent_session / agent_message：按用户隔离、逻辑删除、历史还原工具步骤与确认结果',
       '真实用户身份/角色/权限 HMAC-SHA256 签名透传（X-Agent-User-Context / X-Agent-User-Sig），工具层按权限执行并审计 tool.<name> / assistant.chat'
@@ -1140,17 +1171,17 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 85,
-    desc: '采集执行助手端到端跑通 需求→数据源→技术映射→任务→执行→结果/质量 闭环：12 个读取工具 + test_source + 5 个高危写工具（平台共 19 个受控工具，另含需求提交者的 create_demand）。',
+    progress: 95,
+    desc: '采集执行助手端到端跑通 需求→数据源→技术映射→任务→执行→结果/质量 闭环：19 个读取工具 + 1 个普通动作（test_source）+ 7 个高危写工具（平台共 27 个受控工具）；get_source_schema 已支持 DB / API / FILE / SERVICE，其中 SERVICE 只读采样采集服务结果表（不触发采集）推断字段并强制脱敏。',
     points: [
-      '读取工具覆盖需求概览、数据源列表与脱敏样例 schema、任务/执行记录、结果摘要、质量与告警',
-      '高危写操作双层门禁：模型只发确认卡片，用户点击确认后经 /api/v1/agent/confirm 执行，工具层再校验 confirmedByUser 与权限',
+      '读取工具覆盖需求概览、数据源列表与脱敏样例 schema（DB/API/FILE/SERVICE，SERVICE 只读采样结果表不触发采集）、任务/执行记录、结果摘要、质量与告警',
+      '高危写操作双层门禁：模型只发确认卡片，用户点击确认后经 /api/v1/agent/confirm 执行，工具层再校验 confirmedByUser 与权限（高危 7 个：create_demand/create_source/bind_demand_source/update_technical_mappings/create_job/run_job/update_quality_rule）',
       'update_technical_mappings 支持部分字段合并提交、dataType 归一与 sourceField 继承校验',
-      '待补：SERVICE 数据源样例（当前 UNSUPPORTED）、FILE/API schema 稳定性与凭据安全表单'
+      '待补（归入迭代五 M4.5 source-type-registry/credential-vault，见 Phase2.10 L-04）：FILE/API 样例 schema 稳定性与凭据安全表单（真实凭据由数据源页面/凭证中心录入，不经对话与模型）'
     ],
     deps: ['ai-assistant'],
     api: 'POST /api/v1/agent/chat · POST /api/v1/agent/confirm',
-    acceptance: '执行者可在对话中完成一次完整采集闭环，5 个高危动作均先确认后执行并审计'
+    acceptance: '执行者可在对话中完成一次完整采集闭环，7 个高危动作均先确认后执行并审计'
   },
   {
     key: 'ai-requirement-assist',
@@ -1159,12 +1190,13 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 60,
-    desc: '需求提交助手已支持可行性要点分析、规范需求与字段清单建议、list_demands 查重与需求进度追踪，以及经高危确认卡片确认后直接创建采集需求（初始待审核、字段上限 150）；语义查重、可行性评分与可选草稿回填仍在演进。',
+    progress: 85,
+    desc: '需求提交助手已支持可行性评估与语义查重（assess_demand_feasibility：可行性评分 0~100、阻塞项/注意事项/亮点/建议、bigram 名称相似度 + 字段重合度相似需求候选 Top5 与规范需求草稿）、list_demands 查重、进度追踪，以及经高危确认卡片确认后直接创建采集需求（初始待审核、字段上限 150）；附件解析与草稿回填表单仍在演进。',
     points: [
-      '已实现：可行性/要素完整性建议、关键词查重、进度与映射完整度追踪',
+      '已实现：assess_demand_feasibility 可行性评分与查重（名称 bigram Dice + 字段重合度 + 结果表名相同/名称互含加权，输出 similarity% 与 reasons；top 相似度 ≥60% 记 caution）',
+      '已实现：规范需求草稿（draft 可直接作为 create_demand 参数）与逐字段规范校验（resultField/dataType/tableKey/validateRule/transformRule/bizMeaning）',
       '已实现：经高危确认卡片创建采集需求（create_demand，初始「待审核」、归属当前用户、字段上限 150、多结果表 tableKey 与字段校验，对话不支持附件）',
-      '规划：语义查重、可行性评分、规范需求草稿回填（可选）与附件解析'
+      '规划（归入迭代四 M4 ai-requirement-intake，见 Phase2.10 L-01）：需求附件解析（PRD/截图/清单）与草稿一键回填需求登记页表单；深度解析协同 M5.5 unstructured-parse-pipeline 与 M10 ai-multimodal-ingest'
     ],
     deps: ['ai-assistant'],
     acceptance: '输出可复制回填且不臆造平台对象；创建需求必须确认卡片确认并校验权限/合规要素，不提供编辑/审批写入'
@@ -1176,12 +1208,13 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 30,
-    desc: '审核助手已支持待办（DEMAND/SCRIPT/MAPPING）汇总、映射完整性核验、质量与审计参考及结构化审核建议；版本对比、风险提示与审核意见草稿仍在演进。',
+    progress: 95,
+    desc: '审核助手已支持待办汇总、待审对象上下文核验（get_approval_detail 输出风险点、建议与 opinionDraft 审核意见草稿）、需求版本差异对比（get_demand_version_diff）、映射完整性核验、质量与审计参考；审批弹窗已集成「AI 审核建议」抽屉与意见草稿一键复制/回填；批量审核视图与版本关系图仍在演进。',
     points: [
-      '已实现：待办汇总、需求映射完整性核验',
-      '已实现：参考质量与审计摘要输出风险点与建议（审批仍由人工在审批中心操作）',
-      '规划：版本对比、风险提示、审核意见草稿'
+      '已实现：待办汇总、待审对象上下文核验（DEMAND/SCRIPT/MAPPING 风险点、建议与 opinionDraft 审核意见草稿）',
+      '已实现：需求版本差异对比（授权依据/用途/共享范围/出境/优先级与字段新增/删除/修改风险提示）',
+      '已实现：审批弹窗「AI 审核建议」打开审核助手抽屉并预填待审对象核对提示词；卡片支持「复制审核意见」「回填审批意见」一键填入弹窗意见框',
+      '规划（归入迭代四 M4 ai-batch-review，见 Phase2.10 L-02）：批量审核视图与需求版本关系图（批量预填意见，不代审批）'
     ],
     deps: ['ai-assistant'],
     acceptance: '不臆造审批结果与平台对象；审核写入仍由人工在审批中心完成'
@@ -1193,12 +1226,15 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 35,
-    desc: '数据治理助手已支持质量概览与失败批次分析、结果摘要、告警分布与审计摘要，并给出治理处理路径；质量根因分析与规则建议仍在演进。',
+    progress: 95,
+    desc: '数据治理助手已支持质量概览与失败批次根因分析（quality_root_cause 含 fieldClues 字段级线索）、质量规则与阈值建议（quality_rule_advice）、update_quality_rule 高危确认后更新规则（fieldName/ruleType/ruleExpr/action/weight/status）、get_lineage_impact 血缘影响解读、治理合规巡检、告警分布与审计摘要。',
     points: [
-      '已实现：quality_overview 通过率/质量分/失败批次分析',
+      '已实现：质量概览与 quality_root_cause 根因分析（rule_detail、执行错误、规则、告警聚合 + fieldClues 字段级线索：validateRule/transformRule/缺失源字段/字段级规则）',
+      '已实现：quality_rule_advice 阈值/规则建议与 update_quality_rule（高危确认后写入并审计 rule_update；全局阈值走部署环境变量，批次隔离人工处理）',
+      '已实现：get_lineage_impact（按 assetId/demandId/field/direction 汇总节点/边、受影响需求与启用任务、风险与建议）',
+      '已实现：governance_compliance_check 出境评估/对外共享/授权依据/停用规则/未关闭高等级告警/高危 AI 操作巡检',
       '已实现：alert_overview 告警分布、audit_summary 审计摘要与处理路径建议',
-      '规划：质量根因分析、规则阈值建议与治理合规检查建议'
+      '规划（归入迭代八 M8 quality-rule-dsl + lineage，见 Phase2.10 L-05）：异常行字段级下钻与治理规则批量应用（人工确认、影响面预览、审计）'
     ],
     deps: ['ai-assistant'],
     acceptance: '治理建议引用真实批次/告警/审计数据，可定位到处理页面'
@@ -1210,12 +1246,13 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 35,
-    desc: '当前 search_knowledge 为平台内置静态知识条目（bigram/关键词检索，topK≤5）；规划升级为技能库/历史案例/schema 混合检索与 RAG，提示词版本化并按用户/需求灰度。',
+    progress: 70,
+    desc: 'search_knowledge 已支持平台内置知识库（16 条知识，按分类 category 与 sourceType 过滤、bigram/关键词打分、topK≤5、Redis 热点缓存 600s、matched 命中词提示），提示词/技能版本化与按用户/角色/百分比灰度已落地；规划升级为技能库/历史案例/schema 混合检索与知识库管理界面。',
     points: [
-      '已实现：内置知识条目检索工具 search_knowledge 与 promptVersion/skillVersion 版本引用',
-      '规划：按 source_type 精确匹配优先 + MySQL 全文索引/向量混合检索 + Redis 热点缓存',
-      '规划：提示词版本按用户/需求灰度（5%→20%→100%）与回滚'
+      '已实现：search_knowledge 分类（流程/权限/数据源/映射/任务/结果质量/告警/审批/审计合规/AI/集成/治理）与 sourceType 过滤、命中词 matched、Redis 缓存（sdp:agent:kb:v2:*，TTL 600s）',
+      '已实现：promptVersion/skillVersion 版本引用与灰度（AGENT_PROMPT_GRAY_VERSION / AGENT_SKILL_GRAY_VERSION，用户名单→角色名单→稳定哈希百分比，版本随 meta 返回并写入 agent_trace）',
+      '规划（归入迭代十 M10 ai-knowledge-hub，见 Phase2.10 L-06）：MySQL 全文索引/向量混合检索与按 source_type 精确匹配加权、回答给出文档来源',
+      '规划（归入迭代十 M10 ai-knowledge-hub / ai-governance-console，见 Phase2.10 L-06）：知识库管理界面、文档入库审核与向量化/版本化维护；切片检索协同 M5.5 unstructured-chunk-index'
     ],
     deps: ['ai-assistant'],
     acceptance: '知识命中可溯源、提示词可灰度可回滚'
@@ -1227,13 +1264,14 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 50,
-    desc: '已具备 P1 离线 golden set 回归（10 用例）、工具层权限/确认/审计与提示词安全约束；规划扩充每类 source_type ≥20 样本与对话评测集，形成灰度门禁。',
+    progress: 80,
+    desc: '已具备 P1 离线 golden set 回归（10 用例）与对话 golden set（10 用例：工具选择/未确认不执行/越权拦截/版本灰度/JSON 计划模式/审核与治理新工具/可行性评估与血缘影响/知识检索与质量规则高危确认/摘要注入/SSE 心跳），并新增评测门禁 npm run test:gate（用例数下限 10/套件、通过率 ≥95% 才放行）；工具层权限/确认/审计与提示词安全约束齐备；规划扩充每类 source_type ≥20 样本与模型输出语法/映射准确率门禁。',
     points: [
       '已实现：离线 golden set 回归（npm run test:golden，10 用例）',
+      '已实现：对话 golden set（npm run test:chat，10 用例，离线 mock 平台+模型）',
+      '已实现：评测门禁 npm run test:gate（解析各套件通过率，用例数 <10 或通过率 <95% 退出码 1，支持 AGENT_GATE_MIN_PASS_RATE / AGENT_GATE_MIN_CASES 覆盖）',
       '已实现：五层防护（权限、归属、确认、脱敏 maskForAgent、审计）与只用真实数据约束',
-      '规划：每类 source_type ≥20 样本，扩充对话/工具调用评测集',
-      '规划：脚本语法正确率 ≥95% / 映射准确率 ≥90%，不达标阻断灰度'
+      '规划（归入迭代四 M4 ai-eval-scale，见 Phase2.10 L-03）：每类 source_type ≥20 样本；脚本语法正确率 ≥95% / 映射准确率 ≥90%，不达标阻断灰度'
     ],
     deps: ['ai-agent', 'ai-assistant'],
     acceptance: 'golden set 回归全绿才允许上线，越权与确认绕过用例全部拦截'
@@ -1245,13 +1283,14 @@ export const CAPABILITIES: Capability[] = [
     stageKey: 'M3',
     status: 'doing',
     fr: 'FR-05',
-    progress: 60,
-    desc: 'P1 生成流水线已接入按需求每日 Token 配额与三级降级；P2 对话已统计 tokens，但对话配额、用量看板与 agent_trace 联动仍在演进。',
+    progress: 85,
+    desc: 'P1 生成流水线与 P2 对话链路均已接入按自然日 Token 配额、每用户对话限流、用量看板与 agent_trace 联动（stage=CHAT/TOOL）；超限友好提示并保留人工流程。',
     points: [
-      '已实现：/api/v1/ai-tools/quota/consume 按自然日+需求累计（Redis，不可用降级本地计数）',
+      '已实现：/api/v1/ai-tools/quota/consume 按自然日+scope 累计（Redis，不可用降级本地计数）；对话 scope=chat:<userId>',
       '已实现：主模型→轻量→模板/规则三级降级与 quota-fallback',
-      '已实现：P1 模型调用 15s 超时 + 指数退避重试；P2 流式 120s 超时与取消',
-      '规划：对话 Token 配额、用量看板与 agent_trace 联动'
+      '已实现：对话配额预检（tokens=0）+ done 帧按实际 tokens 消费并回填 quota；每用户每分钟限流（Redis 固定窗口，降级本地计数）',
+      '已实现：每轮对话写 agent_trace（CHAT + TOOL 步骤）与用量看板 /api/v1/agent/usage（今日配额 + 按日 Token）',
+      '规划（归入迭代十 M10 ai-governance-console，见 Phase2.10 L-09）：管理端按用户/需求/部门维度查看 Token 用量明细与成本分摊（协同 M9 metering-billing）'
     ],
     deps: ['ai-agent', 'ai-assistant'],
     acceptance: '超限自动降级/提示且不阻断采集主链路；用量可按用户/需求查看'
@@ -1261,15 +1300,15 @@ export const CAPABILITIES: Capability[] = [
     name: '对话会话治理与对话配额',
     moduleKey: 'AI',
     stageKey: 'M3',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-05',
-    progress: 0,
-    desc: '围绕对话式工作台的运营治理：对话 Token 配额、会话搜索/重命名/置顶/导出、保留期与摘要、SSE 心跳与断线重连。',
+    progress: 100,
+    desc: '对话式工作台运营治理已落地：对话 Token 配额与限流、agent_trace 联动、会话搜索/重命名/置顶/导出/保留期清理/长会话摘要、SSE 心跳与前端错误重试、对话 golden set 与版本灰度、模型不支持 tools 时的 JSON 计划模式兜底。',
     points: [
-      '对话配额与 agent_trace 联动',
-      '会话搜索/重命名/置顶/导出/保留期/摘要',
-      'SSE 心跳、断线重连与跨端恢复',
-      '对话 golden set、评测与灰度'
+      '已实现：对话配额预检+按实际 tokens 消费（scope=chat:<userId>）与每用户每分钟限流；每轮写 agent_trace（CHAT/TOOL）',
+      '已实现：会话搜索（标题+消息内容）、重命名、置顶、导出 Markdown、保留期定时清理（V30 迁移 + AgentChatRetentionJob）、长会话较早轮次摘要注入',
+      '已实现：平台代理与 agent-service 双层 SSE 心跳注释帧（: ping）、前端失败/停止消息一键重试',
+      '已实现：对话 golden set（10 用例）、评测门禁 npm run test:gate、提示词/技能版本灰度（名单/角色/百分比）、JSON 计划模式兜底'
     ],
     deps: ['ai-assistant'],
     acceptance: '对话用量可控可审计，会话可治理且断线可恢复'
@@ -1287,7 +1326,8 @@ export const CAPABILITIES: Capability[] = [
       '平台工具目录接口：名称、JSON Schema、label、风险等级（普通/高危）、是否需确认、按角色/技能白名单',
       'agent-service 从静态 registry 改为内置 + 动态目录合并，服务端强校验白名单与确认策略',
       '长任务统一 submit → status → result artifact 异步协议与进度事件，不占对话工具同步超时',
-      'agent-service 不加载第三方代码、不持凭据、不直连外部或数据库'
+      'agent-service 不加载第三方代码、不持凭据、不直连外部或数据库',
+      '承接迭代三遗留（Phase2.10 L-13）：执行者延伸工具（数据源配置草稿、技术映射建议表批量确认、失败批次根因与重试建议、Cron/DAG 依赖与并发建议、脚本草稿快捷技能）经动态工具目录声明风险等级/白名单/确认策略，均草稿或确认后生效'
     ],
     deps: ['ai-assistant', 'sandbox-service', 'source-type-registry'],
     acceptance: '新增执行/检索/编码能力仅通过平台工具目录接入；越权或未授权工具调用 100% 被服务端拦截并审计'
@@ -1359,7 +1399,8 @@ export const CAPABILITIES: Capability[] = [
       '注入需求/映射/数据源 schema，生成入口契约（参数、分页/水位、返回字段）与样例注释',
       '自然语言局部改稿与 diff 对比采纳，保留人工编辑优先',
       '生成物落 custom_script 草稿并记录模型/提示词/技能版本与来源追溯',
-      '依赖清单声明（运行时与包白名单）与模板片段复用'
+      '依赖清单声明（运行时与包白名单）与模板片段复用',
+      '承接迭代三遗留（Phase2.10 L-13）：将 P1 脚本草稿生成能力并入工作台「快捷技能」入口'
     ],
     deps: ['ai-assistant', 'script-editor', 'source-type-registry'],
     acceptance: 'AI 生成脚本 100% 落草稿且可追溯；语法/结构检查通过后方可进入测试'
@@ -1435,6 +1476,64 @@ export const CAPABILITIES: Capability[] = [
     ],
     deps: ['ai-agent', 'ai-script-studio', 'ai-script-debug-loop', 'script-test-harness', 'sandbox-runtime'],
     acceptance: 'AI 脚本与手工脚本同通道检查、审批与执行，未审批版本无法执行'
+  },
+  {
+    key: 'ai-requirement-intake',
+    name: '需求附件解析与草稿回填',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/01',
+    progress: 0,
+    desc: '承接迭代三遗留（Phase2.10 L-01）：需求提交者上传 PRD、截图、字段清单等附件，解析为结构化需求要素与字段清单草稿，一键回填需求登记页表单，人工复核后按既有流程提交；create_demand 仍走高危确认卡片与既有校验。',
+    points: [
+      '受理 PDF/Word/Excel/图片/文本等需求附件，解析输出结构化需求要素、字段清单与多结果表 tableKey 草稿',
+      '草稿一键回填需求登记页表单（差异逐项可改；create_demand 仍需确认卡片与权限/字段上限 150/类型/重复校验）',
+      '不可信附件内容隔离、大小/页数限制、防提示词注入；解析结果标注置信度与来源片段',
+      '深度版面/OCR/表格解析協同 M5.5 unstructured-parse-pipeline 与 M10 ai-multimodal-ingest；原件授权与保留期沿用非结构化口径',
+      '解析受权限与数据范围约束，审计留痕；凭据不入附件/对话/模型'
+    ],
+    deps: ['ai-requirement-assist', 'ai-capability-hub', 'demand-rich'],
+    api: 'POST /api/v1/agent/chat（工具化解析附件） · POST /api/v1/demands（草稿回填后人工提交）',
+    acceptance: '附件解析结果仅生成草稿并可由人工逐项修正回填；恶意附件/注入内容被隔离；不自动创建或修改需求；凭据不进模型上下文'
+  },
+  {
+    key: 'ai-batch-review',
+    name: '批量审核视图与需求版本关系图',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05/11',
+    progress: 0,
+    desc: '承接迭代三遗留（Phase2.10 L-02）：为审核者提供待办批量视图（按风险/类型/需求分组，AI 批量生成风险摘要与审核意见草稿）与需求版本关系图（版本→字段/映射/变更/审批因果与继承关系）；批量结论仅为建议，审批仍由人工在审批中心确认。',
+    points: [
+      '批量审核视图：待办按风险等级/对象类型（DEMAND/SCRIPT/MAPPING）/需求分组，AI 批量生成风险摘要与意见草稿',
+      '需求版本关系图：版本、字段变更、映射、审批与变更申请关系可视化，支持定位差异与追溯来源',
+      '批量选择预填审核意见，提交仍走审批中心人工确认与既有门禁，不代审批、不绕过审批',
+      '高风险项强制单独确认；批量建议与采纳全量审计留痕'
+    ],
+    deps: ['ai-review-assist', 'approval', 'demand-version', 'lineage'],
+    api: 'GET /api/v1/agent/chat（批量审核工具） · GET /api/v1/demands/{id}/versions · POST /api/v1/approvals/**',
+    acceptance: '批量视图不改变审批权限与门禁；高风险项需单独确认；结论可回溯到版本/字段/审批数据、不臆造'
+  },
+  {
+    key: 'ai-eval-scale',
+    name: '评测样本扩容与准确率门禁',
+    moduleKey: 'AI',
+    stageKey: 'M4',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '承接迭代三遗留（Phase2.10 L-03）：将评测从离线 golden set 扩容为按 source_type（DB/API/FILE/SERVICE）每类 ≥20 个脱敏真实样本，建立脚本语法正确率 ≥95%、映射准确率 ≥90% 门禁并纳入 test:gate，不达标阻断提示词/技能/模型灰度与发布。',
+    points: [
+      '每类 source_type ≥20 样本（脱敏样例数据 + 期望脚本/映射断言），样本来源与版本可追溯',
+      '脚本语法正确率 ≥95%、映射准确率 ≥90% 阈值接入评测门禁，不达标阻断灰度/发布',
+      '评测结果按模型/提示词版本/技能版本/样本批次归档，可在验收与治理看板查看',
+      '评测样本与报告脱敏保存，不含凭证明文与未脱敏业务原值'
+    ],
+    deps: ['ai-eval', 'script-test-harness'],
+    api: 'npm run test:gate · GET /api/v1/ai-governance/eval-reports（M10 看板）',
+    acceptance: '样本规模与准确率阈值纳入门禁并阻断不达标灰度；样本与报告可追溯、脱敏合规'
   },
   {
     key: 'ai-autonomous-pipeline',
@@ -1775,7 +1874,8 @@ export const CAPABILITIES: Capability[] = [
       '异步解析任务协议：重试/取消/租约重派/分片幂等',
       'parse_task / parse_artifact 记录解析版本、页码/坐标/置信度',
       '不可信文件与页面内容隔离，防提示词注入',
-      '解析产物只经结果包与 IngestService 入库，无旁路'
+      '解析产物只经结果包与 IngestService 入库，无旁路',
+      '协同 M4 ai-requirement-intake：需求附件（PRD/截图/清单）深度解析供给规范需求草稿（Phase2.10 L-01）'
     ],
     deps: ['sandbox-task-protocol', 'sandbox-service', 'ai-result-ingest', 'ai-multimodal-ingest'],
     api: 'GET/POST /api/v1/parse-tasks · POST /api/v1/parse-tasks/{id}/retry|cancel · GET /api/v1/parse-tasks/{id}/artifacts',
@@ -1832,7 +1932,8 @@ export const CAPABILITIES: Capability[] = [
       'content_chunk 切片与 Embedding（模型/版本可追踪）',
       '语义检索返回原文定位证据（file_id/页码/片段）',
       '只读检索经 query-gateway 与权限/脱敏，越权 0 放行',
-      '向量不可用时回退关键词/元数据检索'
+      '向量不可用时回退关键词/元数据检索',
+      '协同 M10 ai-knowledge-hub 与 M3 ai-rag：切片/证据检索作为平台知识库混合检索来源（Phase2.10 L-06）'
     ],
     deps: ['ai-rag', 'semantic-layer', 'unstructured-parse-pipeline', 'query-gateway', 'lakehouse'],
     api: 'POST /api/v1/chunks/query · GET /api/v1/chunks?fileId=',
@@ -2008,7 +2109,8 @@ export const CAPABILITIES: Capability[] = [
       '触发器类型：Cron、手动、DAG 上游完成、需求生效、文件到达、MQ/Kafka 消息、HTTP API、Webhook 回调',
       '触发幂等键去重与时间窗，重复触发不重复执行',
       '触发器启停、灰度与签名校验，拒绝原因可追溯',
-      '与 automation-orchestration 触发器规划统一'
+      '与 automation-orchestration 触发器规划统一',
+      '事件驱动 Agent 流水线（Phase2.10 L-08）：MQ/Kafka 事件（如 demand.effective、结果就绪）幂等异步触发受控 Agent 任务，失败不阻塞主链路，来源与拒绝原因可追溯'
     ],
     deps: ['cron-quartz', 'dag-orchestration', 'manual-run', 'automation-orchestration'],
     api: 'GET/POST /api/v1/triggers · POST /api/v1/triggers/{key}/fire · POST /api/v1/triggers/{key}/pause|resume',
@@ -2181,9 +2283,10 @@ export const CAPABILITIES: Capability[] = [
       '规则 DSL：受控表达式 / 只读 SQL 模板，参数化与超时/行数限制',
       '跨批次异常检测：同比/环比波动、新鲜度/延迟、完整性、唯一性',
       '规则版本化、试跑与影响评估；阈值可调、误报可标记',
-      '越界触发告警/隔离，异常证据可追溯'
+      '越界触发告警/隔离，异常证据可追溯',
+      '异常行字段级下钻与治理规则批量应用（Phase2.10 L-05）：引用真实批次/行证据、变更前预览影响面、人工确认后生效并审计'
     ],
-    deps: ['quality-board', 'quality-rule'],
+    deps: ['quality-board', 'quality-rule', 'lineage'],
     api: 'GET/POST /api/v1/quality/rules · GET /api/v1/quality/anomalies',
     acceptance: '规则可试跑与版本化；异常检测阈值可调、误报可标记；越界触发告警/隔离且有证据'
   },
@@ -2427,12 +2530,16 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-05',
     progress: 0,
-    desc: '模型清单与路由策略（按数据敏感级/成本/任务类型选择模型或私有化模型）；调用与 Token 成本按部门/需求分摊；红线策略（禁输出内容/禁工具/数据范围）；提示词与技能版本发布、回滚；评测报告与灰度门禁看板。',
+    desc: '模型清单与路由策略（按数据敏感级/成本/任务类型选择模型或私有化模型）；调用与 Token 成本按部门/需求/用户维度分摊；红线策略（禁输出内容/禁工具/数据范围）；提示词与技能版本发布、回滚；评测报告与灰度门禁看板；按 source_type 专精技能/模型路由、对话治理深化（承接迭代三遗留 Phase2.10 L-07/L-09/L-10）。',
     points: [
       '模型清单与路由策略：按敏感级/成本/任务类型选模或私有化模型',
-      '调用与 Token 成本按部门/需求分摊，报表可核对',
+      '调用与 Token 成本按部门/需求/用户维度分摊，报表可核对',
       '红线策略：禁输出内容、禁工具、数据范围，敏感数据不发给未批准模型',
-      '提示词/技能版本发布与回滚，评测报告与灰度门禁看板'
+      '提示词/技能版本发布与回滚，评测报告与灰度门禁看板',
+      '按 source_type（DB/API/FILE/SERVICE）与任务类型配置专精技能/模型路由（Phase2.10 L-07，可灰度可回滚）',
+      'Token 用量明细按用户/需求/部门/角色维度查看与成本分摊（Phase2.10 L-09，与 M9 metering-billing 共用计量口径）',
+      '对话治理深化（Phase2.10 L-10）：配额/限流按会话/角色/需求维度细化、多级递归摘要、长期偏好记忆显式可控（默认关闭、可查看可清除）',
+      '评测报告纳入每类 source_type ≥20 样本与脚本语法/映射准确率门禁（协同 M4 ai-eval-scale，Phase2.10 L-03）'
     ],
     deps: ['ai-agent', 'ai-assistant', 'ai-quota', 'ai-eval'],
     route: '/ai',
@@ -2447,12 +2554,13 @@ export const CAPABILITIES: Capability[] = [
     status: 'planned',
     fr: 'FR-05/12',
     progress: 0,
-    desc: '在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 sandbox-browser）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 IngestService 入库。M5.5 非结构化解析流水线的核心能力供给。',
+    desc: '在沙箱内提供 OCR/PDF/表格/图片解析工具与网页截图/样式变化检测（复用 sandbox-browser）；解析结果为结构化行 + 字段映射草稿；不可信文件/页面内容隔离与防提示词注入；产物转结果包经 IngestService 入库。M5.5 非结构化解析流水线的核心能力供给；协同 M4 需求附件解析（Phase2.10 L-01）。',
     points: [
       'ai-capability-hub 新增 parse_document / extract_table / vision_crawl 等工具',
       '解析输出结构化行与字段映射草稿，人工校对后生效',
       '不可信文件/页面内容隔离与防提示词注入',
-      '持久化只经结果包与平台唯一入库入口'
+      '持久化只经结果包与平台唯一入库入口',
+      '协同 M4 ai-requirement-intake：需求附件（截图/PDF/表格）解析供给规范需求草稿（Phase2.10 L-01）'
     ],
     deps: ['sandbox-browser', 'sandbox-task-protocol', 'ai-result-ingest', 'ai-capability-hub'],
     acceptance: '恶意文件/注入内容被隔离；OCR/表格结果可人工校对；持久化只经结果包与唯一入库入口'
@@ -2524,11 +2632,31 @@ export const CAPABILITIES: Capability[] = [
     points: [
       '只读运维查询：任务健康、SLA、队列、告警、死信',
       '受控操作草稿：暂停/恢复/重试/回填/切换模型路由',
-      'Runbook 知识库与 ai-rag 合并',
+      'Runbook 知识库并入 M10 ai-knowledge-hub（兼容 ai-rag，Phase2.10 L-06）',
       '高危动作二次确认 + 双人复核 + 全量审计，无自动生产变更'
     ],
-    deps: ['ai-capability-hub', 'ops-kill-switch', 'alert-escalation'],
+    deps: ['ai-capability-hub', 'ops-kill-switch', 'alert-escalation', 'ai-knowledge-hub'],
     acceptance: '高危动作双人确认并全量审计；AI 不可用不影响运维手工操作；无自动生产变更'
+  },
+  {
+    key: 'ai-knowledge-hub',
+    name: '知识库管理与混合检索',
+    moduleKey: 'AI',
+    stageKey: 'M10',
+    status: 'planned',
+    fr: 'FR-05',
+    progress: 0,
+    desc: '承接迭代三遗留（Phase2.10 L-06）：把内置静态知识（16 条）升级为企业知识库——PRD/交付方案/操作手册/历史案例/schema/运维 Runbook 版本化入库，检索升级为 MySQL 全文索引 + 向量混合检索并按 source_type 精确匹配加权，回答给出文档来源与版本片段；提供知识库管理界面与入库审核/向量化流水线。',
+    points: [
+      '知识条目管理界面（分类/来源类型/版本/启停/灰度/入库审核），替代内置静态知识代码维护（L-11 知识维护流程）',
+      'MySQL 全文索引 + 向量混合检索，按 source_type 精确匹配加权，返回命中词与文档来源（可溯源到版本/片段）',
+      '文档入库流水线：解析→切片→向量化→索引，失败可重试；向量不可用时回退关键词/元数据检索',
+      'Runbook 与运维知识并入（协同 M10 ai-ops-runbook）；切片/证据索引协同 M5.5 unstructured-chunk-index',
+      '知识检索受权限与数据范围约束，敏感内容不入索引/不进模型上下文；凭证明文永不入知识库'
+    ],
+    deps: ['ai-rag', 'ai-governance-console', 'unstructured-chunk-index'],
+    api: 'POST /api/v1/ai-tools/execute（search_knowledge） · GET/POST /api/v1/ai-governance/knowledge',
+    acceptance: '知识命中可溯源到文档/版本/片段；管理端可审校启停并回滚版本；混合检索不可用时回退关键词；越权与敏感内容 0 放行'
   },
 
   // ===== 迭代十一 M11：容量底座与多租户（Phase2.8）=====
@@ -2880,6 +3008,88 @@ export const CAPABILITIES: Capability[] = [
   },
 
 ]
+
+/* =============================================================================
+ * 迭代承诺分层（Phase2.11 重基线，口径见《Phase2.11-迭代承诺与重基线方案.md》）
+ * - commit    已承诺：承诺迭代的 P0 准出项，迭代内冻结，准出必须通过
+ * - candidate 候选池：蓝图可见但不计准出，按容量排队（规划能力默认落此层）
+ * - frozen    触发式：附业务量/事件触发器，触发后才排期
+ * 调整承诺分层只改本区块；校验要求：所有 planned 能力必须有 commitment，frozen 必须带 trigger。
+ * ========================================================================== */
+
+/** 已承诺（P0）能力：按顺序承诺的迭代列出 P0 准出项（M4 为 M4.1 承诺集，11 项） */
+const COMMITTED_BY_STAGE: Record<string, string[]> = {
+  M4: [
+    'sandbox-runtime',
+    'sandbox-network',
+    'sandbox-dependency-policy',
+    'sandbox-credential-vault',
+    'sandbox-task-protocol',
+    'ai-script-sandbox',
+    'ai-result-ingest',
+    'script-editor',
+    'script-test-harness',
+    'ai-script-studio',
+    'ai-eval-scale'
+  ],
+  'M4.5': [
+    'source-type-registry',
+    'credential-vault',
+    'source-config-layers',
+    'param-variables',
+    'demand-multi-source',
+    'job-multi-source'
+  ],
+  'M5.5': [
+    'unstructured-asset-store',
+    'unstructured-parse-pipeline',
+    'unstructured-result-model',
+    'unstructured-quality-evidence'
+  ],
+  M6: ['data-service-publish', 'data-subscription', 'result-sink', 'data-reconciliation'],
+  M7: ['trigger-center', 'backfill-replay', 'ops-kill-switch', 'alert-escalation'],
+  M8: [
+    'sensitive-discovery',
+    'quality-rule-dsl',
+    'data-lifecycle',
+    'audit-integrity',
+    'kms-key-rotation',
+    'crypto-sm-compat'
+  ],
+  M10: ['ai-knowledge-hub', 'ai-governance-console', 'ai-multimodal-ingest']
+}
+
+/** 触发式（frozen）能力：整个阶段按业务量/事件触发器启动 */
+const FROZEN_BY_STAGE: Record<string, string> = {
+  M9: '触发启动：≥3 个外部连接器/插件化诉求或客户合同要求；启动后第一批为 connector-plugin-sdk 与 dataops-config-as-code',
+  M11: '触发启动：单租户结果行数 > 5 亿 或 业务元数据 > 100 万 或 明确多租户合同；先做 M11.1 最小底座（tenant_id / 逻辑结果表抽象 / 权限决策缓存 / 统一查询网关最小）',
+  M12: '触发启动：单表 > 20 亿行 或 复杂分析查询 P95 > 5s 持续出现 或 冷热统一秒级查询成为交付硬要求',
+  M13: '触发启动：并发访问峰值 > 5 万 QPS 或 多可用区容灾/单元化为合同要求',
+  FUTURE: '按需评估：端到端自动采集流水线、受控能力生态、CDC 实时采集需单独立项评审'
+}
+
+/** 已收口阶段（M2）的 doing 遗留：降级为候选池，不再阻塞阶段收口 */
+const CLOSURE_RESIDUAL_KEYS = new Set(['base-observe', 'sso', 'openapi-doc'])
+
+const COMMITTED_KEYS = new Set(Object.values(COMMITTED_BY_STAGE).flat())
+
+for (const c of CAPABILITIES) {
+  if (c.status === 'done') continue
+  if (COMMITTED_KEYS.has(c.key)) {
+    c.commitment = 'commit'
+    continue
+  }
+  if (CLOSURE_RESIDUAL_KEYS.has(c.key)) {
+    c.commitment = 'candidate'
+    continue
+  }
+  if (c.stageKey in FROZEN_BY_STAGE) {
+    c.commitment = 'frozen'
+    c.trigger = FROZEN_BY_STAGE[c.stageKey]
+    continue
+  }
+  if (c.status === 'planned') c.commitment = 'candidate'
+}
 
 export function capMapOf(list: Capability[]): Map<string, Capability> {
   return new Map(list.map((c) => [c.key, c]))

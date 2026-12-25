@@ -5,12 +5,14 @@ import com.company.sdp.common.BizException;
 import com.company.sdp.common.Ids;
 import com.company.sdp.integration.datasource.SourceAdapter;
 import com.company.sdp.integration.datasource.SourceAdapterFactory;
+import com.company.sdp.integration.datasource.impl.DataServiceSourceAdapter;
 import com.company.sdp.integration.datasource.impl.DbSourceAdapter;
 import com.company.sdp.module.agent.dto.AiToolRequests;
 import com.company.sdp.module.agent.entity.AgentTrace;
 import com.company.sdp.module.agent.mapper.AgentTraceMapper;
 import com.company.sdp.module.audit.application.AuditService;
 import com.company.sdp.module.compliance.application.MaskingService;
+import com.company.sdp.module.governance.application.GovernanceService;
 import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m1demand.application.DemandAppService;
 import com.company.sdp.module.m1demand.domain.DemandStateMachine;
@@ -22,6 +24,8 @@ import com.company.sdp.module.m2source.entity.DataSourceEntity;
 import com.company.sdp.module.m8schedule.application.JobAppService;
 import com.company.sdp.module.m8schedule.dto.JobDTO;
 import com.company.sdp.module.m8schedule.entity.CollectJob;
+import com.company.sdp.module.quality.application.QualityService;
+import com.company.sdp.module.quality.entity.QualityRule;
 import com.company.sdp.security.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +36,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
@@ -46,6 +51,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -81,7 +87,10 @@ public class AgentToolService {
     private final JdbcTemplate resultJdbc;
     private final MaskingService maskingService;
     private final DbSourceAdapter dbSourceAdapter;
+    private final DataServiceSourceAdapter dataServiceSourceAdapter;
     private final SourceAdapterFactory adapterFactory;
+    private final GovernanceService governanceService;
+    private final QualityService qualityService;
     private final StringRedisTemplate redisTemplate;
     private final boolean redisEnabled;
     private final long dailyTokenLimit;
@@ -96,7 +105,9 @@ public class AgentToolService {
                            @Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc,
                            @Qualifier("resultJdbcTemplate") JdbcTemplate resultJdbc,
                            MaskingService maskingService, DbSourceAdapter dbSourceAdapter,
+                           DataServiceSourceAdapter dataServiceSourceAdapter,
                            SourceAdapterFactory adapterFactory,
+                           GovernanceService governanceService, QualityService qualityService,
                            @Qualifier("stringRedisTemplate") StringRedisTemplate redisTemplate,
                            @Value("${sdp.redis.enabled:true}") boolean redisEnabled,
                            @Value("${sdp.agent-tools.daily-token-limit:200000}") long dailyTokenLimit) {
@@ -111,7 +122,10 @@ public class AgentToolService {
         this.resultJdbc = resultJdbc;
         this.maskingService = maskingService;
         this.dbSourceAdapter = dbSourceAdapter;
+        this.dataServiceSourceAdapter = dataServiceSourceAdapter;
         this.adapterFactory = adapterFactory;
+        this.governanceService = governanceService;
+        this.qualityService = qualityService;
         this.redisTemplate = redisTemplate;
         this.redisEnabled = redisEnabled;
         this.dailyTokenLimit = dailyTokenLimit;
@@ -231,7 +245,8 @@ public class AgentToolService {
 
     /**
      * 读取数据源与脱敏后的连接配置，并按数据源类型拉取样例字段（P1-W3）：
-     * DB 来源限时 5s 查询少量样例行，样例值经 MaskingService.maskForAgent 强制脱敏（不看角色豁免）。
+     * DB 来源限时 5s 查询少量样例行，SERVICE 来源只读采样结果表（不触发采集），
+     * 样例值经 MaskingService.maskForAgent 强制脱敏（不看角色豁免）。
      */
     public Map<String, Object> loadSourceSchema(String sourceId) {
         DataSourceEntity raw = sourceAppService.require(sourceId);
@@ -284,6 +299,25 @@ public class AgentToolService {
                 } else {
                     fieldsStatus = "OK";
                     fieldsNote = "基于 " + rows.size() + " 行样例推断字段，样例值已强制脱敏";
+                }
+            } catch (Exception e) {
+                fieldsStatus = "FAILED";
+                fieldsNote = "样例字段拉取失败：" + sanitizeError(e.getMessage(), cfg);
+                log.warn("Agent schema sample failed sourceId={}: {}", sourceId, e.getMessage());
+            }
+        } else if ("SERVICE".equalsIgnoreCase(raw.getSourceType())) {
+            Map<String, Object> cfg = null;
+            try {
+                cfg = sourceAppService.decryptConfig(raw.getConnConfig());
+                List<Map<String, Object>> rows = dataServiceSourceAdapter.sampleResult(cfg, SAMPLE_ROW_LIMIT);
+                sampleRows = rows.size();
+                fields = buildFieldProfiles(rows);
+                if (rows.isEmpty()) {
+                    fieldsStatus = "EMPTY";
+                    fieldsNote = "结果表暂无样例数据（只读采样，未触发采集），无法推断字段";
+                } else {
+                    fieldsStatus = "OK";
+                    fieldsNote = "基于结果表 " + rows.size() + " 行样例推断字段（只读采样，未触发采集），样例值已强制脱敏";
                 }
             } catch (Exception e) {
                 fieldsStatus = "FAILED";
@@ -709,9 +743,34 @@ public class AgentToolService {
                 requirePermission("approval:view");
                 result = listPendingApprovals(args);
             }
+            case "get_approval_detail" -> {
+                requirePermission("approval:view");
+                result = getApprovalDetail(args);
+            }
+            case "get_demand_version_diff" -> {
+                requirePermission("demand:view");
+                result = getDemandVersionDiff(args);
+            }
+            case "assess_demand_feasibility" -> {
+                requirePermission("demand:view");
+                result = assessDemandFeasibility(args);
+            }
             case "quality_overview" -> {
                 requirePermission("quality:view");
                 result = qualityOverview(args);
+            }
+            case "quality_root_cause" -> {
+                requirePermission("quality:view");
+                result = qualityRootCause(args);
+            }
+            case "quality_rule_advice" -> {
+                requirePermission("quality:view");
+                result = qualityRuleAdvice(args);
+            }
+            case "update_quality_rule" -> {
+                requirePermission("quality:manage");
+                requireConfirm(req, tool);
+                result = updateQualityRule(args);
             }
             case "alert_overview" -> {
                 requirePermission("monitor:view");
@@ -721,12 +780,20 @@ public class AgentToolService {
                 requirePermission("audit:view");
                 result = auditSummary(args);
             }
+            case "governance_compliance_check" -> {
+                requirePermission("audit:view");
+                result = governanceComplianceCheck(args);
+            }
+            case "get_lineage_impact" -> {
+                requirePermission("lineage:view");
+                result = getLineageImpact(args);
+            }
             case "search_knowledge" -> result = searchKnowledge(args);
             default -> throw BizException.badRequest("未知工具：" + tool);
         }
         String bizId = traceId;
         if (result != null) {
-            for (String key : List.of("demandId", "sourceId", "jobId", "draftId", "scriptId")) {
+            for (String key : List.of("demandId", "sourceId", "jobId", "draftId", "scriptId", "ruleId")) {
                 Object v = result.get(key);
                 if (v != null && StringUtils.hasText(String.valueOf(v))) {
                     bizId = String.valueOf(v);
@@ -1539,28 +1606,81 @@ public class AgentToolService {
 
     private Map<String, Object> searchKnowledge(Map<String, Object> args) {
         String query = argStr(args, "query");
+        String category = argStr(args, "category");
+        String sourceType = argStr(args, "sourceType");
         int topK = clamp(argInt(args, "topK", 3), 1, 5);
-        String q = query == null ? "" : query;
+        String q = query == null ? "" : query.trim();
+        String qLower = q.toLowerCase(Locale.ROOT);
+        String cacheKey = null;
+        if (redisEnabled) {
+            cacheKey = "sdp:agent:kb:v2:" + sha256Hex(q + "|" + (category == null ? "" : category)
+                    + "|" + (sourceType == null ? "" : sourceType.toUpperCase(Locale.ROOT)) + "|" + topK);
+            try {
+                String cached = redisTemplate.opsForValue().get(cacheKey);
+                if (StringUtils.hasText(cached)) {
+                    Map<String, Object> hit = objectMapper.readValue(cached,
+                            new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {
+                            });
+                    hit.put("cached", true);
+                    return hit;
+                }
+            } catch (Exception e) {
+                log.debug("agent kb cache read failed: {}", e.getMessage());
+            }
+        }
+        String catFilter = category == null ? null : category.trim();
+        String stTrim = sourceType == null ? null : sourceType.trim();
+        String stLower = stTrim == null ? null : stTrim.toLowerCase(Locale.ROOT);
         List<Map<String, Object>> scored = new ArrayList<>();
         for (String[] item : PLATFORM_KNOWLEDGE) {
-            String text = item[0] + " " + item[1] + " " + item[2];
+            String title = item[0];
+            String keywords = item[1];
+            String content = item[2];
+            String itemCategory = knowledgeCategory(title);
+            if (StringUtils.hasText(catFilter) && !itemCategory.equals(catFilter)
+                    && !itemCategory.contains(catFilter) && !catFilter.contains(itemCategory)) {
+                continue;
+            }
+            String text = title + " " + keywords + " " + content;
+            String lowerText = text.toLowerCase(Locale.ROOT);
             int score = 0;
-            for (int i = 0; i < q.length() - 1; i++) {
-                String gram = q.substring(i, i + 2).trim();
-                if (!gram.isEmpty() && text.contains(gram)) {
-                    score += 2;
+            List<String> matched = new ArrayList<>();
+            if (!qLower.isEmpty()) {
+                for (int i = 0; i < qLower.length() - 1; i++) {
+                    String gram = qLower.substring(i, i + 2).trim();
+                    if (!gram.isEmpty() && lowerText.contains(gram)) {
+                        score += 2;
+                    }
                 }
             }
-            for (String kw : item[1].split(",")) {
-                if (StringUtils.hasText(kw) && q.contains(kw.trim())) {
-                    score += 5;
+            for (String kw : keywords.split(",")) {
+                String k = kw.trim();
+                if (!StringUtils.hasText(k)) {
+                    continue;
                 }
+                if (qLower.contains(k.toLowerCase(Locale.ROOT))) {
+                    score += 5;
+                    if (qLower.equals(k.toLowerCase(Locale.ROOT))) {
+                        score += 3;
+                    }
+                    matched.add(k);
+                }
+            }
+            if (!q.isEmpty() && (title.contains(q) || q.contains(title))) {
+                score += 6;
+            }
+            if (stLower != null && (lowerText.contains(stLower)
+                    || title.toLowerCase(Locale.ROOT).contains(stLower))) {
+                score += 6;
+                matched.add(stTrim);
             }
             if (score > 0 || q.isEmpty()) {
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("title", item[0]);
-                m.put("content", item[2]);
+                m.put("title", title);
+                m.put("category", itemCategory);
+                m.put("content", content);
                 m.put("score", score);
+                m.put("matched", matched.size() > 5 ? new ArrayList<>(matched.subList(0, 5)) : matched);
                 scored.add(m);
             }
         }
@@ -1568,9 +1688,1985 @@ public class AgentToolService {
         List<Map<String, Object>> top = scored.size() > topK ? new ArrayList<>(scored.subList(0, topK)) : scored;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("query", q);
+        out.put("category", catFilter);
+        out.put("sourceType", sourceType);
         out.put("items", top);
-        out.put("note", top.isEmpty() ? "知识库未命中，可换个关键词（如：主流程、数据源、技术映射、任务、权限、Webhook、开放 API）" : "");
+        out.put("cached", false);
+        out.put("note", top.isEmpty()
+                ? "知识库未命中，可换个关键词或去掉 category 过滤（可选分类：流程/权限/数据源/映射/任务/结果质量/告警/审批/审计合规/AI/集成/治理）"
+                : "");
+        if (cacheKey != null) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(out), Duration.ofSeconds(600));
+            } catch (Exception e) {
+                log.debug("agent kb cache write failed: {}", e.getMessage());
+            }
+        }
         return out;
+    }
+
+    private static final Map<String, String> KNOWLEDGE_CATEGORY = Map.ofEntries(
+            Map.entry("采集主流程", "流程"),
+            Map.entry("角色与权限", "权限"),
+            Map.entry("数据源类型与配置", "数据源"),
+            Map.entry("技术映射补全", "映射"),
+            Map.entry("采集任务与调度", "任务"),
+            Map.entry("采集结果与质量", "结果质量"),
+            Map.entry("告警与监控", "告警"),
+            Map.entry("审批中心", "审批"),
+            Map.entry("审计与合规", "审计合规"),
+            Map.entry("AI 助手能力与安全", "AI"),
+            Map.entry("数据源样例字段", "数据源"),
+            Map.entry("Webhook 结果订阅", "集成"),
+            Map.entry("开放 API 接入与调试", "集成"),
+            Map.entry("企业 SSO 接入", "集成"),
+            Map.entry("血缘与影响分析", "治理"),
+            Map.entry("质量规则与阈值", "治理"));
+
+    private String knowledgeCategory(String title) {
+        return KNOWLEDGE_CATEGORY.getOrDefault(title, "其他");
+    }
+
+    // ==================== 迭代三（M3）：审核者 AI 辅助（只读） ====================
+
+    /** 审核上下文：按 bizType+bizId 汇总待审对象的详情、校验结果与风险点，不执行审批。 */
+    private Map<String, Object> getApprovalDetail(Map<String, Object> args) {
+        String bizType = requireArg(args, "bizType").toUpperCase(Locale.ROOT);
+        String bizId = requireArg(args, "bizId");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bizType", bizType);
+        out.put("bizId", bizId);
+        List<String> riskPoints = new ArrayList<>();
+        List<String> suggestions = new ArrayList<>();
+        String targetName = "待审对象";
+        switch (bizType) {
+            case "DEMAND" -> {
+                out.put("demandId", bizId);
+                List<Map<String, Object>> rows = bizJdbc.queryForList(
+                        "SELECT demand_id AS demandId, demand_name AS demandName, status, owner_id AS ownerId, "
+                                + "priority, auth_basis AS authBasis, usage_limit AS usageLimit, share_scope AS shareScope, "
+                                + "cross_border AS crossBorder, cross_border_status AS crossBorderStatus, "
+                                + "cross_border_note AS crossBorderNote, result_table_name AS resultTableName, "
+                                + "field_list AS fieldList, version, source_id AS sourceId, source_type AS sourceType, "
+                                + "create_time AS createTime, update_time AS updateTime "
+                                + "FROM collect_demand WHERE demand_id = ? AND is_deleted = 0", bizId);
+                if (rows.isEmpty()) {
+                    throw BizException.notFound("需求不存在：" + bizId);
+                }
+                Map<String, Object> row = new LinkedHashMap<>(rows.get(0));
+                List<Map<String, Object>> fields = parseObjectListLike(row.remove("fieldList"));
+                row.put("fieldCount", fields.size());
+                row.put("fields", fields.size() > 30 ? new ArrayList<>(fields.subList(0, 30)) : fields);
+                out.put("demand", row);
+                targetName = "需求「" + blankDash(strOf(row.get("demandName"))) + "」";
+                DemandApi.Snapshot snap = demandApi.load(bizId);
+                if (snap != null) {
+                    List<DemandApi.Mapping> mappings = demandApi.mappings(snap.demandId(), snap.version());
+                    List<String> missing = new ArrayList<>();
+                    for (DemandApi.Mapping m : mappings) {
+                        if (!StringUtils.hasText(m.sourceField()) && !StringUtils.hasText(m.defaultValue())) {
+                            missing.add(m.resultField());
+                        }
+                    }
+                    Map<String, Object> mappingCtx = new LinkedHashMap<>();
+                    mappingCtx.put("mappingCount", mappings.size());
+                    mappingCtx.put("mappingsComplete", !mappings.isEmpty() && missing.isEmpty());
+                    mappingCtx.put("missingSourceFields", missing.size() > 20 ? new ArrayList<>(missing.subList(0, 20)) : missing);
+                    out.put("mapping", mappingCtx);
+                    if (!missing.isEmpty()) {
+                        riskPoints.add("有 " + missing.size() + " 个字段未配置源字段/默认值（示例："
+                                + String.join("、", missing.subList(0, Math.min(5, missing.size()))) + "）");
+                    }
+                }
+                if (!StringUtils.hasText(strOf(row.get("authBasis")))) {
+                    riskPoints.add("授权依据（authBasis）为空，不满足合规硬门禁");
+                }
+                if (isTrueFlag(row.get("crossBorder"))) {
+                    String cs = strOf(row.get("crossBorderStatus"));
+                    if (!"已通过".equals(cs)) {
+                        riskPoints.add("需求涉及数据出境，出境安全评估状态为「" + (StringUtils.hasText(cs) ? cs : "未评估") + "」，需确认评估是否完成");
+                    }
+                }
+                if (row.get("priority") instanceof Number p && p.intValue() >= 4) {
+                    riskPoints.add("优先级较高（P" + p.intValue() + "），请核对时效与使用方");
+                }
+                int versionCount = countBiz("SELECT COUNT(*) FROM collect_demand_history WHERE demand_id = ?", bizId);
+                out.put("versionCount", versionCount);
+                out.put("approvalRecords", queryApprovalRecords("DEMAND", bizId));
+                suggestions.add("核对字段清单（共 " + fields.size() + " 个）、授权依据、允许用途、共享范围与是否涉及数据出境是否一致");
+                if (versionCount > 1) {
+                    suggestions.add("需求存在多个历史版本，建议先用 get_demand_version_diff 对比版本差异");
+                }
+            }
+            case "SCRIPT" -> {
+                out.put("scriptId", bizId);
+                List<Map<String, Object>> rows = bizJdbc.queryForList(
+                        "SELECT s.script_id AS scriptId, s.demand_id AS demandId, d.demand_name AS demandName, s.name, "
+                                + "s.language, s.version, s.status, s.owner_id AS ownerId, "
+                                + "s.dependency_manifest AS dependencyManifest, s.params, "
+                                + "LEFT(s.content, 600) AS contentPreview, CHAR_LENGTH(s.content) AS contentLength, "
+                                + "s.create_time AS createTime, s.update_time AS updateTime "
+                                + "FROM custom_script s LEFT JOIN collect_demand d ON d.demand_id = s.demand_id "
+                                + "WHERE s.script_id = ?", bizId);
+                if (rows.isEmpty()) {
+                    throw BizException.notFound("脚本草案不存在：" + bizId);
+                }
+                Map<String, Object> row = new LinkedHashMap<>(rows.get(0));
+                out.put("script", row);
+                targetName = "脚本草案「" + blankDash(strOf(row.get("name"))) + "」";
+                if (StringUtils.hasText(strOf(row.get("demandId")))) {
+                    out.put("demandId", row.get("demandId"));
+                }
+                if (!StringUtils.hasText(strOf(row.get("demandId")))) {
+                    riskPoints.add("脚本未关联采集需求，无法核验采集口径与字段映射");
+                }
+                if (!StringUtils.hasText(strOf(row.get("dependencyManifest")))) {
+                    riskPoints.add("未登记依赖清单（dependencyManifest），执行环境依赖可能不可控");
+                }
+                String content = strOf(row.get("contentPreview"));
+                if (content != null) {
+                    String lower = content.toLowerCase(Locale.ROOT);
+                    if (lower.contains("password") || lower.contains("secret") || lower.contains("token")
+                            || lower.contains("api_key")) {
+                        riskPoints.add("脚本内容疑似包含凭据关键字（password/secret/token/api_key），需确认未硬编码敏感信息");
+                    }
+                }
+                out.put("approvalRecords", queryApprovalRecords("SCRIPT", bizId));
+                suggestions.add("核对脚本输出字段是否与需求字段清单一致、依赖是否在允许范围内、是否存在硬编码凭据与越权访问");
+            }
+            case "MAPPING" -> {
+                out.put("draftId", bizId);
+                List<Map<String, Object>> rows = bizJdbc.queryForList(
+                        "SELECT m.draft_id AS draftId, m.demand_id AS demandId, d.demand_name AS demandName, "
+                                + "m.trace_id AS traceId, m.items_json AS itemsJson, m.issue_count AS issueCount, "
+                                + "m.status, m.submit_time AS submitTime, m.create_time AS createTime "
+                                + "FROM agent_mapping_draft m LEFT JOIN collect_demand d ON d.demand_id = m.demand_id "
+                                + "WHERE m.draft_id = ?", bizId);
+                if (rows.isEmpty()) {
+                    throw BizException.notFound("映射草稿不存在：" + bizId);
+                }
+                Map<String, Object> row = new LinkedHashMap<>(rows.get(0));
+                List<Map<String, Object>> items = parseObjectListLike(row.remove("itemsJson"));
+                row.put("itemCount", items.size());
+                out.put("mappingDraft", row);
+                targetName = "映射草案（需求 " + blankDash(strOf(row.get("demandName"))) + "）";
+                if (StringUtils.hasText(strOf(row.get("demandId")))) {
+                    out.put("demandId", row.get("demandId"));
+                }
+                out.put("items", items.size() > 30 ? new ArrayList<>(items.subList(0, 30)) : items);
+                int issueCount = numOf(row.get("issueCount"));
+                if (issueCount > 0) {
+                    riskPoints.add("映射草稿存在 " + issueCount + " 个校验问题，建议逐项确认源字段/默认值/数据类型");
+                }
+                if (items.isEmpty()) {
+                    riskPoints.add("映射草稿内容为空，无法审核");
+                }
+                out.put("approvalRecords", queryApprovalRecords("MAPPING", bizId));
+                suggestions.add("核对每个字段的 sourceField/defaultValue/dataType 是否与数据源样例字段一致，tableKey 与结果表口径是否一致");
+            }
+            default -> throw BizException.badRequest("bizType 仅支持 DEMAND/SCRIPT/MAPPING");
+        }
+        out.put("riskPoints", riskPoints);
+        out.put("suggestions", suggestions);
+        StringBuilder opinion = new StringBuilder();
+        if (riskPoints.isEmpty()) {
+            opinion.append("经核查，").append(targetName).append("材料完整、未发现明显风险点，建议审核通过。");
+        } else {
+            opinion.append("经核查，").append(targetName).append("存在以下需关注事项：");
+            int max = Math.min(5, riskPoints.size());
+            for (int i = 0; i < max; i++) {
+                opinion.append(i + 1).append(". ").append(riskPoints.get(i)).append("；");
+            }
+            if (riskPoints.size() > max) {
+                opinion.append("等共 ").append(riskPoints.size()).append(" 项；");
+            }
+            opinion.append("请结合实际确认后决定通过或驳回。");
+        }
+        if (!suggestions.isEmpty()) {
+            opinion.append("审核要点：").append(suggestions.get(0)).append("。");
+        }
+        out.put("opinionDraft", opinion.toString());
+        out.put("note", "本工具只提供审核上下文、风险提示与审核意见草稿，不会执行审批；通过/驳回请在审批中心由审核者人工操作（可在审批弹窗点击「AI 审核建议」将草稿回填到审批意见）");
+        return out;
+    }
+
+    /** 需求历史版本对比：基于 collect_demand_history 快照比对元数据/合规属性与字段清单变化。 */
+    private Map<String, Object> getDemandVersionDiff(Map<String, Object> args) {
+        String demandId = requireArg(args, "demandId");
+        Integer fromReq = argIntOrNull(args, "fromVersion");
+        Integer toReq = argIntOrNull(args, "toVersion");
+        List<Map<String, Object>> rows;
+        try {
+            rows = bizJdbc.queryForList("SELECT history_id AS historyId, version, action, from_status AS fromStatus, "
+                    + "to_status AS toStatus, remark, snapshot, operator_id AS operatorId, create_time AS createTime "
+                    + "FROM collect_demand_history WHERE demand_id = ? ORDER BY version ASC, history_id ASC", demandId);
+        } catch (Exception e) {
+            rows = List.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("demandId", demandId);
+        if (rows.isEmpty()) {
+            CollectDemand demand = demandAppService.require(demandId);
+            out.put("demandName", demand.getDemandName());
+            out.put("versions", List.of());
+            out.put("attributeChanges", List.of());
+            out.put("fieldDiff", emptyFieldDiff());
+            out.put("riskPoints", List.of());
+            out.put("suggestions", List.of("该需求暂无历史版本快照，可在需求详情页查看当前字段与映射"));
+            out.put("note", "无历史版本可供对比");
+            return out;
+        }
+        Map<Integer, Map<String, Object>> latestByVersion = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            latestByVersion.put(numOf(row.get("version")), row);
+        }
+        List<Integer> versions = new ArrayList<>(latestByVersion.keySet());
+        versions.sort(Integer::compareTo);
+        int latestVersion = versions.get(versions.size() - 1);
+        int toVersion = toReq == null ? latestVersion : toReq;
+        int fromVersion;
+        if (fromReq != null) {
+            fromVersion = fromReq;
+        } else {
+            int idx = versions.indexOf(toVersion);
+            fromVersion = idx > 0 ? versions.get(idx - 1) : versions.get(0);
+        }
+        if (!latestByVersion.containsKey(fromVersion) || !latestByVersion.containsKey(toVersion)) {
+            throw BizException.badRequest("版本不存在，可用版本：" + versions);
+        }
+        Map<String, Object> fromRow = latestByVersion.get(fromVersion);
+        Map<String, Object> toRow = latestByVersion.get(toVersion);
+        Map<String, Object> fromSnap = parseJson(strOf(fromRow.get("snapshot")));
+        Map<String, Object> toSnap = parseJson(strOf(toRow.get("snapshot")));
+        out.put("demandName", toSnap.getOrDefault("demandName", fromSnap.get("demandName")));
+        out.put("versions", versions);
+        out.put("from", versionMeta(fromRow, fromVersion));
+        out.put("to", versionMeta(toRow, toVersion));
+
+        List<String> riskPoints = new ArrayList<>();
+        List<String> suggestions = new ArrayList<>();
+        List<Map<String, Object>> attributeChanges = new ArrayList<>();
+        addAttrChange(attributeChanges, fromSnap, toSnap, "demandName", "需求名称", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "resultTableName", "结果表名", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "status", "需求状态", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "priority", "优先级", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "authBasis", "授权依据", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "usageLimit", "允许用途", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "shareScope", "共享范围上限", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "crossBorder", "是否涉及数据出境", true);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "crossBorderStatus", "出境评估状态", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "sourceId", "关联数据源", false);
+        addAttrChange(attributeChanges, fromSnap, toSnap, "sourceType", "数据源类型", false);
+
+        String fromAuth = strOf(fromSnap.get("authBasis"));
+        String toAuth = strOf(toSnap.get("authBasis"));
+        if (!Objects.equals(trimToNull(fromAuth), trimToNull(toAuth))) {
+            riskPoints.add("授权依据变更：" + blankDash(fromAuth) + " → " + blankDash(toAuth) + "，属于合规硬门禁变更，需重点核验");
+        }
+        Set<String> fromUsage = splitSet(strOf(fromSnap.get("usageLimit")));
+        Set<String> toUsage = splitSet(strOf(toSnap.get("usageLimit")));
+        if (!fromUsage.equals(toUsage)) {
+            if (toUsage.isEmpty()) {
+                riskPoints.add("允许用途由受限（" + String.join("、", fromUsage) + "）变为不限制，使用范围扩大");
+            } else if (fromUsage.isEmpty()) {
+                suggestions.add("允许用途由不限制收窄为：" + String.join("、", toUsage));
+            } else {
+                Set<String> addedUsage = new LinkedHashSet<>(toUsage);
+                addedUsage.removeAll(fromUsage);
+                Set<String> removedUsage = new LinkedHashSet<>(fromUsage);
+                removedUsage.removeAll(toUsage);
+                if (!addedUsage.isEmpty()) {
+                    riskPoints.add("允许用途新增：" + String.join("、", addedUsage));
+                }
+                if (!removedUsage.isEmpty()) {
+                    suggestions.add("允许用途移除：" + String.join("、", removedUsage));
+                }
+            }
+        }
+        String fromShare = strOf(fromSnap.get("shareScope"));
+        String toShare = strOf(toSnap.get("shareScope"));
+        if (!Objects.equals(fromShare, toShare)) {
+            int fromRank = shareScopeRank(fromShare);
+            int toRank = shareScopeRank(toShare);
+            if (toRank > fromRank) {
+                riskPoints.add("共享范围扩大：" + blankDash(fromShare) + " → " + blankDash(toShare) + "，请核验共享对象与审批依据");
+            } else if (toRank >= 0 && fromRank >= 0) {
+                suggestions.add("共享范围收窄：" + blankDash(fromShare) + " → " + blankDash(toShare));
+            }
+        }
+        boolean fromCross = isTrueFlag(fromSnap.get("crossBorder"));
+        boolean toCross = isTrueFlag(toSnap.get("crossBorder"));
+        if (!fromCross && toCross) {
+            riskPoints.add("变更后新增「涉及数据出境」，需补充出境安全评估（当前状态：" + blankDash(strOf(toSnap.get("crossBorderStatus"))) + "）");
+        } else if (fromCross && !toCross) {
+            suggestions.add("变更后不再涉及数据出境，可同步更新出境评估记录");
+        }
+        if (toCross && "未通过".equals(strOf(toSnap.get("crossBorderStatus")))) {
+            riskPoints.add("出境安全评估状态为「未通过」，不得继续对外提供或出境");
+        }
+        if (fromSnap.get("priority") instanceof Number fp && toSnap.get("priority") instanceof Number tp
+                && tp.intValue() < fp.intValue()) {
+            riskPoints.add("优先级由 P" + fp.intValue() + " 提升为 P" + tp.intValue() + "（数值越小优先级越高），请确认排期与使用方");
+        }
+
+        Map<String, Map<String, Object>> fromFields = indexFields(parseObjectListLike(fromSnap.get("fieldList")));
+        Map<String, Map<String, Object>> toFields = indexFields(parseObjectListLike(toSnap.get("fieldList")));
+        List<Map<String, Object>> added = new ArrayList<>();
+        List<Map<String, Object>> removed = new ArrayList<>();
+        List<Map<String, Object>> changed = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> e : toFields.entrySet()) {
+            Map<String, Object> before = fromFields.get(e.getKey());
+            if (before == null) {
+                added.add(fieldBrief(e.getValue()));
+                continue;
+            }
+            List<Map<String, Object>> changes = new ArrayList<>();
+            collectFieldChange(changes, before, e.getValue(), "dataType", "数据类型", false);
+            collectFieldChange(changes, before, e.getValue(), "bizMeaning", "业务含义", false);
+            collectFieldChange(changes, before, e.getValue(), "isRequired", "是否必填", true);
+            collectFieldChange(changes, before, e.getValue(), "validateRule", "校验规则", false);
+            collectFieldChange(changes, before, e.getValue(), "transformRule", "转换规则", false);
+            collectFieldChange(changes, before, e.getValue(), "defaultValue", "默认值", false);
+            collectFieldChange(changes, before, e.getValue(), "sourceField", "源字段", false);
+            if (!changes.isEmpty()) {
+                Map<String, Object> ch = fieldBrief(e.getValue());
+                ch.put("changes", changes);
+                changed.add(ch);
+            }
+        }
+        for (Map.Entry<String, Map<String, Object>> e : fromFields.entrySet()) {
+            if (!toFields.containsKey(e.getKey())) {
+                removed.add(fieldBrief(e.getValue()));
+            }
+        }
+        Map<String, Object> fieldDiff = new LinkedHashMap<>();
+        fieldDiff.put("fromCount", fromFields.size());
+        fieldDiff.put("toCount", toFields.size());
+        fieldDiff.put("added", added);
+        fieldDiff.put("removed", removed);
+        fieldDiff.put("changed", changed);
+        out.put("fieldDiff", fieldDiff);
+        if (!removed.isEmpty()) {
+            riskPoints.add("删除字段 " + removed.size() + " 个：" + fieldNamesText(removed) + "，请确认下游使用与结果表兼容性");
+        }
+        if (!changed.isEmpty()) {
+            riskPoints.add("字段定义变更 " + changed.size() + " 个（" + fieldNamesText(changed) + "），需确认下游口径与映射同步");
+        }
+        if (!added.isEmpty()) {
+            suggestions.add("新增字段 " + added.size() + " 个（" + fieldNamesText(added) + "），审核通过后需由采集执行者补全技术映射");
+        }
+        out.put("attributeChanges", attributeChanges);
+        out.put("riskPoints", riskPoints);
+        out.put("suggestions", suggestions);
+        out.put("note", "版本对比基于 collect_demand_history 历史快照，仅反映需求元数据与字段清单变化；技术映射/任务/质量变化请结合 get_demand_overview 判断");
+        return out;
+    }
+
+    // ==================== 迭代三（M3）：需求提交者 AI 辅助（只读） ====================
+
+    /**
+     * 需求可行性评估与语义查重（只读）：校验需求名称/说明/授权依据/字段清单/用途/共享范围/出境声明等要素，
+     * 按平台已有需求做名称 bigram Dice 相似度 + 字段重合查重，给出可行性等级、扣分项、查重候选与规范草稿。
+     */
+    private Map<String, Object> assessDemandFeasibility(Map<String, Object> args) {
+        String demandName = argStr(args, "demandName");
+        if (!StringUtils.hasText(demandName)) {
+            throw BizException.badRequest("缺少参数：demandName");
+        }
+        String description = argStr(args, "description");
+        if (description == null) {
+            description = argStr(args, "descText");
+        }
+        String authBasis = argStr(args, "authBasis");
+        String resultTableName = argStr(args, "resultTableName");
+        String shareScope = argStr(args, "shareScope");
+        boolean crossBorder = argBool(args, "crossBorder", false);
+        Integer priority = argIntOrNull(args, "priority");
+        List<String> usages = parseUsageLimitArg(args.get("usageLimit"));
+        Object rawFields = args.get("fields");
+        if (rawFields == null) {
+            rawFields = args.get("fieldList");
+        }
+        List<Map<String, Object>> inputFields = new ArrayList<>();
+        if (rawFields instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    inputFields.add(castMap(m));
+                }
+            }
+        } else if (rawFields != null) {
+            inputFields = parseObjectListLike(rawFields);
+        }
+
+        List<String> blockers = new ArrayList<>();
+        List<String> cautions = new ArrayList<>();
+        List<String> strengths = new ArrayList<>();
+        List<String> suggestions = new ArrayList<>();
+        List<String> missingElements = new ArrayList<>();
+
+        if (demandName.length() > 100) {
+            blockers.add("需求名称超过 100 个字符");
+        }
+        if (demandName.length() < 4) {
+            cautions.add("需求名称偏短，建议包含业务对象与用途，便于检索与查重");
+        } else {
+            strengths.add("已明确需求名称");
+        }
+        if (!StringUtils.hasText(authBasis)) {
+            blockers.add("缺少授权依据（authBasis），不满足合规硬门禁");
+            missingElements.add("授权依据（authBasis）");
+        } else if (authBasis.length() > 64) {
+            blockers.add("授权依据超过 64 个字符");
+        } else {
+            strengths.add("已提供授权依据");
+        }
+        if (!StringUtils.hasText(description)) {
+            cautions.add("缺少需求说明，建议补充采集目的、使用方、更新频率与字段口径");
+            missingElements.add("需求说明（description）");
+        } else if (description.length() > 10000) {
+            blockers.add("需求说明超过 10000 个字符");
+        } else {
+            strengths.add("已填写需求说明");
+        }
+        if (resultTableName != null && resultTableName.length() > 128) {
+            blockers.add("结果表名描述超过 128 个字符");
+        }
+        int effPriority = priority == null ? 3 : priority;
+        if (effPriority < 1 || effPriority > 5) {
+            blockers.add("优先级范围应为 1-5（当前：" + effPriority + "）");
+        } else if (effPriority >= 4) {
+            cautions.add("优先级 P" + effPriority + " 较高，需确认时效与资源排期");
+        }
+        List<String> allowedUsage = List.of("内部分析", "报表统计", "模型训练", "对外服务", "二次交易");
+        List<String> invalidUsage = new ArrayList<>();
+        for (String u : usages) {
+            if (!allowedUsage.contains(u)) {
+                invalidUsage.add(u);
+            }
+        }
+        if (!invalidUsage.isEmpty()) {
+            blockers.add("允许用途包含不支持的值：" + String.join("、", invalidUsage)
+                    + "（可选：内部分析/报表统计/模型训练/对外服务/二次交易）");
+        } else if (usages.isEmpty()) {
+            cautions.add("未填写允许用途（usageLimit），若后续导出/共享将按不限制处理，建议明确用途");
+        } else if (usages.contains("对外服务") || usages.contains("二次交易")) {
+            cautions.add("允许用途包含「" + (usages.contains("二次交易") ? "二次交易" : "对外服务")
+                    + "」，合规风险较高，需确认授权依据与脱敏要求");
+        } else {
+            strengths.add("已明确允许用途");
+        }
+        List<String> allowedScopes = List.of("仅本人", "部门内", "跨部门", "对外共享");
+        if (StringUtils.hasText(shareScope)) {
+            if (!allowedScopes.contains(shareScope)) {
+                cautions.add("共享范围取值不在标准范围（仅本人/部门内/跨部门/对外共享）：" + shareScope);
+            } else if ("对外共享".equals(shareScope)) {
+                cautions.add("共享范围为「对外共享」，需确认对外共享审批与脱敏要求");
+            } else {
+                strengths.add("共享范围明确（" + shareScope + "）");
+            }
+        } else {
+            missingElements.add("共享范围（shareScope，默认部门内）");
+        }
+        if (crossBorder) {
+            cautions.add("涉及数据出境：需先完成出境安全评估（crossBorderStatus=已通过），未通过前不得对外提供或出境");
+            strengths.add("已声明数据出境属性");
+        }
+
+        // 字段清单校验与规范归一
+        List<Map<String, Object>> normalizedFields = new ArrayList<>();
+        List<String> fieldIssues = new ArrayList<>();
+        Set<String> seenFields = new LinkedHashSet<>();
+        Set<String> tableKeys = new LinkedHashSet<>();
+        boolean hasBlankTableKey = false;
+        int missingBizMeaning = 0;
+        int missingRule = 0;
+        int fieldCount = inputFields.size();
+        if (fieldCount == 0) {
+            blockers.add("字段清单为空（fields），无法评估采集范围");
+            missingElements.add("字段清单（fields）");
+        } else if (fieldCount > MAX_CREATE_DEMAND_FIELDS) {
+            blockers.add("字段数量超过上限 " + MAX_CREATE_DEMAND_FIELDS + " 个（当前 " + fieldCount + " 个）");
+        }
+        int idx = 0;
+        for (Map<String, Object> raw : inputFields) {
+            idx++;
+            String resultField = argStr(raw, "resultField");
+            if (resultField == null) {
+                blockers.add("字段清单第 " + idx + " 项缺少 resultField");
+                continue;
+            }
+            if (resultField.length() > 64) {
+                blockers.add("字段「" + resultField + "」超过 64 个字符");
+            }
+            String tableKey = DemandApi.normalizeTableKey(argStr(raw, "tableKey"));
+            if (!tableKey.isEmpty() && !tableKey.matches("[A-Za-z0-9_]{1,40}")) {
+                blockers.add("字段「" + resultField + "」的 tableKey 不合法（仅字母/数字/下划线，长度≤40）：" + tableKey);
+            }
+            if (tableKey.isEmpty()) {
+                hasBlankTableKey = true;
+            } else {
+                tableKeys.add(tableKey);
+            }
+            String dedupeKey = tableKey.toLowerCase(Locale.ROOT) + "::" + resultField.toLowerCase(Locale.ROOT);
+            if (!seenFields.add(dedupeKey)) {
+                blockers.add("字段重复：" + (tableKey.isEmpty() ? resultField : tableKey + "." + resultField));
+            }
+            String rawDataType = argStr(raw, "dataType");
+            String dataType = normalizeDataType(rawDataType);
+            if (!ALLOWED_DATA_TYPES.contains(dataType)) {
+                blockers.add("字段「" + resultField + "」数据类型不支持：" + dataType + "（允许：字符串/整型/浮点/日期/布尔）");
+                dataType = "字符串";
+            }
+            String sourceField = argStr(raw, "sourceField");
+            String transformRule = argStr(raw, "transformRule");
+            String validateRule = argStr(raw, "validateRule");
+            String defaultValue = argStr(raw, "defaultValue");
+            String bizMeaning = argStr(raw, "bizMeaning");
+            if (sourceField != null && sourceField.length() > 128) {
+                blockers.add("字段「" + resultField + "」源字段超过 128 个字符");
+            }
+            if (transformRule != null && transformRule.length() > 255) {
+                blockers.add("字段「" + resultField + "」转换规则超过 255 个字符");
+            }
+            if (validateRule != null && validateRule.length() > 255) {
+                blockers.add("字段「" + resultField + "」校验规则超过 255 个字符");
+            }
+            if (defaultValue != null && defaultValue.length() > 255) {
+                blockers.add("字段「" + resultField + "」默认值超过 255 个字符");
+            }
+            if (bizMeaning != null && bizMeaning.length() > 255) {
+                blockers.add("字段「" + resultField + "」业务含义超过 255 个字符");
+            }
+            if (rawDataType != null && !rawDataType.equals(dataType)) {
+                fieldIssues.add("字段「" + resultField + "」数据类型「" + rawDataType + "」已归一为「" + dataType + "」");
+            }
+            if (!StringUtils.hasText(bizMeaning)) {
+                missingBizMeaning++;
+            }
+            if (!StringUtils.hasText(validateRule) && !StringUtils.hasText(transformRule)) {
+                missingRule++;
+            }
+            Map<String, Object> nf = new LinkedHashMap<>();
+            nf.put("tableKey", tableKey);
+            nf.put("resultField", resultField);
+            nf.put("dataType", dataType);
+            if (sourceField != null) {
+                nf.put("sourceField", sourceField);
+            }
+            if (transformRule != null) {
+                nf.put("transformRule", transformRule);
+            }
+            if (validateRule != null) {
+                nf.put("validateRule", validateRule);
+            }
+            if (defaultValue != null) {
+                nf.put("defaultValue", defaultValue);
+            }
+            nf.put("isRequired", isTrueFlag(raw.containsKey("isRequired") ? raw.get("isRequired") : raw.get("required")));
+            if (bizMeaning != null) {
+                nf.put("bizMeaning", bizMeaning);
+            }
+            normalizedFields.add(nf);
+        }
+        if (!tableKeys.isEmpty() && hasBlankTableKey) {
+            blockers.add("多结果表场景下每个字段都必须填写 tableKey（结果表名）");
+        }
+        if (tableKeys.size() > 1) {
+            strengths.add("已按多结果表拆分字段（" + String.join("、", tableKeys) + "）");
+        } else if (fieldCount > 0 && tableKeys.size() == 1) {
+            fieldIssues.add("全部字段使用同一 tableKey（" + tableKeys.iterator().next() + "），若为单表可留空 tableKey");
+        }
+        if (missingBizMeaning > 0) {
+            cautions.add(missingBizMeaning + " 个字段缺少业务含义（bizMeaning），建议补充便于审核与维护");
+        }
+        if (fieldCount > 0 && missingRule == fieldCount) {
+            suggestions.add("字段均未配置校验规则/转换规则（validateRule/transformRule），建议对关键字段补充完整性/格式校验");
+        }
+
+        // 语义查重：与平台已有需求比对名称相似度、字段重合与结果表名
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        Set<String> inputFieldSet = new LinkedHashSet<>();
+        for (Map<String, Object> f : normalizedFields) {
+            String rf = strOf(f.get("resultField"));
+            if (StringUtils.hasText(rf)) {
+                inputFieldSet.add(rf.toLowerCase(Locale.ROOT));
+            }
+        }
+        try {
+            List<Map<String, Object>> existing = bizJdbc.queryForList(
+                    "SELECT demand_id AS demandId, demand_name AS demandName, status, field_list AS fieldList, "
+                            + "result_table_name AS resultTableName, owner_name AS ownerName, create_time AS createTime "
+                            + "FROM collect_demand WHERE is_deleted = 0 ORDER BY create_time DESC LIMIT 500");
+            for (Map<String, Object> d : existing) {
+                String otherName = strOf(d.get("demandName"));
+                double nameSim = bigramDice(demandName, otherName);
+                List<Map<String, Object>> otherFields = parseObjectListLike(d.get("fieldList"));
+                Set<String> otherFieldSet = new LinkedHashSet<>();
+                for (Map<String, Object> f : otherFields) {
+                    String rf = strOf(f.get("resultField"));
+                    if (StringUtils.hasText(rf)) {
+                        otherFieldSet.add(rf.toLowerCase(Locale.ROOT));
+                    }
+                }
+                int overlap = 0;
+                for (String f : inputFieldSet) {
+                    if (otherFieldSet.contains(f)) {
+                        overlap++;
+                    }
+                }
+                double fieldSim = inputFieldSet.isEmpty() || otherFieldSet.isEmpty()
+                        ? 0.0 : (double) overlap / inputFieldSet.size();
+                boolean sameTable = StringUtils.hasText(resultTableName)
+                        && resultTableName.equalsIgnoreCase(strOf(d.get("resultTableName")));
+                boolean contain = StringUtils.hasText(otherName)
+                        && (otherName.contains(demandName) || demandName.contains(otherName));
+                double score = Math.max(nameSim, nameSim * 0.6 + fieldSim * 0.4);
+                if (contain && score < 0.8) {
+                    score = 0.8;
+                }
+                if (sameTable && score < 0.75) {
+                    score = 0.75;
+                }
+                if (score >= 0.35 || (sameTable && StringUtils.hasText(resultTableName)) || overlap >= 2) {
+                    List<String> reasons = new ArrayList<>();
+                    if (nameSim >= 0.35) {
+                        reasons.add("名称相似度 " + Math.round(nameSim * 100) + "%");
+                    }
+                    if (contain) {
+                        reasons.add("名称互相包含");
+                    }
+                    if (overlap > 0) {
+                        reasons.add("字段重合 " + overlap + "/" + inputFieldSet.size());
+                    }
+                    if (sameTable) {
+                        reasons.add("结果表名相同：" + resultTableName);
+                    }
+                    Map<String, Object> c = new LinkedHashMap<>();
+                    c.put("demandId", d.get("demandId"));
+                    c.put("demandName", otherName);
+                    c.put("status", d.get("status"));
+                    c.put("ownerName", d.get("ownerName"));
+                    c.put("createTime", d.get("createTime"));
+                    c.put("similarity", Math.round(score * 10000) / 100.0);
+                    c.put("reasons", reasons);
+                    candidates.add(c);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("需求查重查询失败: {}", e.getMessage());
+        }
+        candidates.sort((a, b) -> Double.compare((Double) b.get("similarity"), (Double) a.get("similarity")));
+        List<Map<String, Object>> topCandidates = candidates.size() > 5
+                ? new ArrayList<>(candidates.subList(0, 5)) : candidates;
+        if (!topCandidates.isEmpty() && ((Double) topCandidates.get(0).get("similarity")) >= 60) {
+            Map<String, Object> top = topCandidates.get(0);
+            cautions.add("发现高相似需求「" + top.get("demandName") + "」（" + top.get("demandId")
+                    + "，相似度 " + top.get("similarity") + "%），建议确认是否可复用或补充差异说明");
+        }
+
+        // 可行性评分：基础 100 分，阻塞项每项 -15，注意事项每项 -3
+        int score = 100 - blockers.size() * 15 - cautions.size() * 3;
+        score = Math.max(0, Math.min(100, score));
+        String level = blockers.isEmpty() ? (score >= 85 ? "可行" : "有条件可行") : "不可行";
+        if (blockers.isEmpty() && cautions.isEmpty()) {
+            suggestions.add("需求要素完整，可直接调用 create_demand 创建（高危，需人工二次确认）");
+        } else {
+            suggestions.add("先补齐 blockers/missingElements 中的必填项，再与用户确认后调用 create_demand");
+        }
+        if (!topCandidates.isEmpty()) {
+            suggestions.add("可调用 get_demand_overview 查看相似需求详情，判断是复用、扩展还是新建");
+        }
+        if (crossBorder) {
+            suggestions.add("涉及数据出境时需在需求详情/合规管理完成出境安全评估并维护 crossBorderStatus");
+        }
+
+        Map<String, Object> feasibility = new LinkedHashMap<>();
+        feasibility.put("level", level);
+        feasibility.put("score", score);
+        feasibility.put("blockers", blockers);
+        feasibility.put("cautions", cautions);
+        feasibility.put("strengths", strengths);
+        feasibility.put("suggestions", suggestions);
+
+        Map<String, Object> fieldInsights = new LinkedHashMap<>();
+        fieldInsights.put("total", fieldCount);
+        fieldInsights.put("tableKeys", new ArrayList<>(tableKeys));
+        fieldInsights.put("issues", fieldIssues);
+        fieldInsights.put("missingBizMeaning", missingBizMeaning);
+        fieldInsights.put("normalizedFields", normalizedFields.size() > 50
+                ? new ArrayList<>(normalizedFields.subList(0, 50)) : normalizedFields);
+
+        Map<String, Object> draft = new LinkedHashMap<>();
+        draft.put("demandName", demandName);
+        if (description != null) {
+            draft.put("description", description);
+        }
+        if (resultTableName != null) {
+            draft.put("resultTableName", resultTableName);
+        }
+        if (authBasis != null) {
+            draft.put("authBasis", authBasis);
+        }
+        draft.put("priority", effPriority);
+        if (!usages.isEmpty()) {
+            draft.put("usageLimit", usages);
+        }
+        if (shareScope != null) {
+            draft.put("shareScope", shareScope);
+        }
+        draft.put("crossBorder", crossBorder);
+        draft.put("fields", normalizedFields.size() > 50
+                ? new ArrayList<>(normalizedFields.subList(0, 50)) : normalizedFields);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("demandName", demandName);
+        out.put("feasibility", feasibility);
+        out.put("duplicateCandidates", topCandidates);
+        out.put("fieldInsights", fieldInsights);
+        out.put("missingElements", missingElements);
+        out.put("draft", draft);
+        out.put("note", "可行性评估基于需求要素完整性、字段规范、合规硬门禁与平台已有需求查重，仅供参考；本工具只读，不会创建需求，确认后可用 create_demand 创建（高危需二次确认）");
+        return out;
+    }
+
+    /** 名称相似度：去空白/标点后按字符 bigram 的 Dice 系数（0~1）。 */
+    private double bigramDice(String a, String b) {
+        if (!StringUtils.hasText(a) || !StringUtils.hasText(b)) {
+            return 0.0;
+        }
+        String sa = normalizeForSimilarity(a);
+        String sb = normalizeForSimilarity(b);
+        if (sa.isEmpty() || sb.isEmpty()) {
+            return 0.0;
+        }
+        if (sa.equals(sb)) {
+            return 1.0;
+        }
+        if (sa.length() < 2 || sb.length() < 2) {
+            return sa.contains(sb) || sb.contains(sa) ? 0.8 : 0.0;
+        }
+        Map<String, Integer> ga = bigramCounts(sa);
+        Map<String, Integer> gb = bigramCounts(sb);
+        int overlap = 0;
+        for (Map.Entry<String, Integer> e : ga.entrySet()) {
+            Integer other = gb.get(e.getKey());
+            if (other != null) {
+                overlap += Math.min(e.getValue(), other);
+            }
+        }
+        int total = (sa.length() - 1) + (sb.length() - 1);
+        return total == 0 ? 0.0 : (2.0 * overlap) / total;
+    }
+
+    private String normalizeForSimilarity(String text) {
+        return text == null ? "" : text.toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s\\p{Punct}，。、；：？！（）【】《》“”‘’]", "");
+    }
+
+    private Map<String, Integer> bigramCounts(String text) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (int i = 0; i < text.length() - 1; i++) {
+            String gram = text.substring(i, i + 2);
+            counts.merge(gram, 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    private Map<String, Object> versionMeta(Map<String, Object> row, int version) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("version", version);
+        m.put("action", row.get("action"));
+        m.put("fromStatus", row.get("fromStatus"));
+        m.put("toStatus", row.get("toStatus"));
+        m.put("remark", row.get("remark"));
+        m.put("operatorId", row.get("operatorId"));
+        m.put("time", row.get("createTime"));
+        return m;
+    }
+
+    private void addAttrChange(List<Map<String, Object>> changes, Map<String, Object> from, Map<String, Object> to,
+                               String key, String label, boolean flag) {
+        String f = formatAttr(from.get(key), flag);
+        String t = formatAttr(to.get(key), flag);
+        if (!Objects.equals(f, t)) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("field", key);
+            c.put("label", label);
+            c.put("from", f.isEmpty() ? "（空）" : f);
+            c.put("to", t.isEmpty() ? "（空）" : t);
+            changes.add(c);
+        }
+    }
+
+    private String formatAttr(Object v, boolean flag) {
+        if (v == null) {
+            return "";
+        }
+        if (flag) {
+            return isTrueFlag(v) ? "是" : "否";
+        }
+        String s = String.valueOf(v).trim();
+        return "null".equalsIgnoreCase(s) ? "" : s;
+    }
+
+    private Map<String, Map<String, Object>> indexFields(List<Map<String, Object>> fields) {
+        Map<String, Map<String, Object>> indexed = new LinkedHashMap<>();
+        for (Map<String, Object> f : fields) {
+            String key = fieldKey(f);
+            if (!key.isEmpty()) {
+                indexed.put(key, f);
+            }
+        }
+        return indexed;
+    }
+
+    private String fieldKey(Map<String, Object> field) {
+        String tableKey = field.get("tableKey") == null ? "" : String.valueOf(field.get("tableKey")).trim();
+        String resultField = field.get("resultField") == null ? "" : String.valueOf(field.get("resultField")).trim();
+        return tableKey.isEmpty() ? resultField : tableKey + "." + resultField;
+    }
+
+    private Map<String, Object> fieldBrief(Map<String, Object> field) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("field", fieldKey(field));
+        m.put("tableKey", field.get("tableKey"));
+        m.put("resultField", field.get("resultField"));
+        m.put("dataType", field.get("dataType"));
+        m.put("isRequired", isTrueFlag(field.get("isRequired")));
+        m.put("bizMeaning", field.get("bizMeaning"));
+        return m;
+    }
+
+    private void collectFieldChange(List<Map<String, Object>> changes, Map<String, Object> before,
+                                    Map<String, Object> after, String key, String label, boolean flag) {
+        String f = formatAttr(before.get(key), flag);
+        String t = formatAttr(after.get(key), flag);
+        if (!Objects.equals(f, t)) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("field", key);
+            c.put("label", label);
+            c.put("from", f.isEmpty() ? "（空）" : f);
+            c.put("to", t.isEmpty() ? "（空）" : t);
+            changes.add(c);
+        }
+    }
+
+    private String fieldNamesText(List<Map<String, Object>> fields) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < fields.size() && i < 8; i++) {
+            names.add(String.valueOf(fields.get(i).get("field")));
+        }
+        String text = String.join("、", names);
+        return fields.size() > 8 ? text + " 等 " + fields.size() + " 个" : text;
+    }
+
+    private Set<String> splitSet(String csv) {
+        Set<String> set = new LinkedHashSet<>();
+        if (!StringUtils.hasText(csv)) {
+            return set;
+        }
+        for (String part : csv.split("[,，]")) {
+            String t = part.trim();
+            if (!t.isEmpty()) {
+                set.add(t);
+            }
+        }
+        return set;
+    }
+
+    private int shareScopeRank(String scope) {
+        return switch (scope == null ? "" : scope.trim()) {
+            case "仅本人" -> 0;
+            case "部门内" -> 1;
+            case "跨部门" -> 2;
+            case "对外共享" -> 3;
+            default -> -1;
+        };
+    }
+
+    private String blankDash(String s) {
+        return StringUtils.hasText(s) ? s : "（空）";
+    }
+
+    private Map<String, Object> emptyFieldDiff() {
+        Map<String, Object> fd = new LinkedHashMap<>();
+        fd.put("fromCount", 0);
+        fd.put("toCount", 0);
+        fd.put("added", List.of());
+        fd.put("removed", List.of());
+        fd.put("changed", List.of());
+        return fd;
+    }
+
+    private List<Map<String, Object>> parseObjectListLike(Object raw) {
+        if (raw == null) {
+            return new ArrayList<>();
+        }
+        try {
+            if (raw instanceof String s) {
+                if (!StringUtils.hasText(s)) {
+                    return new ArrayList<>();
+                }
+                List<Map<String, Object>> parsed = objectMapper.readValue(s,
+                        new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {
+                        });
+                return parsed == null ? new ArrayList<>() : parsed;
+            }
+            if (raw instanceof List<?> list) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (Object item : list) {
+                    if (item instanceof Map<?, ?> m) {
+                        out.add(castMap(m));
+                    }
+                }
+                return out;
+            }
+        } catch (Exception e) {
+            log.warn("解析 JSON 列表失败: {}", e.getMessage());
+        }
+        return new ArrayList<>();
+    }
+
+    private String strOf(Object v) {
+        return v == null ? null : String.valueOf(v).trim();
+    }
+
+    private boolean isTrueFlag(Object v) {
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        if (v instanceof Number n) {
+            return n.intValue() != 0;
+        }
+        String s = strOf(v);
+        return "1".equals(s) || "true".equalsIgnoreCase(s);
+    }
+
+    private List<Map<String, Object>> queryApprovalRecords(String bizType, String bizId) {
+        try {
+            return bizJdbc.queryForList("SELECT action, opinion, approver_id AS approverId, approver_name AS approverName, "
+                    + "high_risk_confirm AS highRiskConfirm, op_time AS opTime FROM approval_record "
+                    + "WHERE biz_type = ? AND biz_id = ? ORDER BY op_time DESC LIMIT 10", bizType, bizId);
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    // ==================== 迭代三（M3）：治理者 AI 辅助（只读） ====================
+
+    /** 质量根因分析：聚合失败批次的 rule_detail、执行错误、质量规则与告警，给出可定位的根因线索。 */
+    private Map<String, Object> qualityRootCause(Map<String, Object> args) {
+        String demandId = argStr(args, "demandId");
+        String jobId = argStr(args, "jobId");
+        int limit = clamp(argInt(args, "limit", 5), 1, 20);
+        StringBuilder sql = new StringBuilder("SELECT demand_id AS demandId, job_id AS jobId, batch_no AS batchNo, "
+                + "total_count AS totalCount, pass_count AS passCount, fail_count AS failCount, score, "
+                + "batch_passed AS batchPassed, isolate_status AS isolateStatus, rule_detail AS ruleDetail, "
+                + "check_time AS checkTime FROM quality_result WHERE (batch_passed = 0 OR fail_count > 0)");
+        List<Object> params = new ArrayList<>();
+        if (StringUtils.hasText(demandId)) {
+            sql.append(" AND demand_id = ?");
+            params.add(demandId);
+        }
+        if (StringUtils.hasText(jobId)) {
+            sql.append(" AND job_id = ?");
+            params.add(jobId);
+        }
+        sql.append(" ORDER BY check_time DESC LIMIT ?");
+        params.add(limit);
+        List<Map<String, Object>> failedRows;
+        try {
+            failedRows = resultJdbc.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            failedRows = new ArrayList<>();
+        }
+        List<String> causes = new ArrayList<>();
+        List<String> suggestions = new ArrayList<>();
+        List<Map<String, Object>> batches = new ArrayList<>();
+        Map<String, Map<String, Object>> byDemand = new LinkedHashMap<>();
+        int totalFail = 0;
+        for (Map<String, Object> row : failedRows) {
+            String dId = strOf(row.get("demandId"));
+            int fail = numOf(row.get("failCount"));
+            int total = numOf(row.get("totalCount"));
+            totalFail += fail;
+            Map<String, Object> agg = byDemand.computeIfAbsent(dId == null ? "-" : dId, k -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("demandId", k);
+                m.put("failedBatches", 0);
+                m.put("failCount", 0);
+                m.put("lowestScore", null);
+                return m;
+            });
+            agg.put("failedBatches", ((Integer) agg.get("failedBatches")) + 1);
+            agg.put("failCount", ((Integer) agg.get("failCount")) + fail);
+            if (row.get("score") instanceof Number sn) {
+                Object low = agg.get("lowestScore");
+                if (low == null || sn.doubleValue() < ((Number) low).doubleValue()) {
+                    agg.put("lowestScore", sn.doubleValue());
+                }
+            }
+            Map<String, Object> detail = parseJson(strOf(row.get("ruleDetail")));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("demandId", dId);
+            item.put("jobId", row.get("jobId"));
+            item.put("batchNo", row.get("batchNo"));
+            item.put("totalCount", total);
+            item.put("passCount", numOf(row.get("passCount")));
+            item.put("failCount", fail);
+            item.put("score", row.get("score"));
+            item.put("threshold", detail.get("threshold"));
+            item.put("batchPassed", isTrueFlag(row.get("batchPassed")));
+            item.put("isolateStatus", row.get("isolateStatus"));
+            item.put("checkTime", row.get("checkTime"));
+            List<Map<String, Object>> tables = new ArrayList<>();
+            Object tablesObj = detail.get("tables");
+            if (tablesObj instanceof List<?> list) {
+                for (Object o : list) {
+                    if (!(o instanceof Map<?, ?> tm)) {
+                        continue;
+                    }
+                    Map<String, Object> casted = castMap(tm);
+                    Map<String, Object> t = new LinkedHashMap<>();
+                    t.put("tableKey", casted.get("tableKey"));
+                    t.put("tableName", casted.get("tableName"));
+                    t.put("displayName", casted.get("displayName"));
+                    t.put("total", casted.get("total"));
+                    t.put("pass", casted.get("pass"));
+                    t.put("fail", casted.get("fail"));
+                    if (casted.get("error") != null) {
+                        t.put("error", truncateText(strOf(casted.get("error")), 160));
+                    }
+                    tables.add(t);
+                    int tf = numOf(casted.get("fail"));
+                    int tt = numOf(casted.get("total"));
+                    if (tt > 0 && tf > 0 && (double) tf / tt >= 0.2) {
+                        String tName = StringUtils.hasText(strOf(casted.get("displayName")))
+                                ? strOf(casted.get("displayName")) : strOf(casted.get("tableName"));
+                        addUnique(causes, "批次 " + row.get("batchNo") + " 结果表「" + tName + "」异常行 " + tf + "/" + tt);
+                    }
+                    if (casted.get("error") != null) {
+                        addUnique(causes, "结果表 " + casted.get("tableName") + " 质量复算统计异常：" + casted.get("error"));
+                    }
+                }
+            }
+            item.put("tables", tables);
+            batches.add(item);
+            if (detail.get("threshold") instanceof Number tn && row.get("score") instanceof Number sn
+                    && sn.doubleValue() < tn.doubleValue()) {
+                addUnique(causes, "批次 " + row.get("batchNo") + " 得分 " + sn.doubleValue() + " 低于阈值 " + tn.doubleValue());
+            }
+        }
+        // 关联执行错误
+        List<Map<String, Object>> executionErrors = new ArrayList<>();
+        try {
+            StringBuilder esql = new StringBuilder("SELECT job_id AS jobId, demand_id AS demandId, batch_no AS batchNo, "
+                    + "start_time AS startTime, exec_status AS execStatus, error_msg AS errorMsg FROM job_exec_log "
+                    + "WHERE (exec_status = '失败' OR (error_msg IS NOT NULL AND error_msg <> ''))");
+            List<Object> eparams = new ArrayList<>();
+            if (StringUtils.hasText(demandId)) {
+                esql.append(" AND demand_id = ?");
+                eparams.add(demandId);
+            }
+            if (StringUtils.hasText(jobId)) {
+                esql.append(" AND job_id = ?");
+                eparams.add(jobId);
+            }
+            esql.append(" ORDER BY start_time DESC LIMIT 5");
+            List<Map<String, Object>> errRows = resultJdbc.queryForList(esql.toString(), eparams.toArray());
+            for (Map<String, Object> er : errRows) {
+                Map<String, Object> e = new LinkedHashMap<>(er);
+                e.put("errorMsg", truncateText(strOf(er.get("errorMsg")), 240));
+                executionErrors.add(e);
+            }
+        } catch (Exception ignored) {
+            // 执行日志查询失败不阻断根因分析
+        }
+        if (!executionErrors.isEmpty()) {
+            addUnique(causes, "最近存在 " + executionErrors.size() + " 条任务执行失败/错误记录，优先排查执行日志 errorMsg");
+        }
+        // 关联质量规则
+        List<Map<String, Object>> rules = new ArrayList<>();
+        try {
+            if (StringUtils.hasText(demandId)) {
+                rules = bizJdbc.queryForList("SELECT rule_id AS ruleId, demand_id AS demandId, field_name AS fieldName, "
+                        + "rule_type AS ruleType, rule_expr AS ruleExpr, action, weight, status, create_time AS createTime "
+                        + "FROM quality_rule WHERE demand_id IS NULL OR demand_id = ? "
+                        + "ORDER BY create_time DESC LIMIT 30", demandId);
+            } else {
+                rules = bizJdbc.queryForList("SELECT rule_id AS ruleId, field_name AS fieldName, rule_type AS ruleType, "
+                        + "rule_expr AS ruleExpr, action, weight, status FROM quality_rule "
+                        + "WHERE demand_id IS NULL ORDER BY create_time DESC LIMIT 20");
+            }
+        } catch (Exception ignored) {
+            // 规则查询失败不阻断根因分析
+        }
+        int disabledRules = 0;
+        int enabledFieldRules = 0;
+        for (Map<String, Object> r : rules) {
+            if ("停用".equals(strOf(r.get("status")))) {
+                disabledRules++;
+            } else if (StringUtils.hasText(strOf(r.get("fieldName")))) {
+                enabledFieldRules++;
+            }
+        }
+        // 关联告警
+        List<Map<String, Object>> alerts = new ArrayList<>();
+        try {
+            StringBuilder asql = new StringBuilder("SELECT record_id AS recordId, rule_id AS ruleId, demand_id AS demandId, "
+                    + "job_id AS jobId, level, content, handle_status AS handleStatus, alert_time AS alertTime "
+                    + "FROM alert_record WHERE 1=1");
+            List<Object> aparams = new ArrayList<>();
+            if (StringUtils.hasText(demandId)) {
+                asql.append(" AND demand_id = ?");
+                aparams.add(demandId);
+            }
+            if (StringUtils.hasText(jobId)) {
+                asql.append(" AND job_id = ?");
+                aparams.add(jobId);
+            }
+            asql.append(" ORDER BY alert_time DESC LIMIT 5");
+            alerts = bizJdbc.queryForList(asql.toString(), aparams.toArray());
+        } catch (Exception ignored) {
+            // 告警查询失败不阻断根因分析
+        }
+        if (!alerts.isEmpty()) {
+            addUnique(causes, "关联告警 " + alerts.size() + " 条（最近：" + truncateText(strOf(alerts.get(0).get("content")), 80) + "）");
+        }
+        List<Map<String, Object>> fieldClues = buildQualityFieldClues(demandId, batches);
+        if (!fieldClues.isEmpty()) {
+            List<String> focus = new ArrayList<>();
+            for (int i = 0; i < Math.min(5, fieldClues.size()); i++) {
+                focus.add(strOf(fieldClues.get(i).get("field")));
+            }
+            addUnique(causes, "字段级线索 " + fieldClues.size() + " 条，重点字段：" + String.join("、", focus)
+                    + "（结合 validateRule/transformRule/字段级质量规则排查）");
+            suggestions.add("优先核对 fieldClues 中字段的校验规则、转换规则与源字段映射，确认异常行集中在哪些字段后再复算或重跑");
+        }
+        if (batches.isEmpty()) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("demandId", demandId);
+            out.put("jobId", jobId);
+            out.put("failedBatchCount", 0);
+            out.put("totalFailCount", 0);
+            out.put("byDemand", List.of());
+            out.put("batches", List.of());
+            out.put("executionErrors", executionErrors);
+            out.put("rules", rules);
+            out.put("alerts", alerts);
+            out.put("fieldClues", fieldClues);
+            out.put("causes", List.of());
+            out.put("suggestions", List.of("未查询到失败批次（batch_passed=0 或 fail_count>0）"
+                    + (StringUtils.hasText(demandId) ? "，该需求当前质量正常" : "") + "，可用 quality_overview 查看整体质量分布"));
+            out.put("note", "未发现需要根因分析的失败批次");
+            return out;
+        }
+        if (!StringUtils.hasText(demandId)) {
+            if (disabledRules > 0) {
+                addUnique(causes, "存在 " + disabledRules + " 条停用的质量规则，可能无法及时发现异常");
+            }
+        } else if (rules.isEmpty()) {
+            addUnique(causes, "未查询到该需求的质量规则配置，字段级问题定位能力有限（quality_result 为行级统计）");
+            suggestions.add("在质量治理页为该需求补充字段级完整性/有效性等质量规则，便于后续批次定位异常字段");
+        } else {
+            if (disabledRules > 0) {
+                addUnique(causes, "已有 " + disabledRules + " 条质量规则处于停用状态，可能无法及时发现异常");
+            }
+            if (enabledFieldRules == 0) {
+                addUnique(causes, "当前启用规则中没有字段级规则，异常字段定位需结合结果表与人工排查");
+            }
+        }
+        suggestions.add("前往质量治理页（/governance/quality）查看对应需求批次与复算明细（rule_detail），必要时执行复算并隔离异常批次");
+        suggestions.add("若异常行集中在特定结果表/字段，检查字段映射（源字段/转换规则/校验规则/数据类型）与源数据质量后再重跑任务");
+        if (!executionErrors.isEmpty()) {
+            suggestions.add("先按执行日志 errorMsg 修复任务失败原因，再手动触发重跑并关注新批次质量");
+        }
+        if (!alerts.isEmpty()) {
+            suggestions.add("在监控告警页（/monitor/alerts）认领并关闭相关告警，避免重复告警刷屏");
+        }
+        suggestions.add("AI 只做只读分析，不会修改批次隔离状态、质量规则或重跑任务；相关操作请在对应页面由具备权限的人员执行");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("demandId", demandId);
+        out.put("jobId", jobId);
+        out.put("failedBatchCount", batches.size());
+        out.put("totalFailCount", totalFail);
+        out.put("byDemand", new ArrayList<>(byDemand.values()));
+        out.put("batches", batches);
+        out.put("executionErrors", executionErrors);
+        out.put("rules", rules);
+        out.put("alerts", alerts);
+        out.put("fieldClues", fieldClues);
+        out.put("causes", causes);
+        out.put("suggestions", suggestions);
+        out.put("note", "根因分析基于 quality_result.rule_detail、job_exec_log、quality_rule、field_mapping 与 alert_record 的真实记录汇总，仅作排查参考，不替代人工定位");
+        return out;
+    }
+
+    /**
+     * 字段级根因线索：结合质量规则（字段级）与字段映射的 validateRule/transformRule/isRequired/源字段缺失，
+     * 定位可能的异常字段；无 demandId 时从失败批次反推需求（最多 5 个）。
+     */
+    private List<Map<String, Object>> buildQualityFieldClues(String demandId, List<Map<String, Object>> batches) {
+        List<String> demandIds = new ArrayList<>();
+        if (StringUtils.hasText(demandId)) {
+            demandIds.add(demandId);
+        } else if (batches != null) {
+            for (Map<String, Object> b : batches) {
+                String d = strOf(b.get("demandId"));
+                if (StringUtils.hasText(d) && !demandIds.contains(d)) {
+                    demandIds.add(d);
+                }
+                if (demandIds.size() >= 5) {
+                    break;
+                }
+            }
+        }
+        List<Map<String, Object>> clues = new ArrayList<>();
+        for (String dId : demandIds) {
+            if (clues.size() >= 20) {
+                break;
+            }
+            DemandApi.Snapshot snap;
+            try {
+                snap = demandApi.load(dId);
+            } catch (Exception e) {
+                snap = null;
+            }
+            if (snap == null) {
+                continue;
+            }
+            List<DemandApi.Mapping> mappings;
+            try {
+                mappings = demandApi.mappings(snap.demandId(), snap.version());
+            } catch (Exception e) {
+                mappings = List.of();
+            }
+            if (mappings.isEmpty()) {
+                continue;
+            }
+            Map<String, List<Map<String, Object>>> rulesByField = new LinkedHashMap<>();
+            try {
+                List<Map<String, Object>> fieldRules = bizJdbc.queryForList(
+                        "SELECT rule_id AS ruleId, field_name AS fieldName, rule_type AS ruleType, action, weight, status "
+                                + "FROM quality_rule WHERE (demand_id IS NULL OR demand_id = ?) "
+                                + "AND field_name IS NOT NULL AND field_name <> '' ORDER BY create_time DESC LIMIT 100", dId);
+                for (Map<String, Object> r : fieldRules) {
+                    String fn = strOf(r.get("fieldName"));
+                    if (StringUtils.hasText(fn)) {
+                        rulesByField.computeIfAbsent(fn.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(r);
+                    }
+                }
+            } catch (Exception ignored) {
+                // 字段级规则查询失败不阻断根因分析
+            }
+            for (DemandApi.Mapping m : mappings) {
+                if (clues.size() >= 20) {
+                    break;
+                }
+                String field = m.resultField();
+                if (!StringUtils.hasText(field)) {
+                    continue;
+                }
+                List<Map<String, Object>> matched = rulesByField.getOrDefault(field.toLowerCase(Locale.ROOT), List.of());
+                boolean hasValidate = StringUtils.hasText(m.validateRule());
+                boolean hasTransform = StringUtils.hasText(m.transformRule());
+                boolean missingSource = !StringUtils.hasText(m.sourceField()) && !StringUtils.hasText(m.defaultValue());
+                boolean required = m.required();
+                if (!hasValidate && !hasTransform && matched.isEmpty() && !(required && missingSource)) {
+                    continue;
+                }
+                List<String> hints = new ArrayList<>();
+                if (hasValidate) {
+                    hints.add("字段配置了校验规则（validateRule：" + truncateText(m.validateRule(), 80) + "），优先核对该规则是否被异常数据触发");
+                }
+                if (hasTransform) {
+                    hints.add("字段配置了转换规则（transformRule：" + truncateText(m.transformRule(), 80) + "），转换失败或空值可能导致行级校验不通过");
+                }
+                if (missingSource) {
+                    hints.add("字段尚未配置源字段或默认值（技术映射缺失），可能产生空值导致校验不通过");
+                }
+                if (required) {
+                    hints.add("字段为必填（isRequired=true），空值会直接影响行级通过率");
+                }
+                List<Map<String, Object>> ruleBriefs = new ArrayList<>();
+                for (Map<String, Object> r : matched) {
+                    Map<String, Object> rb = new LinkedHashMap<>();
+                    rb.put("ruleId", r.get("ruleId"));
+                    rb.put("ruleType", r.get("ruleType"));
+                    rb.put("action", r.get("action"));
+                    rb.put("weight", r.get("weight"));
+                    rb.put("status", r.get("status"));
+                    ruleBriefs.add(rb);
+                    hints.add("关联字段级质量规则：" + blankDash(strOf(r.get("ruleType"))) + "（动作："
+                            + blankDash(strOf(r.get("action"))) + "，权重：" + r.get("weight") + "，状态："
+                            + blankDash(strOf(r.get("status"))) + "）");
+                }
+                Map<String, Object> clue = new LinkedHashMap<>();
+                clue.put("demandId", dId);
+                clue.put("field", field);
+                clue.put("tableKey", m.tableKey());
+                clue.put("dataType", m.dataType());
+                clue.put("required", required);
+                clue.put("validateRule", m.validateRule());
+                clue.put("transformRule", m.transformRule());
+                clue.put("missingSource", missingSource);
+                clue.put("ruleCount", ruleBriefs.size());
+                clue.put("rules", ruleBriefs);
+                clue.put("hints", hints);
+                clues.add(clue);
+            }
+        }
+        return clues;
+    }
+
+    /** 质量规则与阈值建议：基于近 N 个批次统计与当前质量规则生成建议（只读，不改规则）。 */
+    private Map<String, Object> qualityRuleAdvice(Map<String, Object> args) {
+        String demandId = requireArg(args, "demandId");
+        String jobId = argStr(args, "jobId");
+        int window = clamp(argInt(args, "window", 10), 2, 50);
+        CollectDemand demand = demandAppService.require(demandId);
+        Set<String> fieldNames = new LinkedHashSet<>();
+        for (Map<String, Object> f : parseObjectListLike(demand.getFieldList())) {
+            String rf = strOf(f.get("resultField"));
+            if (StringUtils.hasText(rf)) {
+                fieldNames.add(rf);
+            }
+        }
+        StringBuilder sql = new StringBuilder("SELECT job_id AS jobId, batch_no AS batchNo, total_count AS totalCount, "
+                + "pass_count AS passCount, fail_count AS failCount, score, batch_passed AS batchPassed, "
+                + "isolate_status AS isolateStatus, rule_detail AS ruleDetail, check_time AS checkTime "
+                + "FROM quality_result WHERE demand_id = ?");
+        List<Object> params = new ArrayList<>();
+        params.add(demandId);
+        if (StringUtils.hasText(jobId)) {
+            sql.append(" AND job_id = ?");
+            params.add(jobId);
+        }
+        sql.append(" ORDER BY check_time DESC LIMIT ?");
+        params.add(window);
+        List<Map<String, Object>> rows;
+        try {
+            rows = resultJdbc.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            rows = new ArrayList<>();
+        }
+        List<Map<String, Object>> batches = new ArrayList<>();
+        List<Double> scores = new ArrayList<>();
+        int passedBatches = 0;
+        int failedBatches = 0;
+        Double thresholdVal = null;
+        for (Map<String, Object> row : rows) {
+            boolean passed = isTrueFlag(row.get("batchPassed"));
+            if (passed) {
+                passedBatches++;
+            } else {
+                failedBatches++;
+            }
+            if (row.get("score") instanceof Number n) {
+                scores.add(n.doubleValue());
+            }
+            if (thresholdVal == null) {
+                Map<String, Object> detail = parseJson(strOf(row.get("ruleDetail")));
+                if (detail.get("threshold") instanceof Number tn) {
+                    thresholdVal = tn.doubleValue();
+                }
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("batchNo", row.get("batchNo"));
+            item.put("jobId", row.get("jobId"));
+            item.put("score", row.get("score"));
+            item.put("batchPassed", passed);
+            item.put("isolateStatus", row.get("isolateStatus"));
+            item.put("totalCount", numOf(row.get("totalCount")));
+            item.put("failCount", numOf(row.get("failCount")));
+            item.put("checkTime", row.get("checkTime"));
+            batches.add(item);
+        }
+        double sum = 0;
+        double min = 0;
+        double max = 0;
+        boolean firstScore = true;
+        for (double s : scores) {
+            sum += s;
+            if (firstScore) {
+                min = s;
+                max = s;
+                firstScore = false;
+            } else {
+                min = Math.min(min, s);
+                max = Math.max(max, s);
+            }
+        }
+        double avg = scores.isEmpty() ? 0 : round2(sum / scores.size());
+        double minScore = scores.isEmpty() ? 0 : round2(min);
+        double maxScore = scores.isEmpty() ? 0 : round2(max);
+        double failedRate = rows.isEmpty() ? 0 : round2(failedBatches * 100.0 / rows.size());
+        BigDecimal threshold = thresholdVal == null ? BigDecimal.valueOf(90) : BigDecimal.valueOf(thresholdVal);
+        Integer recommendedThreshold = null;
+        List<String> suggestions = new ArrayList<>();
+        if (rows.isEmpty()) {
+            suggestions.add("该需求暂无质量批次记录，无法给出阈值建议；请先执行采集任务并在质量治理页确认批次质量");
+        } else {
+            double thr = threshold.doubleValue();
+            if (failedBatches > 0 && failedRate >= 30) {
+                int recommended = (int) Math.max(60, Math.floor(avg - 5));
+                if (recommended < thr) {
+                    recommendedThreshold = recommended;
+                    suggestions.add("近 " + rows.size() + " 个批次失败率 " + failedRate + "%（" + failedBatches + " 个未通过），平均分 "
+                            + avg + " 明显低于当前阈值 " + threshold + "；如业务可接受该质量水平，可评估将阈值下调至约 " + recommended
+                            + "（需治理者在质量治理/系统配置中人工调整）");
+                } else {
+                    suggestions.add("近 " + rows.size() + " 个批次失败率 " + failedRate + "%（" + failedBatches + " 个未通过），平均分 "
+                            + avg + " 接近或低于阈值 " + threshold + "；建议优先用 quality_root_cause 排查异常行根因，不建议仅靠下调阈值");
+                }
+            } else if (failedBatches == 0 && !scores.isEmpty() && min > thr + 3) {
+                int recommendedUp = (int) Math.min(100, Math.ceil(thr + 5));
+                recommendedThreshold = recommendedUp;
+                suggestions.add("近 " + rows.size() + " 个批次全部通过，最低分 " + minScore + " 高于当前阈值 " + threshold
+                        + "；可人工评估是否将阈值上调至约 " + recommendedUp + " 以增强质量约束");
+            } else if (failedBatches > 0) {
+                suggestions.add("近 " + rows.size() + " 个批次中有 " + failedBatches + " 个未通过（失败率 " + failedRate
+                        + "%），当前阈值 " + threshold + " 基本匹配当前质量水平，建议保持阈值并针对失败批次排查根因");
+            } else {
+                suggestions.add("近 " + rows.size() + " 个批次全部通过，平均分 " + avg + "，当前阈值 " + threshold + " 保持稳定即可");
+            }
+        }
+        List<Map<String, Object>> ruleRows = new ArrayList<>();
+        try {
+            ruleRows = bizJdbc.queryForList("SELECT rule_id AS ruleId, demand_id AS demandId, field_name AS fieldName, "
+                    + "rule_type AS ruleType, rule_expr AS ruleExpr, action, weight, status "
+                    + "FROM quality_rule WHERE demand_id IS NULL OR demand_id = ? ORDER BY create_time DESC LIMIT 30", demandId);
+        } catch (Exception ignored) {
+            // 规则查询失败不影响批次统计
+        }
+        List<Map<String, Object>> ruleInsights = new ArrayList<>();
+        double enabledWeightSum = 0;
+        int disabledCount = 0;
+        int enabledCount = 0;
+        for (Map<String, Object> r : ruleRows) {
+            if ("停用".equals(strOf(r.get("status")))) {
+                disabledCount++;
+            } else {
+                enabledCount++;
+                if (r.get("weight") instanceof Number w) {
+                    enabledWeightSum += w.doubleValue();
+                }
+            }
+        }
+        if (enabledWeightSum > 1.0001) {
+            suggestions.add("启用规则权重合计 " + round2(enabledWeightSum) + " 超过 1.0，建议核对规则权重分配是否合理");
+        }
+        if (ruleRows.isEmpty()) {
+            suggestions.add("该需求尚无可用质量规则（含全局规则），建议在质量治理页补充字段级完整性/有效性等规则后再细化阈值");
+        } else if (enabledCount == 0) {
+            suggestions.add("当前质量规则全部为停用状态，建议至少启用关键字段规则以持续监控质量");
+        }
+        for (Map<String, Object> r : ruleRows) {
+            String status = strOf(r.get("status"));
+            String action = strOf(r.get("action"));
+            String fieldName = strOf(r.get("fieldName"));
+            List<String> notes = new ArrayList<>();
+            if ("停用".equals(status)) {
+                notes.add("规则已停用，如需持续治理建议启用");
+            }
+            if (StringUtils.hasText(fieldName) && !fieldNames.isEmpty() && !fieldNames.contains(fieldName)) {
+                notes.add("规则关联字段不在需求当前字段清单中，建议核对或清理");
+            }
+            if (!"停用".equals(status) && ("告警".equals(action) || !StringUtils.hasText(action))
+                    && r.get("weight") instanceof Number w && w.doubleValue() >= 0.2) {
+                notes.add("高权重规则当前处置动作为「告警」，如需强约束可评估改为「隔离/阻断」");
+            }
+            if (!notes.isEmpty()) {
+                Map<String, Object> insight = new LinkedHashMap<>();
+                insight.put("ruleId", r.get("ruleId"));
+                insight.put("fieldName", fieldName);
+                insight.put("ruleType", r.get("ruleType"));
+                insight.put("action", action);
+                insight.put("weight", r.get("weight"));
+                insight.put("status", status);
+                insight.put("notes", notes);
+                ruleInsights.add(insight);
+            }
+        }
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("batches", rows.size());
+        stats.put("avgScore", avg);
+        stats.put("minScore", minScore);
+        stats.put("maxScore", maxScore);
+        stats.put("passedBatches", passedBatches);
+        stats.put("failedBatches", failedBatches);
+        stats.put("failedRate", failedRate + "%");
+        stats.put("threshold", threshold);
+        stats.put("enabledRules", enabledCount);
+        stats.put("disabledRules", disabledCount);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("demandId", demandId);
+        out.put("demandName", demand.getDemandName());
+        out.put("jobId", jobId);
+        out.put("window", window);
+        out.put("statistics", stats);
+        out.put("recommendedThreshold", recommendedThreshold);
+        out.put("batches", batches);
+        out.put("rules", ruleRows);
+        out.put("ruleInsights", ruleInsights);
+        out.put("suggestions", suggestions);
+        out.put("note", "建议基于近 " + window + " 个批次的通过率/质量分与现有质量规则自动生成，仅作评估参考；阈值、规则权重与处置动作需由数据治理者在质量治理页人工调整");
+        return out;
+    }
+
+    /** 高危：数据治理者更新质量规则（规则字段/表达式/动作/权重/状态；全局阈值属部署配置不在本工具范围）。 */
+    private Map<String, Object> updateQualityRule(Map<String, Object> args) {
+        String ruleId = requireArg(args, "ruleId");
+        QualityRule patch = new QualityRule();
+        List<String> changedFields = new ArrayList<>();
+        if (args.containsKey("fieldName")) {
+            String fieldName = argStr(args, "fieldName");
+            patch.setFieldName(fieldName == null ? "" : fieldName);
+            changedFields.add("fieldName");
+        }
+        String ruleType = argStr(args, "ruleType");
+        if (ruleType != null) {
+            patch.setRuleType(ruleType);
+            changedFields.add("ruleType");
+        }
+        if (args.containsKey("ruleExpr")) {
+            Object rawExpr = args.get("ruleExpr");
+            String expr = null;
+            if (rawExpr instanceof Map<?, ?> || rawExpr instanceof List<?>) {
+                expr = toJson(rawExpr);
+            } else if (rawExpr != null) {
+                expr = String.valueOf(rawExpr).trim();
+            }
+            patch.setRuleExpr(expr == null ? "" : expr);
+            changedFields.add("ruleExpr");
+        }
+        String action = argStr(args, "action");
+        if (action != null) {
+            patch.setAction(action);
+            changedFields.add("action");
+        }
+        if (args.get("weight") != null) {
+            try {
+                patch.setWeight(new BigDecimal(String.valueOf(args.get("weight")).trim()));
+            } catch (Exception e) {
+                throw BizException.badRequest("weight 需为 0~1 之间的数字");
+            }
+            changedFields.add("weight");
+        }
+        String status = argStr(args, "status");
+        if (status != null) {
+            patch.setStatus(status);
+            changedFields.add("status");
+        }
+        if (changedFields.isEmpty()) {
+            throw BizException.badRequest("至少需要提供一个要修改的字段：fieldName/ruleType/ruleExpr/action/weight/status");
+        }
+        QualityRule updated = qualityService.updateRule(ruleId, patch);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ruleId", updated.getRuleId());
+        out.put("demandId", updated.getDemandId());
+        out.put("fieldName", updated.getFieldName());
+        out.put("ruleType", updated.getRuleType());
+        out.put("ruleExpr", updated.getRuleExpr());
+        out.put("action", updated.getAction());
+        out.put("weight", updated.getWeight());
+        out.put("status", updated.getStatus());
+        out.put("changedFields", changedFields);
+        out.put("note", "质量规则已更新（已写入质量规则审计）；全局质量阈值（sdp.worker.quality-threshold）属于部署配置，AI 无法在线修改；规则变更后可在质量治理页对历史批次执行复算验证");
+        return out;
+    }
+
+    /** 治理合规检查：聚合出境评估、对外共享、授权依据缺失、停用规则、未关闭高等级告警与近期高危 AI 操作。 */
+    private Map<String, Object> governanceComplianceCheck(Map<String, Object> args) {
+        int days = clamp(argInt(args, "days", 30), 1, 180);
+        int limit = clamp(argInt(args, "limit", 10), 1, 50);
+        Timestamp since = Timestamp.valueOf(LocalDateTime.now().minusDays(days));
+        List<Map<String, Object>> riskItems = new ArrayList<>();
+        Map<String, Object> summary = new LinkedHashMap<>();
+
+        List<Map<String, Object>> crossBorderList;
+        try {
+            crossBorderList = bizJdbc.queryForList(
+                    "SELECT demand_id AS demandId, demand_name AS demandName, status, cross_border_status AS crossBorderStatus, "
+                            + "owner_id AS ownerId, update_time AS updateTime FROM collect_demand WHERE is_deleted = 0 "
+                            + "AND cross_border = 1 AND (cross_border_status IS NULL OR cross_border_status <> '已通过') "
+                            + "ORDER BY update_time DESC LIMIT ?", limit);
+        } catch (Exception e) {
+            crossBorderList = new ArrayList<>();
+        }
+        summary.put("crossBorderPending", crossBorderList.size());
+        for (Map<String, Object> d : crossBorderList) {
+            String status = strOf(d.get("crossBorderStatus"));
+            riskItems.add(riskItem("CROSS_BORDER_ASSESSMENT", "高", strOf(d.get("demandId")), strOf(d.get("demandName")),
+                    "涉及数据出境但出境安全评估状态为「" + (StringUtils.hasText(status) ? status : "未评估") + "」",
+                    "需求详情 / 合规管理"));
+        }
+
+        List<Map<String, Object>> externalShareList;
+        try {
+            externalShareList = bizJdbc.queryForList(
+                    "SELECT demand_id AS demandId, demand_name AS demandName, status, share_scope AS shareScope, "
+                            + "usage_limit AS usageLimit, auth_basis AS authBasis, owner_id AS ownerId, update_time AS updateTime "
+                            + "FROM collect_demand WHERE is_deleted = 0 AND share_scope = '对外共享' "
+                            + "AND status NOT IN ('已归档', '已驳回') ORDER BY update_time DESC LIMIT ?", limit);
+        } catch (Exception e) {
+            externalShareList = new ArrayList<>();
+        }
+        summary.put("externalShareActive", externalShareList.size());
+        for (Map<String, Object> d : externalShareList) {
+            riskItems.add(riskItem("EXTERNAL_SHARE", "中", strOf(d.get("demandId")), strOf(d.get("demandName")),
+                    "共享范围上限为「对外共享」（状态：" + blankDash(strOf(d.get("status"))) + "），请确认对外共享审批与脱敏要求",
+                    "需求详情 / 脱敏规则"));
+        }
+
+        List<Map<String, Object>> emptyAuthList;
+        try {
+            emptyAuthList = bizJdbc.queryForList(
+                    "SELECT demand_id AS demandId, demand_name AS demandName, status, update_time AS updateTime "
+                            + "FROM collect_demand WHERE is_deleted = 0 AND (auth_basis IS NULL OR TRIM(auth_basis) = '') "
+                            + "ORDER BY update_time DESC LIMIT ?", limit);
+        } catch (Exception e) {
+            emptyAuthList = new ArrayList<>();
+        }
+        summary.put("emptyAuthBasis", emptyAuthList.size());
+        for (Map<String, Object> d : emptyAuthList) {
+            riskItems.add(riskItem("EMPTY_AUTH_BASIS", "高", strOf(d.get("demandId")), strOf(d.get("demandName")),
+                    "授权依据（authBasis）为空，不满足合规硬门禁", "需求详情"));
+        }
+
+        int disabledRules = 0;
+        try {
+            Integer n = bizJdbc.queryForObject("SELECT COUNT(*) FROM quality_rule WHERE status = '停用'", Integer.class);
+            disabledRules = n == null ? 0 : n;
+        } catch (Exception ignored) {
+            // 规则统计失败不阻断合规检查
+        }
+        summary.put("disabledQualityRules", disabledRules);
+        if (disabledRules > 0) {
+            riskItems.add(riskItem("QUALITY_RULE_DISABLED", "中", "quality_rule", "质量规则",
+                    "存在 " + disabledRules + " 条已停用的质量规则，异常可能无法及时发现", "质量治理页"));
+        }
+
+        List<Map<String, Object>> openAlerts;
+        try {
+            openAlerts = bizJdbc.queryForList(
+                    "SELECT record_id AS recordId, rule_id AS ruleId, demand_id AS demandId, job_id AS jobId, level, "
+                            + "content, handle_status AS handleStatus, alert_time AS alertTime FROM alert_record "
+                            + "WHERE level IN ('P0','P1') AND handle_status <> '已关闭' ORDER BY alert_time DESC LIMIT ?", limit);
+        } catch (Exception e) {
+            openAlerts = new ArrayList<>();
+        }
+        summary.put("openHighLevelAlerts", openAlerts.size());
+        for (Map<String, Object> a : openAlerts) {
+            Map<String, Object> item = riskItem("OPEN_HIGH_ALERT", "P0".equals(strOf(a.get("level"))) ? "高" : "中",
+                    strOf(a.get("recordId")), strOf(a.get("level")),
+                    truncateText(strOf(a.get("content")), 120) + "（状态：" + blankDash(strOf(a.get("handleStatus"))) + "）",
+                    "监控告警页");
+            item.put("demandId", a.get("demandId"));
+            item.put("jobId", a.get("jobId"));
+            riskItems.add(item);
+        }
+
+        List<Map<String, Object>> highRiskByAction = new ArrayList<>();
+        try {
+            highRiskByAction = bizJdbc.queryForList(
+                    "SELECT action, COUNT(*) AS cnt FROM audit_log WHERE module = 'agent' AND action LIKE 'tool.%' "
+                            + "AND detail LIKE '%confirmed=true%' AND op_time >= ? GROUP BY action ORDER BY cnt DESC", since);
+        } catch (Exception ignored) {
+            // 审计统计失败不阻断合规检查
+        }
+        int highRiskCalls = 0;
+        for (Map<String, Object> r : highRiskByAction) {
+            highRiskCalls += numOf(r.get("cnt"));
+        }
+        summary.put("highRiskAgentToolCalls", highRiskCalls);
+        if (highRiskCalls > 0) {
+            riskItems.add(riskItem("HIGH_RISK_AGENT_ACTION", "中", "agent", "AI 高危操作",
+                    "近 " + days + " 天经人工确认执行的 AI 高危写操作 " + highRiskCalls + " 次（动作："
+                            + highRiskByAction.size() + " 类），建议抽查审计详情", "审计日志页"));
+        }
+        List<Map<String, Object>> recentHighRiskCalls = new ArrayList<>();
+        try {
+            List<Map<String, Object>> rows = bizJdbc.queryForList(
+                    "SELECT op_time AS opTime, username, action, biz_id AS bizId, detail FROM audit_log "
+                            + "WHERE module = 'agent' AND action LIKE 'tool.%' AND detail LIKE '%confirmed=true%' "
+                            + "AND op_time >= ? ORDER BY op_time DESC LIMIT ?", since, limit);
+            for (Map<String, Object> row : rows) {
+                Map<String, Object> m = new LinkedHashMap<>(row);
+                m.put("detail", truncateText(strOf(row.get("detail")), 160));
+                recentHighRiskCalls.add(m);
+            }
+        } catch (Exception ignored) {
+            // 审计明细查询失败不阻断合规检查
+        }
+
+        List<String> suggestions = new ArrayList<>();
+        if (!crossBorderList.isEmpty()) {
+            suggestions.add("对涉出境需求在需求详情/合规管理页完成出境安全评估并更新 crossBorderStatus，未通过前不得对外提供或出境");
+        }
+        if (!externalShareList.isEmpty()) {
+            suggestions.add("复核共享范围为「对外共享」的需求审批依据、允许用途与脱敏规则配置");
+        }
+        if (!emptyAuthList.isEmpty()) {
+            suggestions.add("补齐授权依据（authBasis），授权依据是需求合规硬门禁");
+        }
+        if (disabledRules > 0) {
+            suggestions.add("在质量治理页复核已停用的质量规则，确认是否有意停用并启用关键规则");
+        }
+        if (!openAlerts.isEmpty()) {
+            suggestions.add("在监控告警页（/monitor/alerts）认领并处理未关闭的 P0/P1 告警");
+        }
+        if (highRiskCalls > 0) {
+            suggestions.add("在审计日志页（/compliance/audit）抽查 AI 高危写操作的确认记录与业务结果是否一致");
+        }
+        if (riskItems.isEmpty()) {
+            suggestions.add("近 " + days + " 天未发现上述合规风险项，保持现有治理巡检频率即可");
+        }
+        suggestions.add("本工具只读，不会修改需求、规则或告警状态；处理请前往对应页面由具备权限的人员操作");
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("days", days);
+        out.put("summary", summary);
+        out.put("crossBorderDemands", crossBorderList);
+        out.put("externalShareDemands", externalShareList);
+        out.put("emptyAuthDemands", emptyAuthList);
+        out.put("openAlerts", openAlerts);
+        out.put("highRiskAgentTools", highRiskByAction);
+        out.put("recentHighRiskCalls", recentHighRiskCalls);
+        out.put("riskItems", riskItems);
+        out.put("suggestions", suggestions);
+        out.put("note", "合规检查基于 collect_demand、quality_rule、alert_record、audit_log 的真实记录汇总，仅作治理巡检提示，不构成合规结论");
+        return out;
+    }
+
+    /**
+     * 血缘影响解读（只读）：给定 assetId 或 demandId（可带 field/direction），
+     * 复用 GovernanceService 血缘/影响分析，输出上下游节点、边、受影响需求与任务、风险提示与影响建议。
+     */
+    private Map<String, Object> getLineageImpact(Map<String, Object> args) {
+        String assetId = argStr(args, "assetId");
+        String demandId = argStr(args, "demandId");
+        String field = argStr(args, "field");
+        String direction = argStr(args, "direction");
+        if (!StringUtils.hasText(assetId) && !StringUtils.hasText(demandId)) {
+            throw BizException.badRequest("assetId 与 demandId 至少填写一个");
+        }
+        String dir = StringUtils.hasText(direction) ? direction.toLowerCase(Locale.ROOT) : "both";
+        if (!List.of("upstream", "downstream", "both").contains(dir)) {
+            throw BizException.badRequest("direction 仅支持 upstream/downstream/both");
+        }
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        List<Map<String, Object>> edges = new ArrayList<>();
+        List<Map<String, Object>> demands = new ArrayList<>();
+        List<Map<String, Object>> jobs = new ArrayList<>();
+        Set<String> nodeKeys = new LinkedHashSet<>();
+        Set<String> edgeIds = new LinkedHashSet<>();
+        Set<String> demandIds = new LinkedHashSet<>();
+        Set<String> jobIds = new LinkedHashSet<>();
+        if (StringUtils.hasText(assetId)) {
+            appendImpact(governanceService.impact(assetId, field, dir),
+                    nodes, nodeKeys, edges, edgeIds, demands, demandIds, jobs, jobIds);
+        } else {
+            Map<String, Object> lineage = governanceService.lineage(demandId, null, field);
+            appendLineageEdges(lineage, edges, edgeIds);
+            DemandApi.Snapshot snap = demandApi.load(demandId);
+            if (snap != null) {
+                Map<String, Object> d = new LinkedHashMap<>();
+                d.put("demandId", snap.demandId());
+                d.put("demandName", snap.demandName());
+                d.put("status", snap.status());
+                if (demandIds.add(snap.demandId())) {
+                    demands.add(d);
+                }
+            }
+            List<String> seeds = new ArrayList<>();
+            for (Map<String, Object> e : edges) {
+                for (String key : List.of("dstAsset", "srcAsset")) {
+                    String a = strOf(e.get(key));
+                    if (StringUtils.hasText(a) && !seeds.contains(a)) {
+                        seeds.add(a);
+                    }
+                }
+            }
+            for (int i = 0; i < Math.min(3, seeds.size()); i++) {
+                try {
+                    appendImpact(governanceService.impact(seeds.get(i), field, dir),
+                            nodes, nodeKeys, edges, edgeIds, demands, demandIds, jobs, jobIds);
+                } catch (Exception e) {
+                    log.warn("lineage impact seed failed assetId={}: {}", seeds.get(i), e.getMessage());
+                }
+            }
+        }
+        List<Map<String, Object>> activeDemands = new ArrayList<>();
+        List<Map<String, Object>> activeJobs = new ArrayList<>();
+        for (Map<String, Object> d : demands) {
+            String st = strOf(d.get("status"));
+            if (!"已归档".equals(st) && !"已驳回".equals(st)) {
+                activeDemands.add(d);
+            }
+        }
+        for (Map<String, Object> j : jobs) {
+            if ("启用".equals(strOf(j.get("jobStatus")))) {
+                activeJobs.add(j);
+            }
+        }
+        List<String> risks = new ArrayList<>();
+        List<String> suggestions = new ArrayList<>();
+        if (nodes.isEmpty() && edges.isEmpty()) {
+            risks.add("未查询到该对象的血缘记录，可能尚未同步血缘或未被采集链路引用");
+            suggestions.add("可在治理血缘页对相关需求执行血缘同步后再分析影响范围");
+        } else {
+            if (!activeDemands.isEmpty()) {
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < Math.min(5, activeDemands.size()); i++) {
+                    Map<String, Object> d = activeDemands.get(i);
+                    names.add(blankDash(strOf(d.get("demandName"))) + "（" + blankDash(strOf(d.get("status"))) + "）");
+                }
+                risks.add("变更将影响 " + activeDemands.size() + " 个在途/已完成需求：" + String.join("、", names));
+            }
+            if (!activeJobs.isEmpty()) {
+                risks.add("涉及 " + activeJobs.size() + " 个启用中的采集任务，可能影响定时产出，建议评估调度窗口");
+            }
+            if ("both".equals(dir) || "upstream".equals(dir)) {
+                int related = 0;
+                for (Map<String, Object> n : nodes) {
+                    if (n.get("depth") instanceof Number dn && dn.intValue() > 0) {
+                        related++;
+                    }
+                }
+                if (related > 0) {
+                    risks.add("沿血缘可追溯到 " + related + " 个上下游关联节点（最大深度 6），中间任一环节变更都可能传导");
+                }
+            }
+        }
+        suggestions.add("变更前先在血缘治理页核对上下游资产与字段，必要时通知受影响需求负责人");
+        if (!activeJobs.isEmpty()) {
+            suggestions.add("涉及启用任务时建议在低峰期变更，变更后手动触发一次采集并核对新批次质量（quality_overview）");
+        }
+        suggestions.add("本工具只读，不会修改血缘关系、资产或任务；血缘同步请在血缘治理页操作");
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("nodeCount", nodes.size());
+        summary.put("edgeCount", edges.size());
+        summary.put("demandCount", demands.size());
+        summary.put("jobCount", jobs.size());
+        summary.put("activeDemandCount", activeDemands.size());
+        summary.put("activeJobCount", activeJobs.size());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("assetId", assetId);
+        out.put("demandId", demandId);
+        out.put("field", field);
+        out.put("direction", dir);
+        out.put("summary", summary);
+        out.put("nodes", nodes.size() > 60 ? new ArrayList<>(nodes.subList(0, 60)) : nodes);
+        out.put("edges", edges.size() > 60 ? new ArrayList<>(edges.subList(0, 60)) : edges);
+        out.put("impactedDemands", demands);
+        out.put("impactedJobs", jobs);
+        out.put("risks", risks);
+        out.put("suggestions", suggestions);
+        out.put("note", "影响分析基于 data_lineage 血缘边做上下游 BFS（最大深度 6），仅反映已登记血缘的影响面，不含未入库的临时使用方");
+        return out;
+    }
+
+    private void appendImpact(Map<String, Object> impact, List<Map<String, Object>> nodes, Set<String> nodeKeys,
+                              List<Map<String, Object>> edges, Set<String> edgeIds,
+                              List<Map<String, Object>> demands, Set<String> demandIds,
+                              List<Map<String, Object>> jobs, Set<String> jobIds) {
+        if (impact == null) {
+            return;
+        }
+        if (impact.get("nodes") instanceof List<?> list) {
+            for (Object o : list) {
+                if (!(o instanceof Map<?, ?> m)) {
+                    continue;
+                }
+                Map<String, Object> node = castMap(m);
+                String key = strOf(node.get("assetId")) + "|" + (node.get("field") == null ? "" : strOf(node.get("field")));
+                if (nodeKeys.add(key) && nodes.size() < 80) {
+                    nodes.add(node);
+                }
+            }
+        }
+        if (impact.get("edges") instanceof List<?> list) {
+            for (Object o : list) {
+                if (!(o instanceof Map<?, ?> m)) {
+                    continue;
+                }
+                Map<String, Object> edge = castMap(m);
+                String key = strOf(edge.get("lineageId"));
+                if (!StringUtils.hasText(key)) {
+                    key = strOf(edge.get("srcAsset")) + "->" + strOf(edge.get("dstAsset"));
+                }
+                if (edgeIds.add(key) && edges.size() < 80) {
+                    edges.add(edge);
+                }
+            }
+        }
+        appendNamedItems(impact.get("demands"), "demandId", demands, demandIds);
+        appendNamedItems(impact.get("jobs"), "jobId", jobs, jobIds);
+    }
+
+    private void appendLineageEdges(Map<String, Object> lineage, List<Map<String, Object>> edges, Set<String> edgeIds) {
+        if (lineage == null || !(lineage.get("edges") instanceof List<?> list)) {
+            return;
+        }
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> m)) {
+                continue;
+            }
+            Map<String, Object> edge = castMap(m);
+            String key = strOf(edge.get("lineageId"));
+            if (!StringUtils.hasText(key)) {
+                key = strOf(edge.get("srcAsset")) + "->" + strOf(edge.get("dstAsset"));
+            }
+            if (edgeIds.add(key) && edges.size() < 80) {
+                edges.add(edge);
+            }
+        }
+    }
+
+    private void appendNamedItems(Object raw, String idKey, List<Map<String, Object>> target, Set<String> seen) {
+        if (!(raw instanceof List<?> list)) {
+            return;
+        }
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> m)) {
+                continue;
+            }
+            Map<String, Object> item = castMap(m);
+            String id = strOf(item.get(idKey));
+            if (StringUtils.hasText(id) && seen.add(id) && target.size() < 60) {
+                target.add(item);
+            }
+        }
+    }
+
+    private Map<String, Object> riskItem(String type, String level, String objectId, String objectName,
+                                         String description, String path) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("type", type);
+        item.put("level", level);
+        item.put("objectId", objectId);
+        item.put("objectName", objectName);
+        item.put("description", description);
+        item.put("path", path);
+        return item;
+    }
+
+    private void addUnique(List<String> list, String text) {
+        if (StringUtils.hasText(text) && !list.contains(text) && list.size() < 12) {
+            list.add(text);
+        }
+    }
+
+    private double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+
+    private String truncateText(String text, int maxLen) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() > maxLen ? text.substring(0, maxLen) + "…" : text;
     }
 
     private Map<String, Object> truncateRow(Map<String, Object> row, String key, int maxLen) {
@@ -1624,9 +3720,14 @@ public class AgentToolService {
                             + "结果导出需 result:export 权限。AI 执行的每个工具调用同样写入审计（module=agent, action=tool.<name>）。"},
             new String[]{"AI 助手能力与安全", "AI,助手,工作台,抽屉,工具,确认,高危",
                     "AI 助手提供独立工作台（/ai）和全局右侧抽屉，按角色提供技能。可查询需求/数据源/任务/执行/结果/质量/告警/审批/审计/平台知识；"
-                            + "创建需求、创建数据源、关联数据源、补全映射、创建任务、触发任务为高危操作，必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"},
-            new String[]{"数据源样例字段", "样例,字段,schema,脱敏,get_source_schema",
-                    "get_source_schema 会读取数据源配置并对 DB/FILE/API 类型拉取少量样例行，推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。"},
+                            + "高危写操作共 7 个：create_demand（创建需求）、create_source（创建数据源）、bind_demand_source（关联数据源）、update_technical_mappings（补全映射）、create_job（创建任务）、run_job（触发任务）、update_quality_rule（更新质量规则），必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"
+                            + "需求提交助手支持 assess_demand_feasibility（需求可行性评估与语义查重：要素完整性/字段规范/合规门禁/相似需求候选/规范草稿，只读）与 create_demand（高危需确认）；"
+                            + "审核助手支持 get_approval_detail（待审 DEMAND/SCRIPT/MAPPING 上下文、风险点与 opinionDraft 审核意见草稿，可在审批中心弹窗一键回填）与 get_demand_version_diff（需求历史版本字段/合规属性差异与风险提示）；"
+                            + "数据治理助手支持 quality_root_cause（失败批次根因分析与 fieldClues 字段级线索）、quality_rule_advice（基于历史批次与现有规则的阈值/规则建议）、get_lineage_impact（按资产/需求分析上下游血缘影响，只读）、update_quality_rule（高危需确认，修改质量规则表达式/动作/权重/状态）与 governance_compliance_check（出境评估/对外共享/授权依据/停用规则/未关闭高等级告警/高危 AI 操作合规检查）；"
+                            + "平台知识检索 search_knowledge 支持按 category 分类与 sourceType 过滤、关键词/标签命中优先与 Redis 热点缓存。审核与治理写入请先看确认卡片与审计记录。"},
+            new String[]{"数据源样例字段", "样例,字段,schema,脱敏,get_source_schema,SERVICE,结果表",
+                    "get_source_schema 会读取数据源配置并拉取样例字段：DB 执行限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样采集服务结果表（不触发采集，按 resultTable/resultTables 解析表名），"
+                            + "推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。SERVICE 状态类接口无结果表时返回 EMPTY，凭据已脱敏。"},
             new String[]{"Webhook 结果订阅", "webhook,订阅,回调地址,签名密钥,HMAC,X-SDP-Signature,result.ready,webhook.test,投递,投递记录,重试,补偿,待人工处理,推送",
                     "Webhook 结果订阅位于「系统 → Webhook 推送」（/system/webhooks，权限 webhook:manage，默认管理员与采集执行者拥有；管理员可管理全部订阅，其他用户只能维护本人创建的订阅并查看其投递记录），页面含订阅管理、投递记录、使用说明三个标签页。"
                             + "用途：采集任务成功落库后平台主动 POST 推送 result.ready 事件（仅此一种可订阅业务事件，webhook.test 仅用于测试），与开放 API 的拉取方式互补；载荷只含采集结果摘要，不含明细，明细需通过开放 API GET /open-api/v1/results 拉取。"
@@ -1662,7 +3763,17 @@ public class AgentToolService {
                             + "账号与角色：用户名按 usernameClaim（默认 preferred_username）取值，依次回退 preferred_username、username、email、sub，缺失报「SSO 用户信息缺少用户名标识」；sso_subject = {providerId}:{sub 或 username}，先按 sso_subject 再按 username 匹配本地账号；未匹配且 autoProvision=true 时自动建号（随机密码不可本地登录、用户名重名加 _1/_2 后缀、姓名取 name/nickname/preferred_username/username，审计 sso_provision），autoProvision=false 时提示「SSO 账号尚未开通，请联系管理员」；已有本地账号首次 SSO 登录会绑定 sso_subject，已停用账号拒绝登录；"
                             + "角色仅在自动建号时分配：读取用户信息 roles（其次 groups，数组或逗号/空白分隔）按顺序匹配 roleMap 中角色 ID 存在者 → 未命中用 defaultRole（默认 r_submitter）→ 再不可用回退系统第一个角色；"
                             + "成功后签发平台 JWT（有效期同本地登录，由 JWT_EXPIRE_MINUTES 决定），写审计 sso_login；单点登出接口 GET /api/v1/auth/sso/{providerId}/logout-url（配置 logoutUrl 时返回带 post_logout_redirect_uri 的地址，未配置则仅清除本地登录态）。"
-                            + "常见排查：登录页无入口说明提供方未启用；IdP 报 redirect_uri 不合法检查回调地址与浏览器 origin 是否一致；state 校验失败或过期说明超时（10 分钟）、重复刷新或跨实例时 Redis 不可用；换取令牌失败检查 Client ID/Secret、tokenUrl 可达性与 IdP 返回的 error_description；变更 SDP_CRYPTO_KEY 后 clientSecret 无法解密需重新填写；SAML 提供方无法在线登录。页面「使用说明」标签页有完整文档。"}
+                            + "常见排查：登录页无入口说明提供方未启用；IdP 报 redirect_uri 不合法检查回调地址与浏览器 origin 是否一致；state 校验失败或过期说明超时（10 分钟）、重复刷新或跨实例时 Redis 不可用；换取令牌失败检查 Client ID/Secret、tokenUrl 可达性与 IdP 返回的 error_description；变更 SDP_CRYPTO_KEY 后 clientSecret 无法解密需重新填写；SAML 提供方无法在线登录。页面「使用说明」标签页有完整文档。"},
+            new String[]{"血缘与影响分析", "血缘,lineage,影响分析,impact,上下游,资产,数据护照,get_lineage_impact",
+                    "血缘数据存于 data_lineage（line_type、src_asset/src_field、dst_asset/dst_field、demand_id、job_id、batch_no、transform_ref），资产元数据存于 metadata_asset；"
+                            + "治理血缘页（/governance/lineage）可查看与同步血缘。get_lineage_impact 支持按 assetId（资产ID）或 demandId（需求ID）分析 upstream/downstream/both 方向（默认 both，最大深度 6），"
+                            + "返回上下游节点/边、受影响需求（impactedDemands）与任务（impactedJobs）、风险提示与影响建议；只读，不修改血缘。"},
+            new String[]{"质量规则与阈值", "质量规则,quality_rule,阈值,权重,处置动作,告警,隔离,阻断,update_quality_rule,quality_rule_advice",
+                    "质量规则存于 quality_rule（rule_id、demand_id 空为全局、field_name、rule_type、rule_expr JSON、action、weight 0~1、status）；"
+                            + "rule_type 可选：完整性/唯一性/有效性/一致性/及时性/波动性；action 可选：告警/隔离/阻断；status 可选：启用/停用；"
+                            + "质量治理页（/governance/quality）可新建/编辑/启停规则、批次复算与隔离放行；quality_rule_advice 只读给出阈值与规则建议；"
+                            + "update_quality_rule 为高危写工具，需用户在确认卡片确认后更新规则字段（fieldName/ruleType/ruleExpr/action/weight/status），并写入质量规则审计；"
+                            + "全局质量阈值（sdp.worker.quality-threshold，默认 90）属于部署配置，AI 无法在线修改。"}
     );
 
     private DemandApi.Snapshot requireDemand(String demandId) {

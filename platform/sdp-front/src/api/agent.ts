@@ -9,6 +9,8 @@ export interface AgentSession {
   contextType?: string
   contextId?: string
   messageCount?: number
+  /** 是否置顶：1 置顶 / 0 普通（迭代三 P2 收尾：会话治理） */
+  pinned?: number | boolean
   createTime?: string
   updateTime?: string
 }
@@ -24,8 +26,59 @@ export interface AgentConfirmResult {
   data: any
 }
 
-export function listSessions(): Promise<AgentSession[]> {
-  return http.get<AgentSession[]>('/agent/sessions')
+/** 当前用户 AI 对话用量：今日配额 + 最近按日 Token 消耗。 */
+export interface AgentUsage {
+  quotaEnabled: boolean
+  rateLimitPerMinute: number
+  quota: {
+    scope?: string
+    day?: string
+    used?: number
+    limit?: number
+    remaining?: number
+    exceeded?: boolean
+    degraded?: boolean
+    note?: string
+  } | null
+  days: Array<{ day: string; tokens: number; messages: number }>
+}
+
+/** 关键字同时匹配会话标题与会话消息内容；置顶会话排在前。 */
+export function listSessions(keyword?: string): Promise<AgentSession[]> {
+  return http.get<AgentSession[]>('/agent/sessions', keyword ? { keyword } : undefined)
+}
+
+export function renameSession(id: string, title: string): Promise<AgentSession> {
+  return http.patch<AgentSession>(`/agent/sessions/${encodeURIComponent(id)}`, { title })
+}
+
+export function pinSession(id: string, pinned: boolean): Promise<AgentSession> {
+  return http.post<AgentSession>(`/agent/sessions/${encodeURIComponent(id)}/pin`, { pinned })
+}
+
+/** 导出会话为 Markdown 并触发浏览器下载。 */
+export async function exportSession(id: string, title?: string): Promise<void> {
+  const text = await http.get<string>(
+    `/agent/sessions/${encodeURIComponent(id)}/export`,
+    undefined,
+    { responseType: 'text' }
+  )
+  const blob = new Blob([typeof text === 'string' ? text : String(text ?? '')], {
+    type: 'text/markdown;charset=UTF-8'
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const safeTitle = (title || `ai-session-${id}`).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)
+  a.href = url
+  a.download = `${safeTitle}.md`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function agentUsage(days = 7): Promise<AgentUsage> {
+  return http.get<AgentUsage>('/agent/usage', { days })
 }
 
 export function getSession(id: string): Promise<AgentSessionDetail> {
@@ -64,6 +117,17 @@ export interface AgentChatPayload {
   message: string
   roleCode?: string
   context?: { type?: string; id?: string }
+}
+
+export interface AgentDoneInfo {
+  status?: string
+  model?: string
+  tokens?: number
+  traceId?: string
+  cancelled?: boolean
+  quota?: AgentUsage['quota']
+  promptVersion?: string
+  skillVersion?: string
 }
 
 /**
