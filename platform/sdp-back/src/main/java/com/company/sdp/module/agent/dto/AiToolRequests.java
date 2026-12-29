@@ -43,4 +43,19 @@ public final class AiToolRequests {
      */
     public record ToolExecute(String tool, Map<String, Object> args, Boolean confirmedByUser, String traceId) {
     }
+
+    /**
+     * 迭代四 M4.1 批次二（ai-result-ingest）：统一结果包入库请求。
+     * 携带 schema + rows + watermarkHint + artifact 引用（sha256/bytes/expiresAt），
+     * 幂等键 traceId + artifact sha256，由 IngestService 做归属/生效状态/映射完整性校验后受控入库。
+     */
+    public record ResultEnvelope(String demandId, String jobId, String batchNo, String traceId,
+                                 String execType, String sourceType, String operatorId,
+                                 Object schema, List<Map<String, Object>> rows,
+                                 List<Map<String, Object>> previewRows, String watermarkHint,
+                                 List<String> warnings, ArtifactRef artifact) {
+    }
+
+    public record ArtifactRef(String sha256, Long bytes, String expiresAt) {
+    }
 }

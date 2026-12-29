@@ -77,7 +77,7 @@ public class DataServiceSourceAdapter implements SourceAdapter {
             if (!StringUtils.hasText(path)) {
                 throw new IllegalArgumentException("数据服务缺少 statusPath 或 endpoint");
             }
-            HttpResult res = get(baseUrl, path, Map.of(), 10);
+            HttpResult res = get(config, baseUrl, path, Map.of(), 10);
             long latency = System.currentTimeMillis() - start;
             if (res.status >= 300) {
                 return new ProbeResult(false, latency, "采集服务返回 HTTP " + res.status);
@@ -157,12 +157,12 @@ public class DataServiceSourceAdapter implements SourceAdapter {
             // 多轮排空：采集服务本次已触发完成，后续轮次只按新水位读取结果库
             putWatermarkFields(config, targets);
         } else {
-            StatusSnapshot before = StringUtils.hasText(statusPath) ? readStatus(baseUrl, statusPath) : null;
+            StatusSnapshot before = StringUtils.hasText(statusPath) ? readStatus(config, baseUrl, statusPath) : null;
             String triggerTime = LocalDateTime.now().format(TS_FMT);
 
             HttpResult res;
             try {
-                res = get(baseUrl, endpoint, params, 30);
+                res = get(config, baseUrl, endpoint, params, 30);
             } catch (Exception e) {
                 throw new IllegalStateException("数据服务触发失败：" + e.getMessage(), e);
             }
@@ -402,9 +402,9 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         return value;
     }
 
-    private StatusSnapshot readStatus(String baseUrl, String statusPath) {
+    private StatusSnapshot readStatus(Map<String, Object> config, String baseUrl, String statusPath) {
         try {
-            HttpResult st = get(baseUrl, statusPath, Map.of(), 10);
+            HttpResult st = get(config, baseUrl, statusPath, Map.of(), 10);
             if (st.status >= 300) {
                 return null;
             }
@@ -438,7 +438,7 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         StatusSnapshot last = null;
         int statusFailures = 0;
         while (true) {
-            StatusSnapshot s = readStatus(baseUrl, statusPath);
+            StatusSnapshot s = readStatus(config, baseUrl, statusPath);
             if (s != null) {
                 statusFailures = 0;
                 last = s;
@@ -489,17 +489,39 @@ public class DataServiceSourceAdapter implements SourceAdapter {
         }
     }
 
-    private HttpResult get(String baseUrl, String path, Map<String, String> params, int timeoutSeconds) throws Exception {
+    private HttpResult get(Map<String, Object> config, String baseUrl, String path,
+                           Map<String, String> params, int timeoutSeconds) throws Exception {
         String url = joinUrl(baseUrl, path);
         String query = buildQuery(params);
         if (StringUtils.hasText(query)) {
             url = url + (url.contains("?") ? "&" : "?") + query;
         }
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Accept", "application/json");
+        Object rawHeaders = config == null ? null : config.get("headers");
+        if (rawHeaders instanceof Map<?, ?> map) {
+            map.forEach((k, v) -> {
+                if (k != null && v != null) {
+                    headers.put(String.valueOf(k), String.valueOf(v));
+                }
+            });
+        } else if (rawHeaders instanceof String s && s.trim().startsWith("{")) {
+            try {
+                Map<?, ?> map = objectMapper.readValue(s, LinkedHashMap.class);
+                map.forEach((k, v) -> {
+                    if (k != null && v != null) {
+                        headers.put(String.valueOf(k), String.valueOf(v));
+                    }
+                });
+            } catch (Exception ignored) {
+                // 非合法 JSON 时忽略请求头配置
+            }
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(timeoutSeconds))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
+                .GET();
+        headers.forEach(builder::header);
+        HttpRequest request = builder.build();
         HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
         return new HttpResult(resp.statusCode(), resp.body());
     }

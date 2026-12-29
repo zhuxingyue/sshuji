@@ -102,6 +102,32 @@ public class AgentProxyService {
         return data;
     }
 
+    /**
+     * 脚本工作台 AI 改稿：对当前脚本内容做自然语言局部改稿，仅返回建议（原文 + 建议稿 + 变更说明），
+     * 不落库、不保存、不执行、不提交审批；是否采纳由人工在 diff 弹窗确认。
+     */
+    public Map<String, Object> rewriteScript(String scriptId, String language, String instruction, String content) {
+        ensureEnabled();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scriptId", scriptId);
+        payload.put("language", language);
+        payload.put("instruction", instruction);
+        payload.put("content", content);
+        Map<String, Object> data = call("POST", "/api/agent/script-rewrite", payload, null);
+        auditService.record("agent", "assistant.rewrite_script", scriptId,
+                "language=" + language + " changed=" + data.get("changed")
+                        + " degraded=" + data.get("degraded") + " model=" + data.get("model")
+                        + " instruction=" + truncate(instruction, 120));
+        return data;
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
     /** Agent 服务健康信息（供前端/运维判断模型与配额开关）。 */
     public Map<String, Object> health() {
         ensureEnabled();

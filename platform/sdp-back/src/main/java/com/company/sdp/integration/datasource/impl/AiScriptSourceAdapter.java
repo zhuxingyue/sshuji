@@ -97,10 +97,26 @@ public class AiScriptSourceAdapter implements SourceAdapter {
             String error = StringUtils.hasText(outcome.error()) ? outcome.error() : outcome.status();
             throw new IllegalStateException("脚本执行失败（" + code + "）：" + error);
         }
-        List<Map<String, Object>> rows = outcome.rows() == null ? List.of() : outcome.rows();
+        List<Map<String, Object>> rawRows = outcome.rows() == null ? List.of() : outcome.rows();
+        List<Map<String, Object>> rows = rawRows;
         if (rows.size() > limitRows) {
             rows = rows.subList(0, limitRows);
         }
+        // 结果受控入库元信息：沙箱产物引用（sha256/bytes/TTL）、结构、水位提示写回配置，
+        // 由 CollectExecutor 读为 ArtifactMeta 进入幂等台账，禁止旁路直写结果表
+        Map<String, Object> resultMeta = new LinkedHashMap<>();
+        resultMeta.put("taskId", outcome.taskId());
+        resultMeta.put("rowCount", rawRows.size());
+        resultMeta.put("truncated", rawRows.size() > rows.size());
+        if (outcome.artifact() != null && StringUtils.hasText(strOrNull(outcome.artifact().get("sha256")))) {
+            resultMeta.put("sha256", String.valueOf(outcome.artifact().get("sha256")).trim());
+            resultMeta.put("bytes", outcome.artifact().get("bytes"));
+            resultMeta.put("expiresAt", outcome.artifact().get("expiresAt"));
+        }
+        resultMeta.put("schema", outcome.schema());
+        resultMeta.put("watermarkHint", outcome.watermarkHint());
+        resultMeta.put("warnings", outcome.warnings() == null ? List.of() : outcome.warnings());
+        config.put(SourceAdapter.RESULT_META, resultMeta);
         return rows;
     }
 

@@ -235,3 +235,13 @@ sdp:
     # 单次试运行/执行等待沙箱终态的最长时间（毫秒）
     max-wait-ms: ${SDP_SANDBOX_MAX_WAIT_MS:150000}
 
+  # 迭代四 M4.1 批次二：结果包受控入库（IngestService，ai-result-ingest）
+  ingest:
+    # 单个结果包允许的最大行数（超过直接拒绝 40001）
+    max-envelope-rows: ${SDP_INGEST_MAX_ENVELOPE_ROWS:5000}
+
+  # 迭代四 M4.1 批次二：AI 评测报告（ai-eval-scale）
+  ai:
+    # 评测报告归档目录（留空时按常见启动目录探测 agent-service/.tmp/eval-reports）
+    eval-reports-dir: ${SDP_AI_EVAL_REPORTS_DIR:}
+

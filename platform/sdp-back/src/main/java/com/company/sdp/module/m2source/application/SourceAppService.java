@@ -8,12 +8,14 @@ import com.company.sdp.common.Ids;
 import com.company.sdp.common.PageResult;
 import com.company.sdp.integration.datasource.SourceAdapter;
 import com.company.sdp.integration.datasource.SourceAdapterFactory;
+import com.company.sdp.integration.datasource.SourceTypeRegistry;
 import com.company.sdp.module.audit.application.AuditService;
 import com.company.sdp.module.m1demand.api.DemandApi;
+import com.company.sdp.module.m2credential.application.CredentialService;
 import com.company.sdp.module.m2source.dto.SourceDTO;
 import com.company.sdp.module.m2source.entity.DataSourceEntity;
 import com.company.sdp.module.m2source.entity.SourceHealthProbe;
-import com.company.sdp.module.m2source.infrastructure.CredentialCipher;
+import com.company.sdp.module.m2source.infrastructure.SourceConfigCodec;
 import com.company.sdp.module.m2source.mapper.SourceHealthProbeMapper;
 import com.company.sdp.module.m2source.mapper.SourceMapper;
 import com.company.sdp.module.m3auth.entity.SysUser;
@@ -56,7 +58,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SourceAppService {
 
-    private static final List<String> SECRET_KEYS = List.of("password", "secret", "secretKey", "token", "apiKey");
     /** FR-08 Robots 遵从：平台采集器标识（匹配 robots.txt 的 User-agent 分组） */
     private static final String ROBOTS_AGENT = "sdp-collector";
     /** robots.txt 正文读取上限，避免异常大响应 */
@@ -64,12 +65,15 @@ public class SourceAppService {
 
     private final SourceMapper sourceMapper;
     private final SourceHealthProbeMapper probeMapper;
-    private final CredentialCipher cipher;
     private final SourceAdapterFactory adapterFactory;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final DemandApi demandApi;
     private final UserMapper userMapper;
+    private final SourceTypeRegistry typeRegistry;
+    private final CredentialService credentialService;
+    private final SourceConfigCodec configCodec;
+    private final SourceConfigResolver configResolver;
 
     private final HttpClient robotsClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
@@ -161,9 +165,9 @@ public class SourceAppService {
     public Map<String, Object> test(String id) {
         DataSourceEntity entity = require(id);
         SecurityUtils.assertOwnerOrAdmin(entity.getOwnerId(), "仅可测试本人创建的数据源");
-        Map<String, Object> config = decryptConfig(entity.getConnConfig());
         SourceAdapter.ProbeResult result;
         try {
+            Map<String, Object> config = configResolver.resolve(entity);
             result = adapterFactory.get(entity.getSourceType()).probe(config);
         } catch (Exception e) {
             result = new SourceAdapter.ProbeResult(false, 0, e.getMessage());
@@ -199,7 +203,13 @@ public class SourceAppService {
     public Map<String, Object> checkRobots(String id) {
         DataSourceEntity entity = require(id);
         SecurityUtils.assertOwnerOrAdmin(entity.getOwnerId(), "仅可校验本人创建的数据源");
-        Map<String, Object> config = decryptConfig(entity.getConnConfig());
+        Map<String, Object> config;
+        try {
+            config = configResolver.resolve(entity);
+        } catch (Exception e) {
+            // Robots 判定只依赖目标地址；凭证异常时不阻断 URL 校验
+            config = configCodec.decrypt(entity.getConnConfig());
+        }
         String target = resolveHttpTarget(entity.getSourceType(), config);
         LocalDateTime now = LocalDateTime.now();
         String robotsUrl = null;
@@ -423,16 +433,25 @@ public class SourceAppService {
     private record Verdict(boolean allowed, String detail) {
     }
 
-    /** 内部使用：解密后的连接配置（禁止对外返回）。 */
+    /** 内部使用：解密后的连接配置（禁止对外返回）；兼容旧内联凭据与嵌套 headers。 */
     public Map<String, Object> decryptConfig(String connConfigJson) {
-        Map<String, Object> map = parse(connConfigJson);
-        for (String key : SECRET_KEYS) {
-            Object v = map.get(key);
-            if (v instanceof String s && cipher.isEncrypted(s)) {
-                map.put(key, cipher.decrypt(s));
-            }
-        }
-        return map;
+        return configCodec.decrypt(connConfigJson);
+    }
+
+    /** 数据源类型契约：连接/凭证/采集参数/变量/能力 + 当前默认采集参数与凭证摘要。 */
+    public Map<String, Object> schema(String id) {
+        DataSourceEntity entity = require(id);
+        SourceTypeRegistry.SourceTypeDef def = typeRegistry.require(entity.getSourceType());
+        Map<String, Object> out = new LinkedHashMap<>(typeRegistry.toView(def));
+        out.put("sourceId", entity.getSourceId());
+        out.put("sourceName", entity.getSourceName());
+        out.put("sourceType", entity.getSourceType());
+        out.put("credentialRef", entity.getCredentialRef());
+        out.put("credentialSummary", StringUtils.hasText(entity.getCredentialRef())
+                ? safeCredentialSummary(entity.getCredentialRef()) : null);
+        out.put("defaultConfig", configCodec.mask(entity.getDefaultConfig()));
+        out.put("configVersion", entity.getConfigVersion());
+        return out;
     }
 
     public DataSourceEntity require(String id) {
@@ -447,40 +466,51 @@ public class SourceAppService {
         if (!adapterFactory.supports(dto.getSourceType())) {
             throw BizException.badRequest("暂不支持的数据源类型：" + dto.getSourceType());
         }
+        SourceTypeRegistry.SourceTypeDef typeDef = typeRegistry.require(dto.getSourceType());
         Map<String, Object> config = asConfig(dto.getConnConfig());
-        switch (dto.getSourceType()) {
+        Map<String, Object> defaults = optionalConfig(dto.getDefaultConfig());
+        if (!defaults.isEmpty()) {
+            typeRegistry.validateBindingConfig(typeDef.type(), defaults);
+        }
+        if (StringUtils.hasText(dto.getCredentialRef())) {
+            credentialService.requireBindable(dto.getCredentialRef().trim(), typeDef.credentialAuthTypes());
+        }
+        // 校验视图：采集参数默认层 + 连接层（连接层优先）
+        Map<String, Object> merged = new LinkedHashMap<>(defaults);
+        merged.putAll(config);
+        switch (typeDef.type()) {
             case "FILE" -> {
-                String path = str(config.get("path"));
-                if (!StringUtils.hasText(path)) {
-                    throw BizException.badRequest("文件数据源需配置本地目录地址 path");
+                String rootPath = firstText(config.get("rootPath"), config.get("path"), defaults.get("rootPath"));
+                if (!StringUtils.hasText(rootPath)) {
+                    throw BizException.badRequest("文件数据源需配置本地目录地址 rootPath（兼容 path）");
                 }
-                Path dir = Paths.get(path.trim());
+                Path dir = Paths.get(rootPath.trim());
                 if (!Files.exists(dir)) {
-                    throw BizException.badRequest("本地目录不存在：" + path);
+                    throw BizException.badRequest("本地目录不存在：" + rootPath);
                 }
                 if (!Files.isDirectory(dir)) {
-                    throw BizException.badRequest("本地目录地址需为文件夹：" + path);
+                    throw BizException.badRequest("本地目录地址需为文件夹：" + rootPath);
                 }
                 if (!Files.isReadable(dir)) {
-                    throw BizException.badRequest("本地目录不可读：" + path);
+                    throw BizException.badRequest("本地目录不可读：" + rootPath);
                 }
             }
             case "SERVICE" -> {
-                if (!StringUtils.hasText(str(config.get("baseUrl")))) {
+                if (!StringUtils.hasText(str(merged.get("baseUrl")))) {
                     throw BizException.badRequest("数据服务需配置采集服务地址 baseUrl");
                 }
-                if (!StringUtils.hasText(str(config.get("endpoint")))) {
+                if (!StringUtils.hasText(str(merged.get("endpoint")))) {
                     throw BizException.badRequest("数据服务需选择采集接口 endpoint");
                 }
-                String resultTable = str(config.get("resultTable"));
+                String resultTable = str(merged.get("resultTable"));
                 if (StringUtils.hasText(resultTable) && !resultTable.trim().matches("[A-Za-z0-9_]+")) {
                     throw BizException.badRequest("结果表名不合法：" + resultTable);
                 }
-                String incrementalColumn = str(config.get("incrementalColumn"));
+                String incrementalColumn = str(merged.get("incrementalColumn"));
                 if (StringUtils.hasText(incrementalColumn) && !incrementalColumn.trim().matches("[A-Za-z0-9_]+")) {
                     throw BizException.badRequest("增量字段名不合法：" + incrementalColumn);
                 }
-                Object resultTables = config.get("resultTables");
+                Object resultTables = merged.get("resultTables");
                 if (resultTables instanceof List<?> list) {
                     for (Object item : list) {
                         String table;
@@ -510,6 +540,16 @@ public class SourceAppService {
         return o == null ? null : String.valueOf(o);
     }
 
+    private String firstText(Object... values) {
+        for (Object v : values) {
+            String s = str(v);
+            if (StringUtils.hasText(s) && !"null".equals(s)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
     private void apply(DataSourceEntity entity, SourceDTO dto) {
         entity.setSourceName(dto.getSourceName());
         entity.setSourceType(dto.getSourceType());
@@ -520,15 +560,50 @@ public class SourceAppService {
         entity.setRateLimit(dto.getRateLimit());
         entity.setMinInterval(dto.getMinInterval());
         entity.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : "启用");
+
+        String credentialRef = StringUtils.hasText(dto.getCredentialRef()) ? dto.getCredentialRef().trim() : null;
+        entity.setCredentialRef(credentialRef);
+
+        // 连接层：兼容旧内联凭据加密；回传 ****** 表示未修改（沿用旧密文）；绑定凭证后剥离内联凭据
+        Map<String, Object> existingConn = configCodec.parse(entity.getConnConfig());
         Map<String, Object> config = asConfig(dto.getConnConfig());
-        // 页面回传的 ****** 表示未修改密码：沿用库中已加密值，避免把掩码当密码写回
-        Map<String, Object> existing = parse(entity.getConnConfig());
-        for (String key : SECRET_KEYS) {
-            if ("******".equals(config.get(key)) && existing.get(key) != null) {
-                config.put(key, existing.get(key));
+        if (credentialRef != null) {
+            stripInlineSecrets(config);
+        }
+        entity.setConnConfig(configCodec.encryptMerging(config, existingConn));
+
+        // 默认采集参数层：null 表示不改动，空对象表示清空
+        if (dto.getDefaultConfig() == null) {
+            entity.setDefaultConfig(entity.getDefaultConfig());
+        } else {
+            Map<String, Object> existingDefaults = configCodec.parse(entity.getDefaultConfig());
+            Map<String, Object> defaults = optionalConfig(dto.getDefaultConfig());
+            entity.setDefaultConfig(defaults.isEmpty() ? null
+                    : configCodec.encryptMerging(defaults, existingDefaults));
+        }
+        entity.setConfigVersion(entity.getConfigVersion() == null ? 1 : entity.getConfigVersion() + 1);
+    }
+
+    /** 绑定独立凭证后清理连接配置中的内联敏感字段（顶层密钥与敏感请求头）。 */
+    private void stripInlineSecrets(Map<String, Object> config) {
+        for (String key : SourceConfigCodec.SECRET_KEYS) {
+            config.remove(key);
+        }
+        Object rawHeaders = config.get("headers");
+        if (rawHeaders instanceof Map<?, ?> headers) {
+            Map<String, Object> kept = new LinkedHashMap<>();
+            headers.forEach((k, v) -> {
+                String name = String.valueOf(k);
+                if (!SourceConfigCodec.isSensitiveHeader(name)) {
+                    kept.put(name, v);
+                }
+            });
+            if (kept.isEmpty()) {
+                config.remove("headers");
+            } else {
+                config.put("headers", kept);
             }
         }
-        entity.setConnConfig(encryptConfig(config));
     }
 
     /** 连接配置兼容处理：Map 直接用；JSON 字符串先反序列化（前端编辑/外部调用）。 */
@@ -555,50 +630,35 @@ public class SourceAppService {
         throw BizException.badRequest("连接配置必须是 JSON 对象");
     }
 
-    private String encryptConfig(Map<String, Object> config) {
-        Map<String, Object> copy = new LinkedHashMap<>(config);
-        for (String key : SECRET_KEYS) {
-            Object v = copy.get(key);
-            if (v == null || !StringUtils.hasText(String.valueOf(v)) || "******".equals(v)) {
-                continue;
-            }
-            String text = String.valueOf(v);
-            // 已加密值（如沿用旧配置）不重复加密
-            if (!cipher.isEncrypted(text)) {
-                copy.put(key, cipher.encrypt(text));
-            }
+    /** 可选配置（defaultConfig）：null / 空白视为未配置；支持 Map 或 JSON 字符串。 */
+    private Map<String, Object> optionalConfig(Object raw) {
+        if (raw == null) {
+            return new LinkedHashMap<>();
         }
-        return write(copy);
+        if (raw instanceof String s && !StringUtils.hasText(s)) {
+            return new LinkedHashMap<>();
+        }
+        if (raw instanceof Map<?, ?> map && map.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        return asConfig(raw);
     }
 
     private void mask(DataSourceEntity entity) {
-        Map<String, Object> map = parse(entity.getConnConfig());
-        for (String key : SECRET_KEYS) {
-            if (map.containsKey(key) && map.get(key) != null) {
-                map.put(key, "******");
-            }
+        entity.setConnConfig(configCodec.write(configCodec.mask(configCodec.parse(entity.getConnConfig()))));
+        if (StringUtils.hasText(entity.getDefaultConfig())) {
+            entity.setDefaultConfig(configCodec.write(configCodec.mask(configCodec.parse(entity.getDefaultConfig()))));
         }
-        entity.setConnConfig(write(map));
-        entity.setCredentialRef(null);
-    }
-
-    private Map<String, Object> parse(String json) {
-        if (!StringUtils.hasText(json)) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() {
-            });
-        } catch (Exception e) {
-            return new LinkedHashMap<>();
+        if (StringUtils.hasText(entity.getCredentialRef())) {
+            entity.setCredentialSummary(safeCredentialSummary(entity.getCredentialRef()));
         }
     }
 
-    private String write(Map<String, Object> map) {
+    private Map<String, Object> safeCredentialSummary(String credentialId) {
         try {
-            return objectMapper.writeValueAsString(map);
+            return credentialService.summary(credentialId);
         } catch (Exception e) {
-            throw new IllegalStateException("连接配置序列化失败", e);
+            return null;
         }
     }
 

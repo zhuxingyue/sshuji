@@ -15,6 +15,12 @@ public interface SourceApi {
 
     Map<String, Object> loadConnConfig(String sourceId);
 
+    /**
+     * 迭代五 M4.5：按四层合并（connection < credential 展开 < defaultConfig < 绑定覆盖）
+     * 解析运行时配置，仅内存返回；bindingConfig 仅白名单键生效。
+     */
+    Map<String, Object> resolveRuntimeConfig(String sourceId, Map<String, Object> bindingConfig);
+
     String sourceType(String sourceId);
 
     record AuthCheck(boolean registered, boolean enabled, boolean hasAuthBasis,

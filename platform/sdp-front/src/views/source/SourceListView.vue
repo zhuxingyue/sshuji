@@ -101,6 +101,30 @@
             <span>秒</span>
           </el-space>
         </el-form-item>
+        <el-form-item label="凭证">
+          <el-select
+            v-model="form.credentialRef"
+            :disabled="!canSelectCredential"
+            clearable
+            filterable
+            placeholder="不使用独立凭证（连接配置内联凭据）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="c in availableCredentials"
+              :key="c.credentialId"
+              :label="credentialOptionLabel(c)"
+              :value="c.credentialId"
+            />
+          </el-select>
+          <div class="muted tip">
+            凭证由凭证中心独立加密托管；绑定后连接配置中的内联密码 / 令牌与敏感请求头会被清理，运行时按「连接 &lt; 凭证展开 &lt; 默认采集参数 &lt; 需求绑定」四层合并。
+            <template v-if="!user.hasPerm('credential:view')">当前角色无凭证查看权限，仅可使用连接配置内联凭据。</template>
+            <template v-else>
+              <el-link type="primary" @click="$router.push('/credentials')">前往凭证中心</el-link>
+            </template>
+          </div>
+        </el-form-item>
 
         <!-- 文件：配置本地目录，采集时读取目录下文本文件 -->
         <template v-if="form.sourceType === 'FILE'">
@@ -237,6 +261,23 @@
             </div>
           </el-form-item>
         </template>
+
+        <el-form-item label="默认采集参数">
+          <el-input
+            v-model="form.defaultConfigText"
+            type="textarea"
+            :rows="3"
+            class="mono"
+            spellcheck="false"
+            :placeholder="defaultConfigPlaceholder"
+          />
+          <div class="muted tip">
+            可选 JSON 对象，作为该数据源的采集参数默认层（如采集 SQL / 列表路径 / 结果表 / 最大行数），需求绑定时可再覆盖；留空表示不配置。
+            <template v-if="currentBindingKeys.length">
+              允许的键：<span class="mono">{{ currentBindingKeys.join(' / ') }}</span>。
+            </template>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialog.visible = false">取消</el-button>
@@ -255,6 +296,7 @@ import SdStateView from '@/components/SdStateView.vue'
 import SdStatusTag from '@/components/SdStatusTag.vue'
 import { http, type PageResult } from '@/utils/request'
 import { SOURCE_TYPES, sourceTypeLabel, sourceTypeTag } from '@/utils/sourceType'
+import { sourceTypeApi } from '@/api/credential'
 import { useUserStore } from '@/stores/user'
 
 interface ServiceParamDef {
@@ -295,6 +337,8 @@ const list = ref<any[]>([])
 const total = ref(0)
 const probing = ref('')
 const robotsChecking = ref('')
+const credentials = ref<any[]>([])
+const sourceTypeSchemas = ref<Record<string, any>>({})
 const query = reactive({ page: 1, pageSize: 10, keyword: '', sourceType: '' })
 const dialog = reactive({ visible: false, editing: false })
 const formRef = ref<FormInstance>()
@@ -315,6 +359,8 @@ const form = reactive<any>({
   sourceType: 'DB',
   rateLimit: 5,
   minInterval: 3,
+  credentialRef: '',
+  defaultConfigText: '',
   connConfigText: JSON.stringify(DEFAULT_TEMPLATES.DB, null, 2),
   fileDir: '',
   delimiter: '',
@@ -357,6 +403,55 @@ const rules = {
 const currentServicePlatform = computed(() =>
   serviceCatalog.platforms.find((p) => p.platform === form.servicePlatform)
 )
+const canSelectCredential = computed(() => user.hasPerm('credential:view'))
+const currentTypeSchema = computed(() => sourceTypeSchemas.value[form.sourceType])
+const currentBindingKeys = computed<string[]>(() => currentTypeSchema.value?.bindingKeys || [])
+const currentCredentialAuthTypes = computed<string[]>(() => {
+  const schema = currentTypeSchema.value
+  return schema?.credentialSchema?.authTypes || schema?.credentialAuthTypes || []
+})
+const availableCredentials = computed(() => {
+  const allowed = currentCredentialAuthTypes.value
+  return credentials.value.filter((c) => {
+    if (!c) return false
+    if (allowed.length && !allowed.includes(c.authType)) return false
+    return true
+  })
+})
+const defaultConfigPlaceholder = computed(() => {
+  const keys = currentBindingKeys.value
+  return keys.length ? `例如：{ "${keys[0]}": ... }` : '{}'
+})
+
+function credentialOptionLabel(c: any) {
+  const parts = [c.credentialName]
+  const typeText = c.authTypeLabel || c.authType
+  if (typeText) parts.push(typeText)
+  if (c.maskedAccount) parts.push(c.maskedAccount)
+  if (c.status && c.status !== '启用') parts.push(c.status)
+  return parts.join(' · ')
+}
+
+async function loadCredentials() {
+  if (!user.hasPerm('credential:view')) return
+  try {
+    const data = await http.get<PageResult<any>>('/credentials', { page: 1, pageSize: 200 })
+    credentials.value = data.list || []
+  } catch {
+    credentials.value = []
+  }
+}
+
+async function loadSourceTypes() {
+  try {
+    const types = await sourceTypeApi.list()
+    const map: Record<string, any> = {}
+    for (const t of types || []) map[t.type] = t
+    sourceTypeSchemas.value = map
+  } catch {
+    sourceTypeSchemas.value = {}
+  }
+}
 const currentServiceActions = computed(() => currentServicePlatform.value?.actions || [])
 const currentServiceAction = computed(() =>
   currentServiceActions.value.find((a) => a.endpoint === form.serviceEndpoint)
@@ -517,6 +612,8 @@ function openCreate() {
     sourceType: 'DB',
     rateLimit: 5,
     minInterval: 3,
+    credentialRef: '',
+    defaultConfigText: '',
     connConfigText: JSON.stringify(DEFAULT_TEMPLATES.DB, null, 2),
     serviceBaseUrl: serviceCatalog.defaultBaseUrl || '',
     servicePlatform: '',
@@ -585,16 +682,26 @@ function loadServiceResultTablesFromConfig(cfg: any) {
   form.serviceTableColumns = columns
 }
 
+function defaultConfigToText(raw: any): string {
+  if (raw == null || raw === '') return ''
+  const cfg = configObject(raw)
+  if (!cfg || typeof cfg !== 'object' || !Object.keys(cfg).length) return ''
+  return JSON.stringify(cfg, null, 2)
+}
+
 function openEdit(row: any) {
   dialog.editing = true
   dialog.visible = true
   const cfg = configObject(row.connConfig)
+  const defaultConfigText = defaultConfigToText(row.defaultConfig)
   Object.assign(form, {
     sourceId: row.sourceId,
     sourceName: row.sourceName,
     sourceType: row.sourceType,
     rateLimit: row.rateLimit,
     minInterval: row.minInterval,
+    credentialRef: row.credentialRef || '',
+    defaultConfigText,
     connConfigText: '',
     fileDir: '',
     delimiter: '',
@@ -742,10 +849,26 @@ async function save() {
   }
   saving.value = true
   try {
+    let defaultConfig: any = {}
+    const defaultsText = String(form.defaultConfigText || '').trim()
+    if (defaultsText) {
+      try {
+        defaultConfig = JSON.parse(defaultsText)
+        if (!defaultConfig || typeof defaultConfig !== 'object' || Array.isArray(defaultConfig)) {
+          throw new Error('not an object')
+        }
+      } catch {
+        ElMessage.error('默认采集参数必须是合法的 JSON 对象')
+        saving.value = false
+        return
+      }
+    }
     const payload: any = {
       sourceName: form.sourceName,
       sourceType: form.sourceType,
       connConfig,
+      credentialRef: form.credentialRef || null,
+      defaultConfig,
       rateLimit: form.rateLimit,
       minInterval: form.minInterval,
       status: '启用'
@@ -811,6 +934,8 @@ async function remove(row: any) {
 
 onMounted(() => {
   loadServiceCatalog()
+  loadCredentials()
+  loadSourceTypes()
   load()
 })
 </script>

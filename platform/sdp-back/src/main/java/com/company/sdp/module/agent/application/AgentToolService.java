@@ -19,6 +19,7 @@ import com.company.sdp.module.m1demand.domain.DemandStateMachine;
 import com.company.sdp.module.m1demand.dto.DemandDTO;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
 import com.company.sdp.module.m2source.application.SourceAppService;
+import com.company.sdp.module.m2source.application.SourceConfigResolver;
 import com.company.sdp.module.m2source.dto.SourceDTO;
 import com.company.sdp.module.m2source.entity.DataSourceEntity;
 import com.company.sdp.module.m4script.application.ScriptService;
@@ -80,6 +81,7 @@ public class AgentToolService {
     private final DemandApi demandApi;
     private final DemandAppService demandAppService;
     private final SourceAppService sourceAppService;
+    private final SourceConfigResolver sourceConfigResolver;
     private final JobAppService jobAppService;
     private final AgentTraceMapper traceMapper;
     private final AuditService auditService;
@@ -101,7 +103,8 @@ public class AgentToolService {
     private final Map<String, Long> localQuota = new ConcurrentHashMap<>();
 
     public AgentToolService(DemandApi demandApi, DemandAppService demandAppService,
-                           SourceAppService sourceAppService, JobAppService jobAppService,
+                           SourceAppService sourceAppService, SourceConfigResolver sourceConfigResolver,
+                           JobAppService jobAppService,
                            AgentTraceMapper traceMapper,
                            AuditService auditService, ObjectMapper objectMapper,
                            @Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc,
@@ -117,6 +120,7 @@ public class AgentToolService {
         this.demandApi = demandApi;
         this.demandAppService = demandAppService;
         this.sourceAppService = sourceAppService;
+        this.sourceConfigResolver = sourceConfigResolver;
         this.jobAppService = jobAppService;
         this.traceMapper = traceMapper;
         this.auditService = auditService;
@@ -260,6 +264,9 @@ public class AgentToolService {
         result.put("sourceName", view.getSourceName());
         result.put("sourceType", view.getSourceType());
         result.put("connConfig", parseJson(view.getConnConfig()));
+        result.put("credentialRef", view.getCredentialRef());
+        result.put("credentialSummary", view.getCredentialSummary());
+        result.put("defaultConfig", parseJson(view.getDefaultConfig()));
         result.put("authBasis", view.getAuthBasis());
         result.put("rateLimit", view.getRateLimit());
         result.put("minInterval", view.getMinInterval());
@@ -273,7 +280,7 @@ public class AgentToolService {
         if ("DB".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceAppService.decryptConfig(raw.getConnConfig());
+                cfg = sourceConfigResolver.resolve(raw);
                 List<Map<String, Object>> rows = dbSourceAdapter.sample(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
                 fields = buildFieldProfiles(rows);
@@ -292,7 +299,7 @@ public class AgentToolService {
         } else if ("FILE".equalsIgnoreCase(raw.getSourceType()) || "API".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceAppService.decryptConfig(raw.getConnConfig());
+                cfg = sourceConfigResolver.resolve(raw);
                 SourceAdapter adapter = adapterFactory.get(raw.getSourceType().toUpperCase(Locale.ROOT));
                 List<Map<String, Object>> rows = adapter.fetch(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
@@ -312,7 +319,7 @@ public class AgentToolService {
         } else if ("SERVICE".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceAppService.decryptConfig(raw.getConnConfig());
+                cfg = sourceConfigResolver.resolve(raw);
                 List<Map<String, Object>> rows = dataServiceSourceAdapter.sampleResult(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
                 fields = buildFieldProfiles(rows);

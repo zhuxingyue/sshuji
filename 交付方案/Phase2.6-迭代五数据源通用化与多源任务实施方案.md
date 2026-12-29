@@ -1,12 +1,13 @@
 # 数据采集平台 — 迭代五 数据源通用化与多源任务实施方案（Phase 2.6）
 
 > 定位：迭代五（数据源模型升级，对应未来蓝图 **M4.5**）的规划实施方案；细化《Phase2.5-迭代三Agent独立服务实施方案》§13.4「数据源模块配套改造与 AI 联动」。
-> 状态：**规划中（未开始实施）**；本文只定义目标模型、迁移路径、接口/前端改动与验收口径。
+> 状态：**批次一已落地（Phase2.14）**，批次二（参数变量、需求多源绑定、多源任务）规划中尚未实施；本文只定义目标模型、迁移路径、接口/前端改动与验收口径。
 > 方案基线：数据源改造采用「凭证 / 连接 / 采集参数 / 参数变量」四层拆分；需求多源与任务执行采用 **A 方案**（需求 1:N 绑定数据源，**1 个任务 = 1 个数据源绑定 = 1 次执行**）。
 > 关联蓝图能力 key：`source-type-registry`、`credential-vault`、`source-config-layers`、`param-variables`、`demand-multi-source`、`job-multi-source`；衔接 `sandbox-credential-vault`、`ai-external-connectors`。
-> 关联迁移：规划 `credential_vault_and_multi_source.sql`（尚未创建；原规划 `biz/V30`，V30 已用于迭代三对话治理，实际编号待迭代五落地时统一分配）。
+> 关联迁移：批次一 `biz/V33__iteration5_credential_vault.sql` 已创建（`credential` 表 + `data_source.default_config`/`config_version`/`idx_credential_ref` + `credential:view`/`credential:manage`）；批次二 `demand_source` / `collect_job.demand_source_id` 等迁移在 V33 后按 Phase2.11 §6 顺延分配（原规划 `biz/V30` 已被迭代三对话治理占用）。
 > 后续演进：迭代六~迭代十（蓝图 M6~M10）见《Phase2.7-未来演进规划-迭代六至迭代十.md》；本方案的类型注册表、凭证中心与每源一任务是 M6 消费/对账、M8 KMS 轮换与 M9 连接器插件/边缘探针的前置基座。迭代十一~迭代十三（容量与高性能，蓝图 M11~M13）见《Phase2.8-容量与高性能演进规划.md》，其中 M11 容量底座与 M12 湖仓/统一查询网关关联本方案的按源分表与水位。迭代三遗留项 L-04（FILE/API 样例 schema 稳定性与凭据安全表单）归入本迭代，见《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》。
 > 承诺层级与重基线（Phase2.11）：按《Phase2.11-迭代承诺与重基线方案.md》三层承诺制，本迭代 6 项能力（`source-type-registry` / `credential-vault` / `source-config-layers` / `param-variables` / `demand-multi-source` / `job-multi-source`）全部为已承诺 P0，无候选池项；L-04（FILE/API 样例 schema 稳定性与凭据安全表单）随本迭代 P0 一并交付，不额外占名额；凭证中心/四层拆分/多源任务为 M6 消费对账、M8 密钥轮换、M9 连接器插件与 M11 容量底座的先决基座，不得裁剪。
+> 落地进展：**批次一已落地（Phase2.14）**——`credential-vault` / `source-type-registry` / `source-config-layers`（`biz/V33`、`m2credential` + `/api/v1/credentials`、`/api/v1/source-types`、`/api/v1/sources/{id}/schema`、四层运行时合并与 `AuthInjector` 认证注入、前端凭证中心页 `/credentials` 与数据源表单凭证选择/默认采集参数），验证 49/49 端到端通过，详见《Phase2.14-迭代五M4.5批次一实施方案.md》；**批次二待办**——`param-variables`、`demand-multi-source`、`job-multi-source`（`demand_source` 1:N 绑定、参数变量模板解析、A 方案每源一任务与按源分表、连接级限流）。
 
 ---
 
@@ -239,7 +240,7 @@ connection（conn_config，无凭证）
 - `AgentToolService` 的 `get_source_schema / test_source / loadSourceSchema` 从「需求唯一源」改为按 `sourceKey` 或绑定列表查询；只返回凭证类型与脱敏摘要，绝不返回凭证字段；支持带绑定参数与变量试运行。
 - `AI_SCRIPT` 作为某个源绑定的适配器；沙箱结果包（Result Envelope）经 `IngestService` 入库时按 `demand_source` 对应结果表 `tableKey` 落表，`traceId + artifact.sha256` 幂等。
 
-## 7. 数据模型与迁移（规划，原 `V30`）
+## 7. 数据模型与迁移（批次一 `biz/V33` 已落地，批次二迁移待分配）
 
 | 变更 | 内容 |
 | --- | --- |
@@ -268,7 +269,7 @@ connection（conn_config，无凭证）
 | `CollectExecutor` / `JobRunService` | 执行上下文改读任务绑定 + 四层合并；多轮排空/水位/去重/质量/告警按源绑定执行；新增连接级分布式限流 |
 | `CollectExecutor.buildFetchConfig` | 改为调用 `SourceApi.resolveRuntimeConfig`；`SKIP_TRIGGER`/`applyWatermarks` 按绑定任务传递（单源任务天然隔离） |
 | 适配器 | `ApiSourceAdapter` / `DataServiceSourceAdapter` 经 `AuthInjector` 注入认证；`DbSourceAdapter` 字段归属调整保持 `username/password` 展开兼容；`FileSourceAdapter` rootPath 规范化与防路径穿越；`AiScriptSourceAdapter` 占位按 Phase2.5 §13.6 接沙箱 |
-| 迁移 | 规划 `credential_vault_and_multi_source.sql`（原规划 `V30`，已被迭代三对话治理占用，实际编号待落地时分配）；`BootstrapRunner`/启动迁移辅助或管理脚本完成旧 `conn_config` 抽取与 `demand_source` 回填；权限点 `credential:view`/`credential:manage` |
+| 迁移 | 批次一 `V33__iteration5_credential_vault.sql` 已落地（`credential` 表、`data_source.default_config`/`config_version`/`idx_credential_ref`、权限点 `credential:view`/`credential:manage`）；批次二 `demand_source` / `collect_job.demand_source_id` 等迁移按 Phase2.11 §6 在 V33 后顺延分配；旧 `conn_config` 抽取与 `demand_source` 回填由启动迁移辅助或管理脚本完成 |
 
 **前端**
 

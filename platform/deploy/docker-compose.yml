@@ -115,6 +115,9 @@ services:
       SDP_SANDBOX_ENABLED: ${SDP_SANDBOX_ENABLED:-true}
       SANDBOX_SERVICE_BASE_URL: ${SANDBOX_SERVICE_BASE_URL:-http://sandbox-service:3090}
       SDP_SANDBOX_TOKEN: ${SDP_SANDBOX_TOKEN:-}
+      # 迭代四 M4.1 批次二：结果包受控入库上限与 AI 评测报告目录
+      SDP_INGEST_MAX_ENVELOPE_ROWS: ${SDP_INGEST_MAX_ENVELOPE_ROWS:-5000}
+      SDP_AI_EVAL_REPORTS_DIR: ${SDP_AI_EVAL_REPORTS_DIR:-}
     ports:
       # 默认仅绑定宿主机回环地址，浏览器统一通过前端 Nginx 的 /api/ 访问；
       # 如需运维直连内网，设置 BACKEND_BIND=0.0.0.0 或指定网卡地址并配合防火墙策略

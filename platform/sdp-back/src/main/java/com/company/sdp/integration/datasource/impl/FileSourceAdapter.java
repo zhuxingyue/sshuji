@@ -41,18 +41,17 @@ public class FileSourceAdapter implements SourceAdapter {
     public ProbeResult probe(Map<String, Object> config) {
         long start = System.currentTimeMillis();
         try {
-            String path = str(config.get("path"));
             String url = str(config.get("url"));
             String extra = "";
-            if (!StringUtils.hasText(url) && StringUtils.hasText(path)) {
-                Path target = Paths.get(path);
+            if (!StringUtils.hasText(url)) {
+                Path target = resolveTarget(config);
                 if (!Files.exists(target)) {
-                    throw new IllegalArgumentException("本地目录不存在：" + path);
+                    throw new IllegalArgumentException("本地目录不存在：" + target);
                 }
                 if (Files.isDirectory(target)) {
                     List<Path> files = listDataFiles(target);
                     if (files.isEmpty()) {
-                        throw new IllegalArgumentException("目录下未找到可读取的数据文件（支持 csv/tsv/txt）：" + path);
+                        throw new IllegalArgumentException("目录下未找到可读取的数据文件（支持 csv/tsv/txt）：" + target);
                     }
                     extra = "，目录下 " + files.size() + " 个数据文件";
                 }
@@ -69,7 +68,6 @@ public class FileSourceAdapter implements SourceAdapter {
         if (maxRows <= 0) {
             return new ArrayList<>();
         }
-        String path = str(config.get("path"));
         String url = str(config.get("url"));
         Charset charset = charsetOf(config);
         boolean hasHeader = !"false".equalsIgnoreCase(str(config.get("hasHeader")));
@@ -78,17 +76,14 @@ public class FileSourceAdapter implements SourceAdapter {
                 String delimiter = delimiterFor(config, null);
                 return parseLines(readUrl(url, charset), delimiter, hasHeader, maxRows);
             }
-            if (!StringUtils.hasText(path)) {
-                throw new IllegalArgumentException("文件数据源缺少本地目录地址 path");
-            }
-            Path target = Paths.get(path.trim());
+            Path target = resolveTarget(config);
             if (!Files.exists(target)) {
-                throw new IllegalArgumentException("本地目录不存在：" + path);
+                throw new IllegalArgumentException("本地目录不存在：" + target);
             }
             if (Files.isDirectory(target)) {
                 List<Path> files = listDataFiles(target);
                 if (files.isEmpty()) {
-                    throw new IllegalArgumentException("目录下未找到可读取的数据文件（支持 csv/tsv/txt）：" + path);
+                    throw new IllegalArgumentException("目录下未找到可读取的数据文件（支持 csv/tsv/txt）：" + target);
                 }
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (Path file : files) {
@@ -104,6 +99,27 @@ public class FileSourceAdapter implements SourceAdapter {
         } catch (Exception e) {
             throw new IllegalStateException("文件采集失败：" + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 解析采集目标：rootPath（根目录）优先；同时配置相对 path 时拼接为其子路径；
+     * 仅配置 path（旧配置）时直接使用 path。
+     */
+    private Path resolveTarget(Map<String, Object> config) {
+        String rootPath = str(config.get("rootPath"));
+        String path = str(config.get("path"));
+        if (StringUtils.hasText(rootPath) && !"null".equals(rootPath.trim())) {
+            Path base = Paths.get(rootPath.trim());
+            if (StringUtils.hasText(path) && !"null".equals(path.trim())) {
+                Path rel = Paths.get(path.trim());
+                return rel.isAbsolute() ? rel : base.resolve(rel);
+            }
+            return base;
+        }
+        if (!StringUtils.hasText(path) || "null".equals(path.trim())) {
+            throw new IllegalArgumentException("文件数据源缺少本地目录地址 path");
+        }
+        return Paths.get(path.trim());
     }
 
     private List<Path> listDataFiles(Path dir) throws Exception {

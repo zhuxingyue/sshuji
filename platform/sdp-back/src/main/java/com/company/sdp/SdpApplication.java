@@ -17,6 +17,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
 @MapperScan({
         "com.company.sdp.module.m1demand.mapper",
         "com.company.sdp.module.m2source.mapper",
+        "com.company.sdp.module.m2credential.mapper",
         "com.company.sdp.module.m3auth.mapper",
         "com.company.sdp.module.m8schedule.mapper",
         "com.company.sdp.module.monitor.mapper",

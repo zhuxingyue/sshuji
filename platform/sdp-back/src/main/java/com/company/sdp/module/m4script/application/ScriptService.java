@@ -3,6 +3,7 @@ package com.company.sdp.module.m4script.application;
 import com.company.sdp.common.BizException;
 import com.company.sdp.common.ErrorCode;
 import com.company.sdp.common.Ids;
+import com.company.sdp.module.agent.application.AgentProxyService;
 import com.company.sdp.module.audit.application.AuditService;
 import com.company.sdp.module.m4script.domain.ScriptPolicy;
 import com.company.sdp.module.m4script.domain.ScriptStaticChecker;
@@ -75,14 +76,17 @@ public class ScriptService {
     private final ScriptStaticChecker checker;
     private final SandboxExecutionService sandbox;
     private final AuditService auditService;
+    private final AgentProxyService agentProxyService;
 
     public ScriptService(@Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc, ObjectMapper objectMapper,
-                         ScriptStaticChecker checker, SandboxExecutionService sandbox, AuditService auditService) {
+                         ScriptStaticChecker checker, SandboxExecutionService sandbox, AuditService auditService,
+                         AgentProxyService agentProxyService) {
         this.bizJdbc = bizJdbc;
         this.objectMapper = objectMapper;
         this.checker = checker;
         this.sandbox = sandbox;
         this.auditService = auditService;
+        this.agentProxyService = agentProxyService;
     }
 
     // ------------------------------------------------------------------ 查询
@@ -155,6 +159,64 @@ public class ScriptService {
         limits.put("maxTimeoutMs", MAX_TIMEOUT_MS);
         limits.put("inlineRowLimit", DRY_RUN_LOAD_ROWS);
         out.put("limits", limits);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ AI 改稿（建议）
+
+    /**
+     * AI 改稿：调用 agent-service 对当前脚本内容生成局部改稿建议，返回原文/建议稿/变更说明供工作台 diff 对比。
+     * 红线：仅返回建议，不落库、不自动保存、不试运行、不提交审批；采纳与否由人工在 diff 弹窗决定。
+     */
+    public Map<String, Object> aiRewrite(String scriptId, ScriptDtos.AiRewriteRequest req) {
+        Map<String, Object> row = requireRow(scriptId);
+        if (req == null) {
+            throw BizException.badRequest("请求体不能为空");
+        }
+        String instruction = trimToNull(req.getInstruction());
+        if (instruction == null) {
+            throw BizException.badRequest("改稿指令不能为空");
+        }
+        if (instruction.length() > 2000) {
+            throw BizException.badRequest("改稿指令过长（上限 2000 字符）");
+        }
+        String status = str(row.get("status"));
+        if ("待审批".equals(status)) {
+            throw BizException.conflict("脚本待审批中不可修改，请等待审核结果或由审核人驳回后再改稿");
+        }
+        String language = normalizeLanguage(req.getLanguage() != null
+                ? req.getLanguage() : str(row.get("language")));
+        String originalContent = req.getContent() != null ? req.getContent() : str(row.get("content"));
+        if (!StringUtils.hasText(originalContent)) {
+            throw BizException.badRequest("脚本内容为空，无法改稿");
+        }
+        validateContent(originalContent);
+
+        Map<String, Object> suggestion = agentProxyService.rewriteScript(scriptId, language, instruction,
+                originalContent);
+        String proposed = suggestion.get("proposedContent") instanceof String s && StringUtils.hasText(s)
+                ? s : originalContent;
+        if (proposed.getBytes(StandardCharsets.UTF_8).length > MAX_SCRIPT_BYTES) {
+            throw BizException.badRequest("改稿结果超过脚本大小上限 " + MAX_SCRIPT_BYTES + " 字节，请拆分指令后重试");
+        }
+        boolean degraded = Boolean.TRUE.equals(suggestion.get("degraded"));
+        boolean changed = !proposed.equals(originalContent);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scriptId", scriptId);
+        out.put("instruction", instruction);
+        out.put("language", language);
+        out.put("originalContent", originalContent);
+        out.put("proposedContent", proposed);
+        out.put("changeNote", suggestion.get("changeNote"));
+        out.put("model", suggestion.get("model"));
+        out.put("degraded", degraded);
+        out.put("degradedReason", suggestion.get("degradedReason"));
+        out.put("changed", changed);
+        out.put("applied", false);
+        auditService.record("script", "ai_rewrite", scriptId,
+                "language=" + language + " changed=" + changed + " degraded=" + degraded
+                        + " model=" + suggestion.get("model") + " applied=false instruction="
+                        + truncate(instruction, 120));
         return out;
     }
 

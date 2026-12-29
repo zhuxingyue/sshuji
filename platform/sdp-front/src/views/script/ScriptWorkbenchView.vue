@@ -91,6 +91,32 @@
             <span class="spacer" />
             <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
           </div>
+          <div v-if="canEdit" class="ai-rewrite-bar">
+            <el-input
+              v-model="aiInstruction"
+              size="small"
+              clearable
+              maxlength="2000"
+              placeholder="AI 改稿：用自然语言描述局部修改，例如「增加按 updated_at 过滤并输出 warnings」"
+              @keyup.enter="runAiRewrite"
+            >
+              <template #prefix>
+                <el-icon><MagicStick /></el-icon>
+              </template>
+            </el-input>
+            <el-button
+              type="primary"
+              plain
+              size="small"
+              :icon="MagicStick"
+              :loading="aiRewriting"
+              :disabled="!aiInstruction.trim()"
+              @click="runAiRewrite"
+            >
+              AI 改稿
+            </el-button>
+            <span class="muted ai-tip">仅生成 diff 建议，不自动保存/执行</span>
+          </div>
           <CodeEditor
             ref="editorRef"
             v-model="content"
@@ -435,6 +461,63 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="aiDialog" title="AI 改稿建议（diff 对比）" width="880px" top="6vh" destroy-on-close @closed="discardAiRewrite">
+      <template v-if="aiResult">
+        <el-alert
+          v-if="aiResult.degraded"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="block"
+          :title="`模型降级：${aiResult.degradedReason || '未生成改稿建议'}`"
+          description="未获得有效改稿建议，建议稿与原文一致；可稍后重试或继续人工修改。"
+        />
+        <el-alert
+          v-else-if="!aiResult.changed"
+          type="info"
+          :closable="false"
+          show-icon
+          class="block"
+          title="模型未产生改动：建议稿与原文一致。"
+        />
+        <div class="ai-meta">
+          <el-tag size="small" type="info">指令：{{ aiResult.instruction }}</el-tag>
+          <el-tag size="small" type="success">+{{ aiDiffSummary.added }} 行</el-tag>
+          <el-tag size="small" type="danger">-{{ aiDiffSummary.deleted }} 行</el-tag>
+          <el-tag v-if="aiResult.model" size="small" type="info" class="mono">{{ aiResult.model }}</el-tag>
+        </div>
+        <el-alert
+          v-if="aiResult.changeNote"
+          type="info"
+          :closable="false"
+          show-icon
+          class="block"
+          :title="`变更说明：${aiResult.changeNote}`"
+        />
+        <el-alert
+          v-if="aiContentDiverged"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="block"
+          title="请求改稿后编辑器内容已变化：采纳将覆盖你在此期间的人工修改（人工编辑优先），请确认后再采纳。"
+        />
+        <div class="diff-view">
+          <div v-for="(line, idx) in aiDiff" :key="idx" class="diff-line" :class="line.type">
+            <span class="ln">{{ line.oldNo ?? '' }}</span>
+            <span class="ln">{{ line.newNo ?? '' }}</span>
+            <span class="sign">{{ line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ' }}</span>
+            <span class="code">{{ line.text || ' ' }}</span>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <span class="muted ai-tip footer-tip">采纳仅回填编辑器，不自动保存、不试运行、不提交审批</span>
+        <el-button @click="discardAiRewrite">丢弃</el-button>
+        <el-button type="primary" :disabled="!aiResult?.changed" @click="adoptAiRewrite">采纳到编辑器</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -451,12 +534,14 @@ import {
   editorLanguageOf,
   runtimeOf,
   scriptApi,
+  type ScriptAiRewriteResult,
   type ScriptCheckView,
   type ScriptRunView,
   type ScriptRuntimeInfo,
   type ScriptVersionView,
   type ScriptView
 } from '@/api/script'
+import { diffLines, summarizeDiff, type DiffLine } from '@/utils/textDiff'
 import { useUserStore } from '@/stores/user'
 import { useAiStore } from '@/stores/ai'
 
@@ -500,6 +585,11 @@ const runs = ref<ScriptRunView[]>([])
 const versions = ref<ScriptVersionView[]>([])
 const versionDialog = ref(false)
 const versionDetail = ref<ScriptVersionView | null>(null)
+const aiInstruction = ref('')
+const aiRewriting = ref(false)
+const aiDialog = ref(false)
+const aiResult = ref<ScriptAiRewriteResult | null>(null)
+const aiDiff = ref<DiffLine[]>([])
 
 const status = computed(() => detail.value?.status || '')
 const canEdit = computed(() => canManage.value && status.value !== '待审批')
@@ -594,6 +684,12 @@ const checkNote = computed(() => {
   return ''
 })
 
+const aiDiffSummary = computed(() => summarizeDiff(aiDiff.value))
+const aiContentDiverged = computed(() => {
+  const r = aiResult.value
+  return !!r && content.value !== r.originalContent
+})
+
 const dryFindings = computed(() => dryResult.value?.findings || [])
 const dryTableRows = computed(() => {
   const r = dryResult.value
@@ -615,13 +711,22 @@ const dryColumns = computed(() => {
 function openAiAssist() {
   const sid = scriptId.value
   if (!sid) return
+  const ctx = { type: 'script', id: sid }
+  const sameScript =
+    ai.activeContext?.type === 'script' && String(ai.activeContext?.id || '') === String(sid)
+  // 同一脚本重复打开抽屉时保留上次会话；仅在切换到其他脚本/上下文时开启新会话
+  if (!sameScript && (ai.messages.length || ai.activeSessionId)) {
+    ai.newSession()
+  }
   ai.setRole('executor')
-  ai.newSession()
-  ai.setContext({ type: 'script', id: sid })
-  ai.queuePrompt(
-    `请核对脚本工作台当前脚本 ${sid}（bizType=SCRIPT）：调用 get_approval_detail 输出静态检查状态（checkStatus/checkFresh/checkSummary）、风险点与下一步操作指引（修改代码/重新静态检查/沙箱试运行/提交审批），不要代替我执行任何写操作。`
-  )
-  ai.openDrawer({ type: 'script', id: sid })
+  ai.setContext(ctx)
+  // 已有聊天内容时不再覆写输入框，仅在空会话时预填核对提示词
+  if (!ai.messages.length) {
+    ai.queuePrompt(
+      `请核对脚本工作台当前脚本 ${sid}（bizType=SCRIPT）：调用 get_approval_detail 输出静态检查状态（checkStatus/checkFresh/checkSummary）、风险点与下一步操作指引（修改代码/重新静态检查/沙箱试运行/提交审批），不要代替我执行任何写操作。`
+    )
+  }
+  ai.openDrawer(ctx)
 }
 
 function formatTime(v: any): string {
@@ -938,6 +1043,70 @@ async function removeScript() {
   router.push('/scripts')
 }
 
+async function runAiRewrite() {
+  if (!canEdit.value) return
+  const instruction = aiInstruction.value.trim()
+  if (!instruction) {
+    ElMessage.warning('请先输入改稿指令（自然语言描述局部修改）')
+    return
+  }
+  aiRewriting.value = true
+  try {
+    const res = await scriptApi.aiRewrite(scriptId.value, {
+      instruction,
+      content: content.value,
+      language: form.language
+    })
+    aiResult.value = res
+    aiDiff.value = diffLines(res.originalContent || '', res.proposedContent || '')
+    aiDialog.value = true
+    if (res.degraded) {
+      ElMessage.warning('AI 改稿模型暂不可用，已降级为原文保持不变，可稍后重试')
+    } else if (!res.changed) {
+      ElMessage.info('AI 未产生改动')
+    }
+  } finally {
+    aiRewriting.value = false
+  }
+}
+
+async function adoptAiRewrite() {
+  const r = aiResult.value
+  if (!r || !r.changed) return
+  try {
+    if (aiContentDiverged.value) {
+      await ElMessageBox.confirm(
+        '请求改稿后编辑器内容已发生变化：采纳将覆盖你在此期间的人工修改（人工编辑优先）。确认采纳 AI 建议稿？',
+        '覆盖人工修改确认',
+        { type: 'warning', confirmButtonText: '仍然采纳', cancelButtonText: '放弃采纳' }
+      )
+    } else {
+      await ElMessageBox.confirm(
+        '采纳后仅将建议稿回填到编辑器（不自动保存、不试运行、不提交审批），需重新静态检查并保存。是否采纳？',
+        '采纳 AI 改稿',
+        { type: 'info', confirmButtonText: '采纳到编辑器', cancelButtonText: '取消' }
+      )
+    }
+  } catch {
+    return
+  }
+  content.value = r.proposedContent
+  if (!form.changeNote.trim() && r.changeNote) {
+    form.changeNote = `AI 改稿：${r.changeNote}`.slice(0, 512)
+  }
+  checkResult.value = null
+  aiDialog.value = false
+  aiResult.value = null
+  aiDiff.value = []
+  ElMessage.success('已回填编辑器（未保存）：请重新静态检查后保存')
+}
+
+function discardAiRewrite() {
+  aiDialog.value = false
+  aiResult.value = null
+  aiDiff.value = []
+}
+
 async function openVersion(v: ScriptVersionView) {
   versionDetail.value = await scriptApi.versionDetail(scriptId.value, v.versionId)
   versionDialog.value = true
@@ -975,6 +1144,8 @@ watch(
       checkResult.value = null
       dryResult.value = null
       versionDetail.value = null
+      discardAiRewrite()
+      aiInstruction.value = ''
       detail.value = null
       load()
     }
@@ -1073,5 +1244,71 @@ onMounted(() => load())
   font-weight: 600;
   color: var(--sdp-text);
   margin: 12px 0 8px;
+}
+.ai-rewrite-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-rewrite-bar .el-input {
+  flex: 1;
+  min-width: 240px;
+}
+.ai-tip {
+  font-size: 12px;
+}
+.footer-tip {
+  margin-right: 10px;
+}
+.ai-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.diff-view {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  max-height: 460px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--el-fill-color-blank);
+}
+.diff-line {
+  display: flex;
+  align-items: flex-start;
+  white-space: pre;
+}
+.diff-line .ln {
+  flex: 0 0 42px;
+  text-align: right;
+  padding-right: 8px;
+  color: var(--el-text-color-placeholder);
+  user-select: none;
+}
+.diff-line .sign {
+  flex: 0 0 18px;
+  text-align: center;
+  user-select: none;
+}
+.diff-line .code {
+  flex: 1;
+  padding-right: 10px;
+}
+.diff-line.add {
+  background: var(--el-color-success-light-9);
+}
+.diff-line.add .sign {
+  color: var(--el-color-success);
+}
+.diff-line.del {
+  background: var(--el-color-danger-light-9);
+}
+.diff-line.del .sign {
+  color: var(--el-color-danger);
 }
 </style>

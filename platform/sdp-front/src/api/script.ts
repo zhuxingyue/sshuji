@@ -126,6 +126,21 @@ export interface ScriptPayload {
   changeNote?: string
 }
 
+export interface ScriptAiRewriteResult {
+  scriptId: string
+  instruction: string
+  language: string
+  originalContent: string
+  proposedContent: string
+  changeNote?: string | null
+  model?: string | null
+  degraded: boolean
+  degradedReason?: string | null
+  changed: boolean
+  /** 恒为 false：改稿建议不落库、不自动保存，需人工在 diff 弹窗确认采纳 */
+  applied: boolean
+}
+
 export const ALLOWED_RUNTIMES = ['python', 'node'] as const
 
 export function runtimeOf(language: string): string {
@@ -171,6 +186,12 @@ export const scriptApi = {
   dryRun(scriptId: string, payload: { params?: Record<string, any>; inputRows?: Record<string, any>[] }) {
     // 试运行同步等待沙箱任务结束（上限约 130s），放宽前端超时
     return http.post<ScriptRunView>(`/scripts/${scriptId}/dry-run`, payload, undefined, { timeout: 180000 })
+  },
+  /** AI 改稿建议：仅返回原文/建议稿/变更说明，不落库、不自动保存/执行。 */
+  aiRewrite(scriptId: string, payload: { instruction: string; content?: string; language?: string }) {
+    return http.post<ScriptAiRewriteResult>(`/scripts/${scriptId}/ai-rewrite`, payload, undefined, {
+      timeout: 180000
+    })
   },
   runs(scriptId: string, limit = 20) {
     return http.get<ScriptRunView[]>(`/scripts/${scriptId}/runs`, { limit })

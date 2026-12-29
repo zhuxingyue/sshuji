@@ -108,6 +108,8 @@ function buildTemplate(elements, fallbackTag = 'template-fallback') {
     '',
     'params = json.loads(os.environ.get("SDP_PARAMS", "{}") or "{}")',
     'input_file = os.environ.get("SDP_INPUT_FILE", "")',
+    '# 凭据仅以 credential_ref 占位从 params 读取，禁止硬编码',
+    'credential_ref = params.get("credential_ref")',
     '',
     '# TODO: 按数据源类型实现采集逻辑，输出字段需与字段映射清单一致',
     '# 访问外网前确认域名在 SDP_NETWORK_WHITELIST 白名单内；禁止访问内网地址',

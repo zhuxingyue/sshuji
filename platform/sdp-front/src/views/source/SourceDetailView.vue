@@ -36,12 +36,26 @@
               <el-descriptions-item label="最小间隔">{{ source.minInterval }} 秒</el-descriptions-item>
               <el-descriptions-item label="最近探测">{{ source.lastProbeTime || '-' }}</el-descriptions-item>
               <el-descriptions-item label="创建人">{{ source.ownerName || source.ownerId }}</el-descriptions-item>
+              <el-descriptions-item label="凭证" :span="2">
+                <template v-if="source.credentialSummary">
+                  {{ source.credentialSummary.credentialName }}（{{ source.credentialSummary.authTypeLabel || source.credentialSummary.authType
+                  }}<template v-if="source.credentialSummary.maskedAccount"> · {{ source.credentialSummary.maskedAccount }}</template>）
+                </template>
+                <template v-else-if="source.credentialRef"><span class="mono">{{ source.credentialRef }}</span></template>
+                <template v-else>未绑定独立凭证（连接配置内联凭据）</template>
+              </el-descriptions-item>
+              <el-descriptions-item label="配置版本"><span class="mono">v{{ source.configVersion || 1 }}</span></el-descriptions-item>
               <el-descriptions-item label="创建时间" :span="2">{{ source.createTime }}</el-descriptions-item>
             </el-descriptions>
           </el-card>
 
           <el-card shadow="never" header="连接配置（凭据已脱敏）" style="margin-top: 12px">
             <pre class="json">{{ pretty(source.connConfig) }}</pre>
+          </el-card>
+
+          <el-card shadow="never" header="默认采集参数（default_config）" style="margin-top: 12px">
+            <pre v-if="hasDefaultConfig" class="json">{{ pretty(source.defaultConfig) }}</pre>
+            <div v-else class="muted">未配置默认采集参数；运行时按「连接 &lt; 凭证展开 &lt; 默认采集参数 &lt; 需求绑定」四层合并。</div>
           </el-card>
 
           <el-card shadow="never" header="Robots 遵从（FR-08）" style="margin-top: 12px">
@@ -119,6 +133,17 @@ function pretty(v: any) {
     return String(v)
   }
 }
+
+const hasDefaultConfig = computed(() => {
+  const raw = source.value?.defaultConfig
+  if (!raw) return false
+  try {
+    const cfg = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return !!cfg && typeof cfg === 'object' && Object.keys(cfg).length > 0
+  } catch {
+    return false
+  }
+})
 
 async function load() {
   loading.value = true

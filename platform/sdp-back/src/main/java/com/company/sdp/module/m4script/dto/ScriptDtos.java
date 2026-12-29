@@ -59,4 +59,15 @@ public final class ScriptDtos {
     public static class RestoreRequest {
         private String changeNote;
     }
+
+    /** AI 改稿（仅返回 diff 建议，不落库、不自动保存/执行）。 */
+    @Data
+    public static class AiRewriteRequest {
+        /** 自然语言局部改稿指令 */
+        private String instruction;
+        /** 待改稿内容；未传时取脚本已保存内容 */
+        private String content;
+        /** 可选；未传时取脚本语言 */
+        private String language;
+    }
 }

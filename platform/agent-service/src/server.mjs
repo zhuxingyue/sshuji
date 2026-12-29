@@ -3,6 +3,7 @@ import { config } from './config.mjs';
 import { createHarness } from './harness/plugin.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { createChatOrchestrator } from './chatOrchestrator.mjs';
+import { runScriptRewrite } from './agents/scriptRewrite.mjs';
 import { createPlatformClient, PlatformToolError } from './tools/platformClient.mjs';
 import { TOOL_META, TOOLS } from './tools/registry.mjs';
 
@@ -201,6 +202,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && path === '/api/agent/run') {
       const body = await readJsonBody(req);
       const result = await orchestrator.run({ demandId: body.demandId });
+      ok(res, result);
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent/script-rewrite') {
+      const body = await readJsonBody(req);
+      const result = await runScriptRewrite({
+        instruction: body.instruction,
+        content: body.content,
+        language: body.language,
+        scriptId: body.scriptId,
+        harness,
+      });
       ok(res, result);
       return;
     }

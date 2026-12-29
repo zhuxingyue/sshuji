@@ -16,7 +16,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/server.mjs` | HTTP 服务：`GET /health`、`POST /api/agent/chat`（SSE）、`POST /api/agent/tool-execute`、`POST /api/agent/run`、`POST /api/agent/submit`；透传 `X-Agent-User-Context` / `X-Agent-User-Sig` 与 `X-Trace-Id` |
+| `src/server.mjs` | HTTP 服务：`GET /health`、`POST /api/agent/chat`（SSE） 、`POST /api/agent/tool-execute`、`POST /api/agent/run`、`POST /api/agent/submit`、`POST /api/agent/script-rewrite`（AI 改稿建议）；透传 `X-Agent-User-Context` / `X-Agent-User-Sig` 与 `X-Trace-Id` |
 | `src/config.mjs` | 环境变量配置（平台地址、服务令牌、模型/超时/重试、配额、对话超时与轮次，禁止写死密钥） |
 | `src/orchestrator.mjs` | P1 编排者状态机：RECEIVE →（配额检查）→ PARSE → SCRIPT → MAPPING → APPROVAL（等待人工确认）；逐阶段写 `agent_trace` |
 | `src/agents/demandParser.mjs` | 需求解析：JSON 校验 + 字段白名单；缺要素输出 `requiredMissing` 并停止，不臆造 |
@@ -99,6 +99,7 @@
 - `POST /api/agent/tool-execute`：执行单个工具（高危工具要求 `confirmedByUser=true`，否则 403 `40301`）。入参 `{ tool, args, traceId, confirmedByUser }`；经平台 `/api/v1/ai-tools/execute` 执行并返回结果。
 - `POST /api/agent/run`：P1 入参 `{ "demandId": "D..." }`；执行"解析→脚本草稿→映射草稿"并落草稿（`custom_script` / `agent_mapping_draft`），写 `agent_trace`，返回 `traceId`、要素、草稿与 `degraded`；**不自动提交审批**。`drafts.script` 含脚本预览（`name`、`language`、`content`、`dependencyManifest`、`params`）与落库结果（`scriptId`、`status`、`version`、`contentHash`、`deduplicated`）；`drafts.mapping` 含校验结果（`valid`、`issues`、`normalized`）与 `lowConfidence`。
 - `POST /api/agent/submit`：P1 入参 `{ "bizType": "ai_script|ai_mapping", "bizId": "SC...|MD...", "confirmedByUser": true }`；人工确认后调用平台提交审批接口（平台工具层再次强制校验 `confirmedByUser`，false 返回 403），通过后进入 FR-11 审批流（`SCRIPT` / `MAPPING`）。
+- `POST /api/agent/script-rewrite`：迭代四 M4.1 批次二 AI 改稿建议。入参 `{ content, language, instruction, scriptName? }`；返回原文/建议稿/变更说明与 `changed`、`degraded`、模型标识；仅生成建议，不落库、不自动保存/试运行/提交；由平台 `POST /api/v1/scripts/{id}/ai-rewrite` 代理转发。
 - 站内浏览器不直连本服务：前端经 `sdp-back` 的 `/api/v1/agent/**` 受控代理访问，包括 `GET /health`、`POST /run`、`POST /submit`、`POST /chat`（SSE）、`GET /sessions`（支持 `keyword` 搜索）、`GET /sessions/{id}`、`PATCH /sessions/{id}`（重命名）、`POST /sessions/{id}/pin`（置顶）、`GET /sessions/{id}/export`（导出 Markdown）、`DELETE /sessions/{id}`、`GET /usage`（用量看板）、`POST /confirm`（JWT + 权限 + 会话归属 + 审计，`SDP_AGENT_SERVICE_ENABLED` / `AGENT_SERVICE_BASE_URL` / `SDP_AGENT_SERVICE_TIMEOUT_MS`）；本服务不可用时平台返回 50301 并降级为人工配置流程。
 
 ## 环境变量
@@ -132,8 +133,10 @@ npm start              # 等价 node --env-file-if-exists=.env src/server.mjs
 npm run check          # 全部源码语法检查
 npm run test:golden    # 离线 golden set 回归（mock 平台 + mock 模型，10 个用例，P1 流水线）
 npm run test:chat      # 对话 golden set 回归（10 个用例：工具选择/未确认不执行/越权拦截/灰度/计划模式/审核治理新工具/审批意见草稿与可行性评估与血缘影响/知识检索与质量规则高危确认/摘要/心跳）
-npm test               # 以上两个测试全部运行
-npm run test:gate      # 评测门禁（用例数 ≥10/套件、通过率 ≥95% 才放行，否则退出码 1）
+npm run test:rewrite   # AI 改稿 golden set 回归（14 个用例：自然语言局部改稿/diff/降级/越权等）
+npm run test:eval      # ai-eval-scale 分类型评测（DB/API/FILE/SERVICE 每类 20 共 80 条；语法≥95%/映射≥90%，报告归档 .tmp/eval-reports）
+npm test               # 以上四个测试全部运行
+npm run test:gate      # 评测门禁（四套件共 114 用例：P1/对话/改稿/ai-eval-scale，用例数 ≥10、通过率 ≥95% 与评测阈值达标才放行，否则退出码 1）
 # 或直接指定环境变量
 AGENT_PORT=3080 SDP_PLATFORM_BASE_URL=http://127.0.0.1:8080 SDP_AGENT_TOKEN=xxx node src/server.mjs
 ```
@@ -144,10 +147,11 @@ AGENT_PORT=3080 SDP_PLATFORM_BASE_URL=http://127.0.0.1:8080 SDP_AGENT_TOKEN=xxx 
 
 - ~~**P2 收尾**~~（已完成）：对话 Token 配额与 `agent_trace` 联动、会话治理（搜索/重命名/置顶/导出/保留期/摘要）、SSE 心跳与前端错误重试、对话 golden set 与版本灰度、JSON 计划模式兜底。
 - ~~**角色能力深化（首轮）**~~（已完成）：需求提交者可行性评估与语义查重（`assess_demand_feasibility`）；审核者审核意见草稿与审批弹窗「AI 审核建议」抽屉/一键回填；治理者 `update_quality_rule` 高危确认写入、`quality_root_cause` 字段级线索与 `get_lineage_impact` 血缘影响；采集执行者 SERVICE 只读样例采样；`search_knowledge` 分类过滤与 Redis 缓存；评测门禁 `npm run test:gate`。
-- **角色能力深化（后续，已归入后续迭代，见 Phase2.10）**：需求提交者「需求附件解析与草稿一键回填表单」→ M4 `ai-requirement-intake`（L-01）；审核者「批量审核视图与需求版本关系图」→ M4 `ai-batch-review`（L-02）；治理者「异常行字段级下钻与治理规则批量应用」→ M8 `quality-rule-dsl`（L-05）；采集执行者「FILE/API 样例 schema 稳定性与凭据安全表单」→ M4.5 `source-type-registry`/`credential-vault`（L-04）；评测样本扩容与准确率门禁 → M4 `ai-eval-scale`（L-03）。
+- ~~**迭代四 M4.1 批次二相关**~~（已完成）：自然语言局部改稿 `POST /api/agent/script-rewrite`（供平台 `POST /api/v1/scripts/{id}/ai-rewrite` 代理，仅返回建议与变更说明，降级标记 `degraded`，不落库）；`ai-eval-scale`（L-03）80 条分类型脱敏样本（DB/API/FILE/SERVICE 每类 20）离线评测与门禁接入 `npm run test:gate`（四套件 114 用例：P1 10 + 对话 10 + AI 改稿 14 + ai-eval-scale 80），报告归档 `.tmp/eval-reports`。
+- **角色能力深化（后续，已归入后续迭代，见 Phase2.10）**：需求提交者「需求附件解析与草稿一键回填表单」→ M4 `ai-requirement-intake`（L-01）；审核者「批量审核视图与需求版本关系图」→ M4 `ai-batch-review`（L-02）；治理者「异常行字段级下钻与治理规则批量应用」→ M8 `quality-rule-dsl`（L-05）；采集执行者「FILE/API 样例 schema 稳定性与凭据安全表单」→ M4.5 `source-type-registry`/`credential-vault`（L-04）；~~评测样本扩容与准确率门禁 → M4 `ai-eval-scale`（L-03）~~（已完成，见上条）。
 - **知识与多 Agent（已归入后续迭代，见 Phase2.10）**：内置知识库升级为 RAG/混合检索与知识库管理 → M10 `ai-knowledge-hub`（L-06）；按 `source_type` 专精 Agent → M10 `ai-governance-console`（L-07）；平台侧 MQ 事件异步触发 P1 流水线（替换手工发起）→ M7 `trigger-center`（L-08）。
 - **自动化采集与沙箱独立服务（P3，均在 M4/M4.5 既有规划内，不重复立项，见 Phase2.10）**：Python/Node 双运行时沙箱独立服务、网络白名单与资源限额、AI 脚本审批后执行（`AI_SCRIPT` 占位 → 真实执行、`exec_type=ai_generated`）为 M4 既有归入（L-12）；数据源类型注册表与 `SourceApi` 收口后再扩展 AI 全类型 schema 与凭据托管为 M4.5 `source-type-registry`/`credential-vault`（L-04）。
-- **Harness 接缝（已归入 M4 工程任务，见 Phase2.10）**：官方 DeepSeek Harness Cordis 插件包锁版本后替换 `plugin.mjs`（`invoke` 与 `streamChat` 实现），业务 Agent 与工具层不变（L-11）；golden set 扩充到每类 `source_type` 真实样本并入 M4 `ai-eval-scale`（L-03）。
+- **Harness 接缝（已归入 M4 工程任务，见 Phase2.10）**：官方 DeepSeek Harness Cordis 插件包锁版本后替换 `plugin.mjs`（`invoke` 与 `streamChat` 实现），业务 Agent 与工具层不变（L-11）；~~golden set 扩充到每类 `source_type` 真实样本并入 M4 `ai-eval-scale`（L-03）~~（已完成 80 条分类型脱敏样本的离线评测与门禁；如需切换真实模型评测可在评测脚本中调整）。
 
 > 以上遗留规划项的完整口径、归入迭代与验收门禁见 `交付方案/Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md`。
 

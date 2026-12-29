@@ -9,6 +9,8 @@ import com.company.sdp.module.m8schedule.entity.CollectJob;
 import com.company.sdp.module.m8schedule.entity.WatermarkStore;
 import com.company.sdp.module.m8schedule.mapper.WatermarkMapper;
 import com.company.sdp.module.monitor.application.AlertService;
+import com.company.sdp.module.result.application.IngestPipeline;
+import com.company.sdp.module.result.application.IngestService;
 import com.company.sdp.module.result.application.ResultTableService;
 import com.company.sdp.module.result.entity.ResultTableMeta;
 import com.company.sdp.module.result.infrastructure.ResultRepository;
@@ -24,6 +26,7 @@ import org.mockito.InOrder;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -94,14 +97,23 @@ class CollectExecutorDrainTest {
         maskingService = mock(MaskingService.class);
 
         executor = new CollectExecutor(demandApi, sourceApi, adapterFactory,
-                new FieldMappingEngine(new ObjectMapper()), dedupService,
-                new QualityChecker(BigDecimal.valueOf(90)), resultRepository, resultTableService,
-                watermarkMapper, alertService, webhookService, maskingService, new ObjectMapper());
+                buildIngestService(), new QualityChecker(BigDecimal.valueOf(90)), resultRepository,
+                watermarkMapper, alertService, webhookService, new ObjectMapper());
         ReflectionTestUtils.setField(executor, "maxFetchRows", 2);
         ReflectionTestUtils.setField(executor, "maxDrainRounds", 5);
         ReflectionTestUtils.setField(executor, "maxDrainSeconds", 240);
 
         stubCommon();
+    }
+
+    /** 入库链统一委托 IngestService → IngestPipeline（批次二改造）。 */
+    private IngestService buildIngestService() {
+        ObjectMapper mapper = new ObjectMapper();
+        QualityChecker qualityChecker = new QualityChecker(BigDecimal.valueOf(90));
+        IngestPipeline pipeline = new IngestPipeline(new FieldMappingEngine(mapper), dedupService,
+                resultTableService, resultRepository, maskingService);
+        return new IngestService(demandApi, pipeline, resultRepository, qualityChecker, webhookService,
+                mock(JdbcTemplate.class), mapper, 5000);
     }
 
     private void stubCommon() {

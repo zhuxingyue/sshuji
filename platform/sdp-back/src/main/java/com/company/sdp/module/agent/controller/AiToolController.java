@@ -3,6 +3,7 @@ package com.company.sdp.module.agent.controller;
 import com.company.sdp.common.R;
 import com.company.sdp.module.agent.application.AgentToolService;
 import com.company.sdp.module.agent.dto.AiToolRequests;
+import com.company.sdp.module.result.application.IngestService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class AiToolController {
 
     private final AgentToolService agentToolService;
+    private final IngestService ingestService;
 
     @GetMapping("/demands/{demandId}")
     public R<Map<String, Object>> demand(@PathVariable String demandId) {
@@ -65,5 +67,22 @@ public class AiToolController {
     @PostMapping("/execute")
     public R<Map<String, Object>> execute(@RequestBody AiToolRequests.ToolExecute req) {
         return R.ok(agentToolService.executeTool(req));
+    }
+
+    /**
+     * 迭代四 M4.1 批次二（ai-result-ingest）：统一结果包受控入库入口。
+     * 平台唯一入库链路（幂等键 traceId + artifact sha256），AI/沙箱产物禁止旁路直写结果表。
+     */
+    @PostMapping("/result-envelopes")
+    public R<IngestService.EnvelopeResult> resultEnvelope(@RequestBody AiToolRequests.ResultEnvelope req) {
+        IngestService.EnvelopeCommand cmd = new IngestService.EnvelopeCommand(
+                req.demandId(), req.jobId(), req.batchNo(), req.traceId(),
+                req.execType(), req.sourceType(), req.operatorId());
+        IngestService.ArtifactRef ref = req.artifact() == null ? null
+                : new IngestService.ArtifactRef(req.artifact().sha256(), req.artifact().bytes(),
+                req.artifact().expiresAt());
+        IngestService.ResultEnvelope envelope = new IngestService.ResultEnvelope(
+                req.schema(), req.rows(), req.previewRows(), req.watermarkHint(), req.warnings(), ref);
+        return R.ok(ingestService.ingest(cmd, envelope));
     }
 }

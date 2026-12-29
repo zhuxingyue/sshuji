@@ -3,6 +3,7 @@ package com.company.sdp.module.worker.application;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.sdp.common.lock.DistributedLock;
 import com.company.sdp.integration.queue.JobMessage;
+import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m8schedule.entity.CollectJob;
 import com.company.sdp.module.m8schedule.mapper.JobMapper;
 import com.company.sdp.module.monitor.application.AlertService;
@@ -41,6 +42,7 @@ public class JobRunService {
     private final AlertService alertService;
     private final DistributedLock distributedLock;
     private final ObjectMapper objectMapper;
+    private final DemandApi demandApi;
 
     @Value("${sdp.worker.retry-delay-cap-seconds:30}")
     private int retryDelayCapSeconds;
@@ -71,18 +73,19 @@ public class JobRunService {
         }
         LocalDateTime start = LocalDateTime.now();
         long logId = 0;
+        String execType = resolveExecType(job, message.execType());
         try {
             String unmet = unmetDependency(job);
             if (unmet != null) {
                 log.info("任务 {} 前置未就绪（{}），本次跳过", job.getJobId(), unmet);
                 recordSkipped(job, message.traceId(), message.batchNo(), "前置任务未就绪：" + unmet,
-                        message.execType(), message.triggerType());
+                        execType, message.triggerType());
                 return;
             }
             logId = resultRepository.insertExecLog(job.getJobId(), job.getDemandId(), message.traceId(),
-                    message.batchNo(), start, message.execType(), message.triggerType());
+                    message.batchNo(), start, execType, message.triggerType());
             updateJobStatus(job, "运行中", start);
-            CollectExecutor.ExecResult result = executeWithRetry(job, message, logId);
+            CollectExecutor.ExecResult result = executeWithRetry(job, message, logId, execType);
             try {
                 resultRepository.updateExecStages(logId, result.fetchMs(), result.transformMs(),
                         result.writeMs(), result.qualityMs());
@@ -217,14 +220,33 @@ public class JobRunService {
         return LocalDateTime.now();
     }
 
-    private CollectExecutor.ExecResult executeWithRetry(CollectJob job, JobMessage message, long logId) {
+    /**
+     * 执行来源标注：AI 自动化脚本数据源（AI_SCRIPT）统一标为 ai_generated，
+     * 保障结果表/执行日志可追溯生成来源，不受调度任务默认 exec_type 影响。
+     */
+    private String resolveExecType(CollectJob job, String messageExecType) {
+        String base = StringUtils.hasText(messageExecType) ? messageExecType.trim() : job.getExecTypeDefault();
+        if ("ai_generated".equals(base)) {
+            return base;
+        }
+        try {
+            DemandApi.Snapshot demand = demandApi.load(job.getDemandId());
+            if (demand != null && "AI_SCRIPT".equals(demand.sourceType())) {
+                return "ai_generated";
+            }
+        } catch (Exception e) {
+            log.warn("解析任务执行来源失败 jobId={}: {}", job.getJobId(), e.getMessage());
+        }
+        return base;
+    }
+
+    private CollectExecutor.ExecResult executeWithRetry(CollectJob job, JobMessage message, long logId, String execType) {
         int maxRetry = message.attempt() > 0 ? 0 : (job.getRetryTimes() == null ? 0 : job.getRetryTimes());
         int interval = job.getRetryInterval() == null ? 60 : job.getRetryInterval();
         Exception last = null;
         for (int attempt = 0; attempt <= maxRetry; attempt++) {
             try {
-                return collectExecutor.execute(job, message.traceId(), message.batchNo(),
-                        message.execType());
+                return collectExecutor.execute(job, message.traceId(), message.batchNo(), execType);
             } catch (Exception e) {
                 last = e;
                 log.warn("任务 {} 第 {} 次执行失败：{}", job.getJobId(), attempt + 1, e.getMessage());

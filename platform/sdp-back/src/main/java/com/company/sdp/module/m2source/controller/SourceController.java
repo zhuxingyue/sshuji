@@ -52,6 +52,13 @@ public class SourceController {
         return R.ok(sourceAppService.probes(id));
     }
 
+    /** 迭代五 M4.5：数据源类型契约 + 当前默认采集参数/凭证摘要（驱动前端表单与 AI）。 */
+    @GetMapping("/{id}/schema")
+    @PreAuthorize("hasAuthority('source:view')")
+    public R<Map<String, Object>> schema(@PathVariable String id) {
+        return R.ok(sourceAppService.schema(id));
+    }
+
     /** 数据服务（SERVICE）：返回已开发采集服务的平台/接口目录，供前端配置选择。 */
     @GetMapping("/service-catalog")
     @PreAuthorize("hasAuthority('source:view')")

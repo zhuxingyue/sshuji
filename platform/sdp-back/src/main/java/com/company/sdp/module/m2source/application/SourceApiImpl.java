@@ -15,6 +15,7 @@ public class SourceApiImpl implements SourceApi {
 
     private final SourceMapper sourceMapper;
     private final SourceAppService sourceAppService;
+    private final SourceConfigResolver sourceConfigResolver;
 
     @Override
     public AuthCheck checkAuthorization(String sourceId) {
@@ -46,8 +47,12 @@ public class SourceApiImpl implements SourceApi {
 
     @Override
     public Map<String, Object> loadConnConfig(String sourceId) {
-        DataSourceEntity s = sourceAppService.require(sourceId);
-        return sourceAppService.decryptConfig(s.getConnConfig());
+        return sourceConfigResolver.resolve(sourceAppService.require(sourceId));
+    }
+
+    @Override
+    public Map<String, Object> resolveRuntimeConfig(String sourceId, Map<String, Object> bindingConfig) {
+        return sourceConfigResolver.resolve(sourceAppService.require(sourceId), bindingConfig);
     }
 
     @Override

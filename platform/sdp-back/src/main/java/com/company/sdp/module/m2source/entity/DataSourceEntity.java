@@ -18,6 +18,10 @@ public class DataSourceEntity {
     private String sourceName;
     private String sourceType;
     private String connConfig;
+    /** 迭代五 M4.5：默认采集参数（JSON，可被需求绑定覆盖） */
+    private String defaultConfig;
+    /** 配置版本（四层结构变更递增） */
+    private Integer configVersion;
     private String credentialRef;
     private String authBasis;
     private Integer rateLimit;
@@ -41,4 +45,8 @@ public class DataSourceEntity {
     /** 非表字段：创建人姓名（列表/详情展示用） */
     @TableField(exist = false)
     private String ownerName;
+
+    /** 非表字段：关联凭证摘要（credentialId/name/authType/maskedAccount，不含密文） */
+    @TableField(exist = false)
+    private java.util.Map<String, Object> credentialSummary;
 }

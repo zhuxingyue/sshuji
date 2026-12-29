@@ -75,6 +75,14 @@ public class ScriptController {
         return R.ok();
     }
 
+    /** AI 改稿建议：自然语言局部改稿，返回原文/建议稿/变更说明供 diff 对比；不落库、不自动保存/执行。 */
+    @PostMapping("/{scriptId}/ai-rewrite")
+    @PreAuthorize("hasAuthority('script:manage')")
+    public R<Map<String, Object>> aiRewrite(@PathVariable String scriptId,
+                                            @RequestBody(required = false) ScriptDtos.AiRewriteRequest req) {
+        return R.ok(scriptService.aiRewrite(scriptId, req));
+    }
+
     /** 对已保存脚本执行静态安全检查（可携带 content 检查未保存修订；落检查报告，内容一致时刷新检查快照）。 */
     @PostMapping("/{scriptId}/check")
     @PreAuthorize("hasAuthority('script:manage')")

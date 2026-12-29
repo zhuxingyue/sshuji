@@ -84,6 +84,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '数据源详情', perm: 'source:view' }
       },
       {
+        path: 'credentials',
+        name: 'credential-list',
+        component: () => import('@/views/credential/CredentialListView.vue'),
+        meta: { title: '凭证中心', perm: 'credential:view', menu: true, group: '业务主线', icon: 'Key' }
+      },
+      {
         path: 'jobs',
         name: 'job-list',
         component: () => import('@/views/job/JobListView.vue'),

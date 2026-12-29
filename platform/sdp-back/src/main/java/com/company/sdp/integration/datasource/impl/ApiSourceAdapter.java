@@ -8,14 +8,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * API 适配器：RestClient + listPath（点号路径）解析结构化列表。
@@ -79,7 +82,7 @@ public class ApiSourceAdapter implements SourceAdapter {
     }
 
     private HttpRequest request(Map<String, Object> config) {
-        String url = resolveUrl(config);
+        String url = withQuery(resolveUrl(config), config);
         String method = String.valueOf(config.getOrDefault("method", "GET")).toUpperCase();
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(15))
@@ -87,6 +90,13 @@ public class ApiSourceAdapter implements SourceAdapter {
         Object headers = config.get("headers");
         if (headers instanceof Map<?, ?> map) {
             map.forEach((k, v) -> builder.header(String.valueOf(k), String.valueOf(v)));
+        } else if (headers instanceof String s && s.trim().startsWith("{")) {
+            try {
+                Map<?, ?> map = objectMapper.readValue(s, LinkedHashMap.class);
+                map.forEach((k, v) -> builder.header(String.valueOf(k), String.valueOf(v)));
+            } catch (Exception ignored) {
+                // 非合法 JSON 时忽略请求头配置
+            }
         }
         String body = config.get("body") == null ? null : String.valueOf(config.get("body"));
         HttpRequest.BodyPublisher publisher = body == null
@@ -94,6 +104,44 @@ public class ApiSourceAdapter implements SourceAdapter {
                 : HttpRequest.BodyPublishers.ofString(body);
         builder.method(method, publisher);
         return builder.build();
+    }
+
+    /** 追加查询参数：queryParams（用户配置）与 __sdp_auth_query（凭证展开，如 API Key in query）。 */
+    private String withQuery(String url, Map<String, Object> config) {
+        Map<String, String> query = new LinkedHashMap<>();
+        collectQuery(query, config.get("queryParams"));
+        collectQuery(query, config.get("__sdp_auth_query"));
+        if (query.isEmpty()) {
+            return url;
+        }
+        StringJoiner joiner = new StringJoiner("&");
+        query.forEach((k, v) -> joiner.add(URLEncoder.encode(k, StandardCharsets.UTF_8)
+                + "=" + URLEncoder.encode(v, StandardCharsets.UTF_8)));
+        return url + (url.contains("?") ? "&" : "?") + joiner;
+    }
+
+    private void collectQuery(Map<String, String> out, Object raw) {
+        if (raw == null) {
+            return;
+        }
+        Object value = raw;
+        if (raw instanceof String s && s.trim().startsWith("{")) {
+            try {
+                value = objectMapper.readValue(s, LinkedHashMap.class);
+            } catch (Exception e) {
+                return;
+            }
+        }
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((k, v) -> {
+                if (k != null && v != null) {
+                    String text = String.valueOf(v);
+                    if (!text.isEmpty()) {
+                        out.put(String.valueOf(k), text);
+                    }
+                }
+            });
+        }
     }
 
     /** url 支持完整地址，也支持以 baseUrl 为前缀的相对路径（如 baseUrl=http://host:5600 + url=/api/x）。 */

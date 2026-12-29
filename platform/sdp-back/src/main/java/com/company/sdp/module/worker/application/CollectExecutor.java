@@ -4,18 +4,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.sdp.common.BizException;
 import com.company.sdp.integration.datasource.SourceAdapter;
 import com.company.sdp.integration.datasource.SourceAdapterFactory;
-import com.company.sdp.module.compliance.application.MaskingService;
 import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m2source.api.SourceApi;
 import com.company.sdp.module.m8schedule.entity.CollectJob;
 import com.company.sdp.module.m8schedule.entity.WatermarkStore;
 import com.company.sdp.module.m8schedule.mapper.WatermarkMapper;
 import com.company.sdp.module.monitor.application.AlertService;
-import com.company.sdp.module.result.application.ResultTableService;
-import com.company.sdp.module.result.entity.ResultTableMeta;
+import com.company.sdp.module.result.application.IngestPipeline;
+import com.company.sdp.module.result.application.IngestService;
 import com.company.sdp.module.result.infrastructure.ResultRepository;
-import com.company.sdp.module.worker.domain.DedupService;
-import com.company.sdp.module.worker.domain.FieldMappingEngine;
 import com.company.sdp.module.worker.domain.QualityChecker;
 import com.company.sdp.module.webhook.application.WebhookService;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -30,14 +27,13 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * 采集执行器：授权校验 → 拉取原始数据 → 字段映射 → 去重 → 质量评分 → 落结果库 → 更新水位线。
+ * 入库环节（映射/去重/建表/加密/分片写入/预览）统一委托 IngestService → IngestPipeline（结果受控入库唯一链）。
  * 任一环节失败向上抛出，由 JobRunService 统一重试与告警。
  */
 @Slf4j
@@ -48,15 +44,12 @@ public class CollectExecutor {
     private final DemandApi demandApi;
     private final SourceApi sourceApi;
     private final SourceAdapterFactory adapterFactory;
-    private final FieldMappingEngine mappingEngine;
-    private final DedupService dedupService;
+    private final IngestService ingestService;
     private final QualityChecker qualityChecker;
     private final ResultRepository resultRepository;
-    private final ResultTableService resultTableService;
     private final WatermarkMapper watermarkMapper;
     private final AlertService alertService;
     private final WebhookService webhookService;
-    private final MaskingService maskingService;
     private final ObjectMapper objectMapper;
 
     @Value("${sdp.worker.max-fetch-rows:1000}")
@@ -117,7 +110,7 @@ public class CollectExecutor {
         List<DemandApi.Mapping> allMappings = null;
         Map<String, String> watermarkFields = Map.of();
         String defaultWatermarkField = null;
-        Map<String, TableContext> tableCache = new LinkedHashMap<>();
+        Map<String, IngestPipeline.TableContext> tableCache = new LinkedHashMap<>();
         long drainStart = 0;
 
         // 一次执行内多轮排空：首轮触发一次采集（若有触发），后续轮次只按推进后的水位读取本次采集结果，
@@ -132,10 +125,13 @@ public class CollectExecutor {
                 }
                 fetchConfig.put(SourceAdapter.SKIP_TRIGGER, true);
             }
+            // 每轮拉取前清除上一轮适配器写入的产物元信息，防止跨轮误用
+            fetchConfig.remove(SourceAdapter.RESULT_META);
             applyWatermarks(fetchConfig, watermarkMap);
             long fetchStart = System.currentTimeMillis();
             List<Map<String, Object>> rawAll = adapter.fetch(fetchConfig, maxFetchRows);
             fetchMs += (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - fetchStart);
+            IngestService.ArtifactMeta artifactMeta = artifactMetaOf(fetchConfig);
             if (round == 1) {
                 drainStart = System.currentTimeMillis();
             }
@@ -164,16 +160,11 @@ public class CollectExecutor {
             int roundRows = rawAll.size();
             Map<String, String> beforeWatermarks = new LinkedHashMap<>(watermarkMap);
 
-            for (Map.Entry<String, List<Map<String, Object>>> entry : splitByTable(rawAll).entrySet()) {
+            for (Map.Entry<String, List<Map<String, Object>>> entry : IngestPipeline.splitByTable(rawAll).entrySet()) {
                 String groupKey = entry.getKey();
-                // 适配器来源标记不参与字段映射
-                List<Map<String, Object>> cleanRows = new ArrayList<>(entry.getValue().size());
-                for (Map<String, Object> r : entry.getValue()) {
-                    Map<String, Object> copy = new LinkedHashMap<>(r);
-                    copy.remove(SourceAdapter.RESULT_TABLE_MARKER);
-                    cleanRows.add(copy);
-                }
-                String tableKey = resolveTableKey(groupKey, allMappings);
+                // 适配器来源标记不参与字段映射（入库流水线内部同样会移除，此处先移除用于水位计算）
+                List<Map<String, Object>> cleanRows = IngestPipeline.stripMarkers(entry.getValue());
+                String tableKey = IngestPipeline.resolveTableKey(groupKey, allMappings);
                 List<DemandApi.Mapping> mappings = DemandApi.forTable(allMappings, tableKey);
                 if (mappings.isEmpty()) {
                     String configured = allMappings.stream()
@@ -197,73 +188,39 @@ public class CollectExecutor {
                 if (watermark != null && (primaryWatermark == null || compareWatermark(watermark, primaryWatermark) > 0)) {
                     primaryWatermark = watermark;
                 }
-                long transformStart = System.currentTimeMillis();
-                FieldMappingEngine.TransformResult transformed = mappingEngine.transform(mappings, cleanRows);
-                // 去重范围按结果表隔离：默认表 demandId，子表 demandId:tableKey
-                String scope = tableKey.isEmpty() ? demand.demandId() : demand.demandId() + ":" + tableKey;
-                DedupService.DedupResult deduped = dedupService.filter(scope, transformed);
-                transformMs += (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - transformStart);
-                validCount += transformed.validCount();
-                invalidCount += transformed.invalidCount();
-                duplicateCount += deduped.duplicateCount();
-                if (deduped.rows().isEmpty()) {
+                IngestPipeline.TableOutcome outcome = ingestService.ingestTable(
+                        new IngestService.TableIngestCommand(demand.demandId(), demand.demandName(),
+                                demand.resultTableName(), tableKey, mappings, cleanRows,
+                                job.getJobId(), batchNo, traceId, watermark, now,
+                                execType, demand.sourceType(), artifactMeta),
+                        tableCache, Math.max(0, 5 - preview.size()));
+                transformMs += outcome.transformMs();
+                writeMs += outcome.writeMs();
+                validCount += outcome.validCount();
+                invalidCount += outcome.invalidCount();
+                duplicateCount += outcome.duplicateCount();
+                if (outcome.skippedAllDuplicate()) {
                     // 全部为重复数据：不写结果，只推进水位线，避免下次重复全量拉取
                     log.info("任务 {} 结果表 {} 第 {} 轮 {} 行均为重复数据，跳过后继处理",
-                            job.getJobId(), tableKey.isEmpty() ? "默认" : tableKey, round, transformed.total());
+                            job.getJobId(), tableKey.isEmpty() ? "默认" : tableKey, round, entry.getValue().size());
                     if (watermark != null) {
                         String effective = saveWatermark(job, demand.demandId(), tableKey, watermark, batchNo);
                         watermarkMap.put(DemandApi.normalizeTableKey(tableKey), effective);
                     }
                     continue;
                 }
-                // 需求 ↔ 采集结果表 1:N：按结果表分别建表/补列，同一执行内缓存表上下文避免每轮重复检查
-                TableContext ctx = tableCache.get(tableKey);
-                if (ctx == null) {
-                    String displayName = ResultTableService.displayNameOf(
-                            demand.resultTableName(), demand.demandName(), tableKey);
-                    ResultTableMeta meta = resultTableService.ensureTable(demand.demandId(), tableKey,
-                            tableKey.isEmpty() ? null : tableKey, displayName, mappings);
-                    List<ResultTableService.ColumnDef> columns = resultTableService.columnsOfMeta(meta);
-                    List<String> columnNames = columns.stream().map(ResultTableService.ColumnDef::column).toList();
-                    ctx = new TableContext(meta, columns, columnNames);
-                    tableCache.put(tableKey, ctx);
-                }
-                List<Map<String, Object>> rows = new ArrayList<>(deduped.rows().size());
-                for (FieldMappingEngine.Row row : deduped.rows()) {
-                    Map<String, Object> r = new LinkedHashMap<>();
-                    r.put("job_id", job.getJobId());
-                    r.put("batch_no", batchNo);
-                    r.put("trace_id", traceId);
-                    r.put("watermark", watermark);
-                    r.put("collect_time", now);
-                    r.put("data_md5", dedupService.canonicalMd5(row.data()));
-                    r.put("row_status", row.valid() ? "正常" : "异常");
-                    for (ResultTableService.ColumnDef c : ctx.columns()) {
-                        Object v = row.data().get(c.resultField());
-                        // 机密级字段入库前加密（不落明文）；去重与质量评分仍按明文口径计算
-                        r.put(c.column(), v == null ? null
-                                : maskingService.encryptIfSecret(c.resultField(), String.valueOf(v)));
-                    }
-                    rows.add(r);
-                }
-                long writeStart = System.currentTimeMillis();
-                resultRepository.insertResults(ctx.meta().getTableName(), ctx.columnNames(), rows);
-                writeMs += (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - writeStart);
-                // 落结果库成功后再登记去重 MD5：写库失败重试不会被判重跳过而丢数据
-                dedupService.register(scope, deduped.rows());
-                resultTableService.touch(ctx.meta(), batchNo, now, rows.size());
-                totalRows += rows.size();
-                qualityTotal += deduped.rows().size();
-                qualityPass += (int) deduped.rows().stream().filter(FieldMappingEngine.Row::valid).count();
+                totalRows += outcome.writtenRows();
+                qualityTotal += outcome.qualityTotal();
+                qualityPass += outcome.qualityPass();
                 if (watermark != null) {
                     String effective = saveWatermark(job, demand.demandId(), tableKey, watermark, batchNo);
                     watermarkMap.put(DemandApi.normalizeTableKey(tableKey), effective);
                 }
-                for (FieldMappingEngine.Row row : deduped.rows()) {
+                for (Map<String, Object> p : outcome.preview()) {
                     if (preview.size() >= 5) {
                         break;
                     }
-                    preview.add(maskingService.maskData(row.data()));
+                    preview.add(p);
                 }
             }
 
@@ -334,37 +291,30 @@ public class CollectExecutor {
         return true;
     }
 
-    private record TableContext(ResultTableMeta meta, List<ResultTableService.ColumnDef> columns,
-                                List<String> columnNames) {
-    }
-
-    /** 按适配器来源标记分组：无标记（单结果表/旧适配器）归默认表 ""。 */
-    private Map<String, List<Map<String, Object>>> splitByTable(List<Map<String, Object>> rows) {
-        Map<String, List<Map<String, Object>>> grouped = new LinkedHashMap<>();
-        for (Map<String, Object> row : rows) {
-            Object marker = row.get(SourceAdapter.RESULT_TABLE_MARKER);
-            String key = marker == null ? "" : String.valueOf(marker).trim();
-            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
+    /** 读取适配器在本次 fetch 中写入的产物元信息（沙箱/文件产物引用）；无产物返回 null。 */
+    private IngestService.ArtifactMeta artifactMetaOf(Map<String, Object> fetchConfig) {
+        Object raw = fetchConfig.get(SourceAdapter.RESULT_META);
+        if (!(raw instanceof Map<?, ?> meta) || meta.isEmpty()) {
+            return null;
         }
-        return grouped;
-    }
-
-    /**
-     * 确定行集归属的结果表：适配器已标记则直接使用；
-     * 未标记（单结果表数据源）时，若字段映射全部归属唯一子表则写入该子表，否则写默认表。
-     */
-    private String resolveTableKey(String groupKey, List<DemandApi.Mapping> allMappings) {
-        if (StringUtils.hasText(groupKey)) {
-            return DemandApi.normalizeTableKey(groupKey);
+        Object sha = meta.get("sha256");
+        if (sha == null || String.valueOf(sha).isBlank()) {
+            return null;
         }
-        Set<String> keys = new LinkedHashSet<>();
-        for (DemandApi.Mapping m : allMappings) {
-            keys.add(DemandApi.normalizeTableKey(m.tableKey()));
+        Object bytes = meta.get("bytes");
+        Long bytesValue = null;
+        if (bytes instanceof Number n) {
+            bytesValue = n.longValue();
+        } else if (bytes != null) {
+            try {
+                bytesValue = Long.parseLong(String.valueOf(bytes).trim());
+            } catch (NumberFormatException ignored) {
+                bytesValue = null;
+            }
         }
-        if (keys.size() == 1) {
-            return keys.iterator().next();
-        }
-        return "";
+        Object expiresAt = meta.get("expiresAt");
+        return new IngestService.ArtifactMeta(String.valueOf(sha).trim(), bytesValue,
+                expiresAt == null ? null : String.valueOf(expiresAt));
     }
 
     private Map<String, String> toStringMap(Object raw) {

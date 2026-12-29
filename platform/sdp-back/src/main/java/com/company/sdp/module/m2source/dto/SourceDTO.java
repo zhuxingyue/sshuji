@@ -19,6 +19,12 @@ public class SourceDTO {
     @NotNull(message = "连接配置不能为空")
     private Object connConfig;
 
+    /** 迭代五 M4.5：凭证引用（credentialId）；为空时兼容旧 connConfig 内联凭据 */
+    private String credentialRef;
+
+    /** 迭代五 M4.5：默认采集参数（可选，仅允许类型 bindingKeys 内的键） */
+    private Object defaultConfig;
+
     @Min(value = 1, message = "每秒请求数至少为 1")
     @Max(value = 1000, message = "每秒请求数过大")
     private Integer rateLimit = 5;

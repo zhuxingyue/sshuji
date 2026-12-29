@@ -92,7 +92,9 @@ curl -s http://127.0.0.1:3090/health | jq .   # 关注 status=ok / tokenRequired
 
 站内用户（前端 `/ai` 对话式 AI 工作台、顶栏全局「AI 助手」抽屉、需求详情页「AI 助手 / AI 草稿」）不直连 `agent-service`，而是经 `sdp-back` 的 `/api/v1/agent/**` 受控代理（JWT + 权限 + 会话归属 + 审计）：本地开发后端默认转发到 `http://127.0.0.1:3080`，可用环境变量 `AGENT_SERVICE_BASE_URL` 覆盖；`SDP_AGENT_SERVICE_ENABLED=false` 可关闭入口（接口返回 50301，不影响人工配置流程）；`SDP_AGENT_SERVICE_TIMEOUT_MS` 控制单次生成/对话请求最长等待（默认 `120000`），SSE 流式对话由 `SDP_AGENT_STREAM_TIMEOUT_MS`（默认 `300000`）控制并与 Nginx `/api/` 读超时 300s 对齐。对话/确认请求由平台对真实用户身份、角色、权限做 HMAC-SHA256 签名后经 `X-Agent-User-Context` / `X-Agent-User-Sig` 透传，工具层按真实用户权限执行并审计；`POST /api/v1/agent/chat` 为 SSE 流式输出（`X-Accel-Buffering: no`），会话落 V29 表 `agent_session` / `agent_message`。
 
-迭代四 M4.1（脚本工作台与沙箱）变量：平台侧 `SDP_SANDBOX_ENABLED`（默认 `true`）、`SANDBOX_SERVICE_BASE_URL`（容器内 `http://sandbox-service:3090`，本地 `http://127.0.0.1:3090`）、`SDP_SANDBOX_TOKEN`（请求头 `X-Sandbox-Token`，与沙箱一致）；sandbox-service 侧 `SANDBOX_HOST`/`SANDBOX_PORT`、`SANDBOX_DATA_DIR`、`SANDBOX_PYTHON_BIN`、`SANDBOX_MAX_CONCURRENT`、`SANDBOX_DEFAULT_TIMEOUT_MS`/`SANDBOX_MAX_TIMEOUT_MS`、`SANDBOX_MAX_SCRIPT_BYTES`/`SANDBOX_MAX_OUTPUT_BYTES`/`SANDBOX_MAX_ROWS`、`SANDBOX_ARTIFACT_TTL_HOURS`/`SANDBOX_TASK_TTL_HOURS` 等（完整见 `sandbox-service/.env.example`）。脚本工作台页面 `/scripts`：静态检查 → 沙箱试运行 → 版本/回滚 → 提交审批；审批通过后 `AI_SCRIPT` 数据源才可执行脚本，执行结果经 CollectExecutor 受控链落表。`sandbox-service` 不可用时试运行会给出中文提示，不影响脚本编辑保存与其余主链路。
+迭代四 M4.1（脚本工作台与沙箱）变量：平台侧 `SDP_SANDBOX_ENABLED`（默认 `true`）、`SANDBOX_SERVICE_BASE_URL`（容器内 `http://sandbox-service:3090`，本地 `http://127.0.0.1:3090`）、`SDP_SANDBOX_TOKEN`（请求头 `X-Sandbox-Token`，与沙箱一致）；sandbox-service 侧 `SANDBOX_HOST`/`SANDBOX_PORT`、`SANDBOX_DATA_DIR`、`SANDBOX_PYTHON_BIN`、`SANDBOX_MAX_CONCURRENT`、`SANDBOX_DEFAULT_TIMEOUT_MS`/`SANDBOX_MAX_TIMEOUT_MS`、`SANDBOX_MAX_SCRIPT_BYTES`/`SANDBOX_MAX_OUTPUT_BYTES`/`SANDBOX_MAX_ROWS`、`SANDBOX_ARTIFACT_TTL_HOURS`/`SANDBOX_TASK_TTL_HOURS` 等（完整见 `sandbox-service/.env.example`）。脚本工作台页面 `/scripts`：静态检查 → 沙箱试运行 → 版本/回滚 → 提交审批；审批通过后 `AI_SCRIPT` 数据源才可执行脚本，执行结果经 `IngestService`/`IngestPipeline` 受控链落表。`sandbox-service` 不可用时试运行会给出中文提示，不影响脚本编辑保存与其余主链路。
+
+迭代四 M4.1 批次二变量：平台侧 `SDP_INGEST_MAX_ENVELOPE_ROWS`（单个结果包最大行数，默认 `5000`，超限拒绝 `40001`）、`SDP_AI_EVAL_REPORTS_DIR`（AI 评测报告归档目录，留空自动探测 `../agent-service/.tmp/eval-reports`；容器部署需将报告目录挂载进 `sdp-back` 并显式设置）；agent-service 评测阈值 `AGENT_EVAL_MIN_SCRIPT_SYNTAX`（默认 `0.95`）、`AGENT_EVAL_MIN_MAPPING_ACCURACY`（默认 `0.90`）、`AGENT_EVAL_MIN_SAMPLES_PER_TYPE`（默认 `20`）；评测报告可由 `GET /api/v1/ai-governance/eval-reports`（需 `script:view`）查询；脚本工作台 AI 改稿经平台 `POST /api/v1/scripts/{id}/ai-rewrite`（需 `script:manage`）转发 `agent-service /api/agent/script-rewrite`，仅返回建议不落库。
 
 也可用 `VITE_API_TARGET=http://<host>:8080 npm run dev` 指向远端后端。
 
@@ -117,7 +119,7 @@ compose 对 `MYSQL_HOST/USER/PASSWORD`、`REDIS_HOST`、`MQ_HOST`、`MINIO_ENDPO
 不启用 Agent 能力时可单独不启动该服务，不影响主链路；若启用则 `.env` 中 `SDP_AGENT_TOKEN` 必须设置为相同的随机长令牌（同时作为用户上下文签名密钥）。
 浏览器侧一律经 Nginx `/api/` → `sdp-back` 的 `/api/v1/agent/**` 代理访问，compose 仅 `expose: 3080`，不映射宿主机端口；compose 已为 `sdp-back` 注入 `SDP_AGENT_SERVICE_ENABLED`、`AGENT_SERVICE_BASE_URL`（默认 `http://agent-service:3080`）、`SDP_AGENT_SERVICE_TIMEOUT_MS`（默认 `120000`）、`SDP_AGENT_STREAM_TIMEOUT_MS`（默认 `300000`）。Nginx `/api/` 已配置 `proxy_buffering off`（SSE 必需）与 `proxy_read_timeout` / `proxy_send_timeout` 300s，与 `SDP_AGENT_STREAM_TIMEOUT_MS` 对齐；若调大平台流超时需同步调整 `nginx.conf` 并重建前端镜像。
 
-迭代四 M4.1 `sandbox-service`（容器内端口 `3090`，镜像 `node:24-alpine` + `python3`，不映射宿主端口）提供脚本试运行与 `AI_SCRIPT` 执行；compose 已为 `sdp-back` 注入 `SDP_SANDBOX_ENABLED`、`SANDBOX_SERVICE_BASE_URL`（默认 `http://sandbox-service:3090`）、`SDP_SANDBOX_TOKEN`（与沙箱一致），沙箱产物/任务记录落 `sdp-sandbox-data` 卷。不启用脚本沙箱时置 `SDP_SANDBOX_ENABLED=false` 并可停止该服务，不影响其余主链路。
+迭代四 M4.1 `sandbox-service`（容器内端口 `3090`，镜像 `node:24-alpine` + `python3`，不映射宿主端口）提供脚本试运行与 `AI_SCRIPT` 执行；compose 已为 `sdp-back` 注入 `SDP_SANDBOX_ENABLED`、`SANDBOX_SERVICE_BASE_URL`（默认 `http://sandbox-service:3090`）、`SDP_SANDBOX_TOKEN`（与沙箱一致），沙箱产物/任务记录落 `sdp-sandbox-data` 卷。不启用脚本沙箱时置 `SDP_SANDBOX_ENABLED=false` 并可停止该服务，不影响其余主链路。迭代四 M4.1 批次二 compose 已为 `sdp-back` 注入 `SDP_INGEST_MAX_ENVELOPE_ROWS`（默认 `5000`）与 `SDP_AI_EVAL_REPORTS_DIR`（默认空）；如需查询评测报告，请将 `agent-service/.tmp/eval-reports` 挂载到 `sdp-back` 容器并设置该变量。
 
 ### 单独构建（离线交付）
 
@@ -189,6 +191,12 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/hea
 docker compose exec -T sdp-sandbox-service node -e "fetch('http://127.0.0.1:3090/health').then(r=>r.text()).then(console.log)"
 # 脚本工作台运行时信息（需 script:view；analyst 无该权限应返回 403）
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/scripts/runtime | jq .
+# 迭代四 M4.1 批次二：AI 评测报告查询（需先在 agent-service 执行 npm run test:eval 或 test:gate 生成报告；需 script:view）
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/ai-governance/eval-reports | jq .
+# 结果包受控入库（服务令牌；重复 traceId+artifactSha256+tableKey 返回 duplicate=true）
+# curl -s -X POST -H "X-Agent-Token: $SDP_AGENT_TOKEN" -H 'Content-Type: application/json' \
+#   -d '{"demandId":"<demand-id>","traceId":"trace-smoke-001","rows":[{"k":"v"}],"artifact":{"sha256":"<64位hex>","bytes":128,"expiresAt":"<ISO时间>"}}' \
+#   http://127.0.0.1:8080/api/v1/ai-tools/result-envelopes | jq .
 
 # 迭代三 P2：对话式 AI 工作台（/ai）会话与 SSE 对话自检
 # 会话列表（按当前用户隔离）：
@@ -245,6 +253,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
   - **运维与验收**：站内入口经 `sdp-back` 的 `/api/v1/agent/**` 受控代理（站内 JWT + 权限 + 会话归属 + 审计，代理层对 `submit` 再次强制 `confirmedByUser=true`；`SDP_AGENT_SERVICE_ENABLED`/`AGENT_SERVICE_BASE_URL`/`SDP_AGENT_SERVICE_TIMEOUT_MS` 控制，不可用时返回 50301 不影响人工流程）；`agent-service` 内置 `npm run check` 与 `npm run test:golden`（离线 mock 平台 + mock 模型，10 用例）；P2 收尾与 P3 自动化采集/沙箱独立服务见 `agent-service/README.md` 与 `交付方案/Phase2.5-迭代三Agent独立服务实施方案.md` §12~§13。
 
 - **迭代四·脚本工作台与沙箱**（`sandbox-service` + `biz/V31`）：静态准入（危险 API/系统命令/动态执行/硬编码凭据/路径穿越/内网与云元数据地址/外网白名单/依赖白名单）→ 沙箱试运行 → 版本快照 → 提交审批（按当前内容重检）→ 审批通过（检查结论 PASS/WARN 且检查哈希与内容哈希一致）→ 已生效；`AI_SCRIPT` 数据源执行前三重红线（已生效 + 审批哈希=内容哈希=sha256(内容) + 检查新鲜且非 FAIL）。`sandbox-service` 提供任务协议 `/api/v1/sandbox/tasks`（除 `/health` 外均校验 `X-Sandbox-Token`）与结果产物区 `data/artifacts`（TTL 24h、任务记录 72h、工作目录任务结束即删）；`SDP_SANDBOX_ENABLED=false` 或沙箱不可用时脚本试运行与 `AI_SCRIPT` 执行不可用，不影响其余主链路。本地联调若共享 RabbitMQ 存在其他环境消费者抢占 `sdp.job.execute`，可临时 `SDP_MQ_ENABLED=false`（`deploy/.env` 发布配置保持 `true`）。
+- **迭代四·批次二结果包受控入库与 AI 评测**（`biz/V32` + `ai-eval-scale` + AI 改稿）：`result_ingest_record` 入库台账（唯一键 `trace_id + artifact_sha256 + table_key`）；`IngestService.ingestTable` 统一 `CollectExecutor` 与结果包入库，`POST /api/v1/ai-tools/result-envelopes`（服务令牌）受控接收 AI/沙箱结果包（校验需求状态/归属/映射/行数上限/artifact TTL，返回脱敏预览 ≤5 行）；`AI_SCRIPT` 执行日志 `exec_type=ai_generated`；`ai-eval-scale` 80 条分类型样本离线评测（模拟模型 `eval-sim-llm`，`simulated=true`）与 `test:gate` 四套件 114 用例门禁，报告归档 `agent-service/.tmp/eval-reports` 并可经 `GET /api/v1/ai-governance/eval-reports`（`script:view`）查询；脚本工作台 AI 改稿 `POST /api/v1/scripts/{id}/ai-rewrite`（`script:manage`）仅返回建议与变更说明，人工确认采纳仅回填编辑器。
 
 ## 7. 常见问题
 
@@ -285,3 +294,5 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/agent/ses
 | 脚本试运行提示沙箱不可用/超时 | 确认 `sandbox-service` 已启动且 `/health` 正常（容器部署 `docker compose exec -T sdp-sandbox-service node -e "fetch('http://127.0.0.1:3090/health').then(r=>r.text()).then(console.log)"`，本地 `curl http://127.0.0.1:3090/health`，关注 `status=ok`、`runtimes.python/node`）；核对 `sdp-back` 的 `SANDBOX_SERVICE_BASE_URL`（容器内应为 `http://sandbox-service:3090`）、`SDP_SANDBOX_ENABLED` 未置 `false` 与 `SDP_SANDBOX_TOKEN` 一致 |
 | 沙箱任务返回 401 或脚本接口返回 403 | `sandbox-service` 返回 401 表示 `X-Sandbox-Token` 与 `SDP_SANDBOX_TOKEN` 不一致（核对两边 `.env`）；平台 `/api/v1/scripts/**` 返回 403 表示当前账号缺少 `script:view`/`script:manage`（`analyst` 无权限，使用 `admin`/`executor`） |
 | 脚本无法试运行或提交审批/执行被拒 | 静态检查存在 error 级规则（`PY-DANGER-*`/`JS-DANGER-*`/`SEC-*`/`FS-*`/`NET-*`/`DEP-*` 等）时阻断试运行与提交，按检查报告规则码修正后重新检查；`AI_SCRIPT` 执行被拒需确认脚本为「已生效」、内容与审批哈希一致且检查未过期（修改内容后需重新检查并提交审批） |
+| `eval-reports` 返回 `count=0` | 先在 `agent-service` 执行 `npm run test:eval`（或 `test:gate`）生成报告到 `.tmp/eval-reports`；容器部署需将该目录挂载进 `sdp-back` 并设置 `SDP_AI_EVAL_REPORTS_DIR`（本地默认探测 `../agent-service/.tmp/eval-reports`） |
+| AI 改稿返回降级或提示不可用 | 确认 `agent-service` 健康且 `AGENT_MODEL_API_KEY` 已配置（未配置时走降级并标 `degraded=true`）；无 `script:manage` 时平台接口返回 403；AI 改稿不会自动保存/试运行/提交，需人工确认采纳后手动操作 |
