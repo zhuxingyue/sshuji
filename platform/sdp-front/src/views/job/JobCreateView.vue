@@ -11,7 +11,7 @@
         <el-card shadow="never" header="调度配置">
           <el-form ref="formRef" :model="form" label-width="120px" :rules="rules">
             <el-form-item label="关联需求" prop="demandId">
-              <el-select v-model="form.demandId" filterable :disabled="!!editingId" placeholder="选择采集中需求" style="width: 100%">
+              <el-select v-model="form.demandId" filterable :disabled="!!editingId" placeholder="选择采集中需求" style="width: 100%" @change="onDemandChange">
                 <el-option v-for="d in demands" :key="d.demandId" :label="`${d.demandName}（${d.demandId}）`" :value="d.demandId">
                   <span>{{ d.demandName }}</span>
                   <span class="muted" style="float: right">{{ d.demandId }}</span>
@@ -19,6 +19,34 @@
               </el-select>
               <div v-if="!demands.length" class="muted" style="margin-top: 4px">
                 暂无可选需求，请先完成需求审核并创建关联数据源（状态=采集中）。
+              </div>
+            </el-form-item>
+            <el-form-item v-if="selectedDemand" label="数据源绑定" prop="demandSourceId">
+              <el-select
+                v-model="form.demandSourceId"
+                :disabled="!!editingId"
+                placeholder="选择该需求要采集的数据源绑定"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="b in bindings"
+                  :key="b.demandSourceId"
+                  :label="`${b.sourceKey} · ${b.sourceName || b.sourceId}${b.jobCount > 0 ? '（已有任务）' : ''}${b.status === '停用' ? '（停用）' : ''}`"
+                  :value="b.demandSourceId"
+                  :disabled="!!editingId || b.status === '停用' || b.jobCount > 0"
+                >
+                  <span class="mono">{{ b.sourceKey }}</span>
+                  <span style="margin-left: 8px">{{ b.sourceName || b.sourceId }}</span>
+                  <span class="muted" style="float: right">
+                    {{ b.status === '停用' ? '停用' : b.jobCount > 0 ? '已有任务' : '可建任务' }}
+                  </span>
+                </el-option>
+              </el-select>
+              <div v-if="bindings.length" class="muted" style="margin-top: 4px">
+                每个数据源绑定单独建一条任务；已关联任务或已停用的绑定不可选。
+              </div>
+              <div v-else class="muted" style="margin-top: 4px">
+                该需求尚未创建数据源绑定，将按旧版默认数据源建任务。
               </div>
             </el-form-item>
             <el-form-item label="任务名称" prop="jobName">
@@ -92,7 +120,14 @@
             <el-descriptions-item label="demand_id"><span class="mono">{{ selectedDemand.demandId }}</span></el-descriptions-item>
             <el-descriptions-item label="需求名称">{{ selectedDemand.demandName }}</el-descriptions-item>
             <el-descriptions-item label="数据源">
-              <template v-if="selectedDemand.sourceId"><span class="mono">{{ selectedDemand.sourceId }}</span>（{{ sourceTypeLabel(selectedDemand.sourceType) }}）</template>
+              <template v-if="selectedBinding">
+                <el-tag size="small" :type="selectedBinding.sourceKey === 'default' ? 'info' : 'primary'">
+                  {{ selectedBinding.sourceKey }}
+                </el-tag>
+                <span class="mono" style="margin-left: 6px">{{ selectedBinding.sourceId }}</span>
+                <span class="muted">（{{ sourceTypeLabel(selectedBinding.sourceType || selectedDemand.sourceType) }}）</span>
+              </template>
+              <template v-else-if="selectedDemand.sourceId"><span class="mono">{{ selectedDemand.sourceId }}</span>（{{ sourceTypeLabel(selectedDemand.sourceType) }}）</template>
               <span v-else class="muted">未关联</span>
             </el-descriptions-item>
             <el-descriptions-item label="优先级">P{{ selectedDemand.priority }}</el-descriptions-item>
@@ -105,7 +140,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="授权依据">{{ selectedDemand.authBasis }}</el-descriptions-item>
             <el-descriptions-item label="采集参数">
-              <pre class="json">{{ pretty(selectedDemand.sourceConfig) }}</pre>
+              <pre class="json">{{ pretty(selectedBinding ? selectedBinding.sourceConfig : selectedDemand.sourceConfig) }}</pre>
             </el-descriptions-item>
           </el-descriptions>
         </el-card>
@@ -113,7 +148,7 @@
     </el-row>
 
     <div class="footer">
-      <el-button type="primary" :loading="saving" :disabled="!demands.length || (!!selectedDemand && (!selectedDemand.sourceId || selectedDemand.mappingComplete === false))" @click="save">{{ editingId ? '保存修改' : '保存任务' }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!demands.length || (!!selectedDemand && (!selectedDemand.sourceId || selectedDemand.mappingComplete === false)) || (bindings.length > 0 && !form.demandSourceId)" @click="save">{{ editingId ? '保存修改' : '保存任务' }}</el-button>
       <el-button @click="$router.back()">取消</el-button>
     </div>
   </div>
@@ -125,6 +160,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance } from 'element-plus'
 import SdPageHeader from '@/components/SdPageHeader.vue'
 import { http } from '@/utils/request'
+import type { DemandSourceBinding } from '@/api/credential'
 import { sourceTypeLabel } from '@/utils/sourceType'
 import { useUserStore } from '@/stores/user'
 
@@ -136,11 +172,13 @@ const formRef = ref<FormInstance>()
 const saving = ref(false)
 const demands = ref<any[]>([])
 const jobs = ref<any[]>([])
+const bindings = ref<DemandSourceBinding[]>([])
 const cronPreview = ref<string[]>([])
 const cronError = ref('')
 
 const form = reactive<any>({
   demandId: (route.query.demandId as string) || '',
+  demandSourceId: (route.query.demandSourceId as string) || '',
   jobName: '',
   cronExpr: '0 0/5 * * * ?',
   retryTimes: 3,
@@ -160,6 +198,41 @@ const rules = {
 }
 
 const selectedDemand = computed(() => demands.value.find((d) => d.demandId === form.demandId))
+const selectedBinding = computed(() => bindings.value.find((b) => b.demandSourceId === form.demandSourceId))
+
+/** 加载需求的数据源绑定：未指定时自动选择唯一可用绑定（编辑态保留原绑定） */
+async function loadBindings(preferId?: string, keepName = false) {
+  const demandId = form.demandId
+  bindings.value = []
+  if (!demandId) {
+    form.demandSourceId = ''
+    return
+  }
+  try {
+    bindings.value = await http.get<DemandSourceBinding[]>(`/demands/${demandId}/source-bindings`)
+  } catch {
+    bindings.value = []
+  }
+  const exists = (id?: string) => !!id && bindings.value.some((b) => b.demandSourceId === id)
+  if (exists(preferId)) {
+    form.demandSourceId = preferId as string
+  } else if (!exists(form.demandSourceId)) {
+    const available = bindings.value.filter((b) => b.status !== '停用' && !(b.jobCount && b.jobCount > 0))
+    form.demandSourceId = available.length ? available[0].demandSourceId : ''
+  }
+  if (!keepName && !editingId.value && selectedDemand.value) {
+    const b = bindings.value.find((x) => x.demandSourceId === form.demandSourceId)
+    form.jobName =
+      b && bindings.value.length > 1
+        ? `${selectedDemand.value.demandName}·${b.sourceKey}·定时采集`
+        : `${selectedDemand.value.demandName}·定时采集`
+  }
+}
+
+async function onDemandChange() {
+  form.demandSourceId = ''
+  await loadBindings((route.query.demandSourceId as string) || undefined)
+}
 
 function pretty(v: any) {
   if (!v) return '-'
@@ -230,6 +303,10 @@ async function save() {
     ElMessage.error('该需求未关联数据源，无法创建采集任务')
     return
   }
+  if (bindings.value.length > 0 && !form.demandSourceId) {
+    ElMessage.error('请选择该需求的数据源绑定（已关联任务或停用的绑定不可选）')
+    return
+  }
   if (selectedDemand.value && selectedDemand.value.mappingComplete === false) {
     ElMessage.error('该需求技术映射待补全，请先前往需求详情补全技术映射')
     return
@@ -240,13 +317,14 @@ async function save() {
   }
   saving.value = true
   try {
+    const payload = { ...form, demandSourceId: form.demandSourceId || undefined }
     if (editingId.value) {
-      await http.put(`/jobs/${editingId.value}`, { ...form })
+      await http.put(`/jobs/${editingId.value}`, payload)
       ElMessage.success('任务已更新')
       router.replace(`/jobs/${editingId.value}`)
       return
     }
-    const created = await http.post<any>('/jobs', { ...form })
+    const created = await http.post<any>('/jobs', payload)
     ElMessage.success(`任务已创建：${created.jobId}`)
     router.replace(`/jobs/${created.jobId}`)
   } finally {
@@ -299,6 +377,7 @@ onMounted(async () => {
       }
       Object.assign(form, {
         demandId: job.demandId,
+        demandSourceId: job.demandSourceId || '',
         jobName: job.jobName,
         cronExpr: job.cronExpr,
         retryTimes: job.retryTimes ?? 3,
@@ -311,13 +390,14 @@ onMounted(async () => {
         execTypeDefault: job.execTypeDefault || 'manual'
       })
       jobs.value = jobs.value.filter((j) => j.jobId !== editingId.value)
+      await loadBindings(job.demandSourceId || undefined, true)
     } catch (e: any) {
       ElMessage.error(e?.message || '加载任务失败')
       router.replace('/jobs')
       return
     }
-  } else if (form.demandId && selectedDemand.value) {
-    form.jobName = `${selectedDemand.value.demandName}·定时采集`
+  } else if (form.demandId) {
+    await loadBindings((route.query.demandSourceId as string) || undefined)
   }
   previewCron()
 })

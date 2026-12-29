@@ -74,6 +74,7 @@ public class SourceAppService {
     private final CredentialService credentialService;
     private final SourceConfigCodec configCodec;
     private final SourceConfigResolver configResolver;
+    private final com.company.sdp.integration.datasource.ParamTemplateResolver templateResolver;
 
     private final HttpClient robotsClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
@@ -96,6 +97,20 @@ public class SourceAppService {
         mask(entity);
         fillOwnerNames(List.of(entity));
         return entity;
+    }
+
+    /** 按 ID 查找数据源（不存在返回 null，不脱敏；供内部接口收口使用）。 */
+    public DataSourceEntity find(String id) {
+        return StringUtils.hasText(id) ? sourceMapper.selectById(id) : null;
+    }
+
+    /** 业务变量定义：类型注册表 variables + 数据源 default_config.variables 合并。 */
+    public List<com.company.sdp.integration.datasource.ParamTemplateResolver.VariableDef> variableDefsOf(DataSourceEntity entity) {
+        SourceTypeRegistry.SourceTypeDef def = typeRegistry.find(entity.getSourceType());
+        List<SourceTypeRegistry.VariableDef> typeVars = def == null ? List.of() : def.variables();
+        Map<String, Object> defaults = StringUtils.hasText(entity.getDefaultConfig())
+                ? configCodec.decrypt(entity.getDefaultConfig()) : Map.of();
+        return templateResolver.mergeDefs(typeVars, defaults.get("variables"));
     }
 
     /** 列表/详情展示：按 ownerId 填充创建人姓名（无对应用户时回退 ownerId）。 */
@@ -163,11 +178,34 @@ public class SourceAppService {
 
     @Transactional
     public Map<String, Object> test(String id) {
+        return test(id, null);
+    }
+
+    /**
+     * 连通性测试：
+     * bindingParams 为空时执行连接探测（旧行为）；
+     * bindingParams 非空时按绑定参数 + 变量模板解析后执行带参试运行（校验变量与模板注入防护）。
+     */
+    @Transactional
+    public Map<String, Object> test(String id, Map<String, Object> bindingParams) {
         DataSourceEntity entity = require(id);
         SecurityUtils.assertOwnerOrAdmin(entity.getOwnerId(), "仅可测试本人创建的数据源");
+        boolean bindingMode = bindingParams != null && !bindingParams.isEmpty();
         SourceAdapter.ProbeResult result;
         try {
-            Map<String, Object> config = configResolver.resolve(entity);
+            Map<String, Object> config;
+            if (bindingMode) {
+                typeRegistry.validateBindingConfig(entity.getSourceType(), bindingParams);
+                templateResolver.validateValues(variableDefsOf(entity), bindingParams.get("variables"));
+                Map<String, Object> merged = configResolver.resolve(entity, bindingParams);
+                Map<String, String> businessVars = templateResolver.resolveVariableValues(
+                        variableDefsOf(entity), bindingParams.get("variables"));
+                Map<String, String> systemVars = templateResolver.systemVars(
+                        null, null, null, null, 1, null);
+                config = templateResolver.resolveConfig(entity.getSourceType(), merged, businessVars, systemVars);
+            } else {
+                config = configResolver.resolve(entity);
+            }
             result = adapterFactory.get(entity.getSourceType()).probe(config);
         } catch (Exception e) {
             result = new SourceAdapter.ProbeResult(false, 0, e.getMessage());
@@ -185,12 +223,14 @@ public class SourceAppService {
         update.setHealthStatus(probe.getStatus());
         update.setLastProbeTime(probe.getProbeTime());
         sourceMapper.updateById(update);
-        auditService.record("source", "probe", id, "连通性测试：" + probe.getStatus());
+        auditService.record("source", "probe", id, "连通性测试：" + probe.getStatus()
+                + (bindingMode ? "（带绑定参数试运行）" : ""));
         Map<String, Object> vo = new LinkedHashMap<>();
         vo.put("ok", result.ok());
         vo.put("latencyMs", result.latencyMs());
         vo.put("message", result.message());
         vo.put("healthStatus", probe.getStatus());
+        vo.put("mode", bindingMode ? "binding_test" : "probe");
         return vo;
     }
 
@@ -450,6 +490,7 @@ public class SourceAppService {
         out.put("credentialSummary", StringUtils.hasText(entity.getCredentialRef())
                 ? safeCredentialSummary(entity.getCredentialRef()) : null);
         out.put("defaultConfig", configCodec.mask(entity.getDefaultConfig()));
+        out.put("variables", variableDefsOf(entity));
         out.put("configVersion", entity.getConfigVersion());
         return out;
     }
@@ -471,6 +512,9 @@ public class SourceAppService {
         Map<String, Object> defaults = optionalConfig(dto.getDefaultConfig());
         if (!defaults.isEmpty()) {
             typeRegistry.validateBindingConfig(typeDef.type(), defaults);
+            if (defaults.containsKey("variables")) {
+                templateResolver.validateDefs(templateResolver.parseDefs(defaults.get("variables")));
+            }
         }
         if (StringUtils.hasText(dto.getCredentialRef())) {
             credentialService.requireBindable(dto.getCredentialRef().trim(), typeDef.credentialAuthTypes());

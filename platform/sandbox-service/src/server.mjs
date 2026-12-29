@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config as defaultConfig } from './config.mjs';
 import { SandboxRunner } from './runner.mjs';
+import { CREDENTIAL_MASK } from './credential.mjs';
 
 const TASK_ID_RE = /^sbx_[a-z0-9]+$/;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -91,6 +92,13 @@ export function createSandboxServer(overrides = {}) {
           python: guardPython && runtimeAvailable(cfg.pythonBin, ['--version']),
           node: guardNode && runtimeAvailable(cfg.nodeBin, ['--version'])
         },
+        credentialVault: {
+          enabled: true,
+          maxTtlMs: cfg.maxCredentialTtlMs,
+          maxFields: cfg.maxCredentialFields,
+          injection: 'readonly-file',
+          mask: CREDENTIAL_MASK
+        },
         tasks: runner.stats()
       });
       return;
@@ -128,6 +136,7 @@ export function createSandboxServer(overrides = {}) {
             runtime: out.task.runtime,
             mode: out.task.mode,
             timeoutMs: out.task.timeoutMs,
+            credentialInjected: Boolean(out.task.credential),
             createdAt: out.task.createdAt
           },
           { Location: `/api/v1/sandbox/tasks/${out.task.taskId}` }
@@ -161,7 +170,8 @@ export function createSandboxServer(overrides = {}) {
             ...runner.summary(task),
             inputRowCount: task.inputRowCount,
             artifact: task.artifact,
-            findings: task.findings || []
+            findings: task.findings || [],
+            credential: task.credential || null
           });
           return;
         }

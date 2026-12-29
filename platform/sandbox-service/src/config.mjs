@@ -27,6 +27,10 @@ export const config = {
   inlineRowLimit: Number(process.env.SANDBOX_INLINE_ROW_LIMIT || 200),
   previewRowLimit: Number(process.env.SANDBOX_PREVIEW_ROWS || 20),
   maxNetworkWhitelist: Number(process.env.SANDBOX_MAX_NETWORK_WHITELIST || 50),
+  // 凭据短期注入（sandbox-credential-vault）：租约有效期上限、字段数与单值字节上限
+  maxCredentialTtlMs: Number(process.env.SANDBOX_MAX_CREDENTIAL_TTL_MS || 300000),
+  maxCredentialFields: Number(process.env.SANDBOX_MAX_CREDENTIAL_FIELDS || 32),
+  maxCredentialValueBytes: Number(process.env.SANDBOX_MAX_CREDENTIAL_VALUE_BYTES || 8192),
   // 产物与任务记录保留（小时）
   artifactTtlHours: Number(process.env.SANDBOX_ARTIFACT_TTL_HOURS || 24),
   taskTtlHours: Number(process.env.SANDBOX_TASK_TTL_HOURS || 72),

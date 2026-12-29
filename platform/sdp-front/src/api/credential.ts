@@ -64,15 +64,54 @@ export interface CredentialUsage {
   ownerName?: string
 }
 
+export interface SourceSchemaField {
+  key: string
+  label: string
+  widget: string
+  required: boolean
+  placeholder?: string
+  defaultValue?: string | null
+}
+
+/** 迭代五 M4.5：业务变量定义（类型级 + 数据源 default_config.variables 合并） */
+export interface VariableDef {
+  name: string
+  label?: string
+  type?: string
+  required?: boolean
+  defaultValue?: string | null
+  options?: string[] | null
+}
+
+/** 需求数据源绑定（GET /demands/{id}/source-bindings） */
+export interface DemandSourceBinding {
+  demandSourceId: string
+  demandId: string
+  sourceId: string
+  sourceKey: string
+  sourceConfig: Record<string, any>
+  sortNo?: number
+  status?: string
+  sourceName?: string
+  sourceType?: string
+  sourceEnabled?: boolean
+  variableDefs?: VariableDef[]
+  jobCount?: number
+  jobIds?: string[]
+  createTime?: string
+  updateTime?: string
+}
+
 export interface SourceTypeSchema {
   type: string
   label: string
   description?: string
-  connectionSchema: { key: string; label: string; widget: string; required: boolean; placeholder?: string; defaultValue?: string }[]
+  connectionSchema: SourceSchemaField[]
   credentialSchema?: { authTypes: string[] }
-  bindingSchema: { key: string; label: string; widget: string; required: boolean; placeholder?: string; defaultValue?: string }[]
+  bindingSchema: SourceSchemaField[]
   bindingKeys: string[]
   connectionKeys: string[]
+  variables?: VariableDef[]
   capabilities: string[]
   robotsApplicable?: boolean
   /** /sources/{id}/schema 返回附加字段 */

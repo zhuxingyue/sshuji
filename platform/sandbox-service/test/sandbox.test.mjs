@@ -71,7 +71,20 @@ async function startSandbox() {
       });
     });
 
-  return { base, api, run, waitTask, stop, runner, server };
+  return { base, api, run, waitTask, stop, runner, server, dataDir };
+}
+
+function credentialPayload(overrides = {}) {
+  return {
+    leaseId: `clease_${crypto.randomBytes(8).toString('hex')}`,
+    credentialId: 'CRD202601010001',
+    authType: 'API_KEY',
+    fields: { in: 'header', name: 'X-Api-Key', value: 'sk-live-super-secret-value' },
+    secretKeys: ['value'],
+    scope: 'SCRIPT_TEST',
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+    ...overrides
+  };
 }
 
 function startLocalHttpServer() {
@@ -361,4 +374,141 @@ test('不存在的任务与非法 taskId 返回 404 / 400', async () => {
   const list = await sbx.api('GET', '/api/v1/sandbox/tasks?limit=5');
   assert.equal(list.status, 200);
   assert.ok(Array.isArray(list.json.items));
+});
+
+test('health 报告凭据保险箱能力', async () => {
+  const r = await sbx.api('GET', '/health', undefined, false);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.credentialVault.enabled, true);
+  assert.equal(r.json.credentialVault.injection, 'readonly-file');
+  assert.equal(r.json.credentialVault.mask, '******');
+  assert.ok(r.json.credentialVault.maxTtlMs > 0);
+});
+
+test('凭据注入：只读文件 + 元数据环境变量，结果/任务记录/工作目录均无明文', async () => {
+  const credential = credentialPayload();
+  const secret = credential.fields.value;
+  const script = [
+    'import json, os, stat',
+    "cred = json.load(open(os.environ['SDP_CREDENTIAL_FILE'], 'r', encoding='utf-8'))",
+    "secret = cred['fields']['value']",
+    'mode = oct(stat.S_IMODE(os.stat(os.environ["SDP_CREDENTIAL_FILE"]).st_mode))',
+    'env_leak = any(secret in str(v) for v in os.environ.values())',
+    "print('debug leak: ' + secret)",
+    "print(json.dumps({'rows': [{'mode': mode, 'envLeak': env_leak,",
+    "  'authType': os.environ.get('SDP_CREDENTIAL_AUTH_TYPE'),",
+    "  'ref': os.environ.get('SDP_CREDENTIAL_REF'),",
+    "  'in': cred['fields']['in'], 'auth': secret}]}))"
+  ].join('\n');
+  const { submitted, task, result } = await sbx.run({
+    runtime: 'python',
+    mode: 'dry_run',
+    script,
+    credential
+  });
+  assert.equal(submitted.status, 202);
+  assert.equal(submitted.json.credentialInjected, true);
+  assert.equal(task.status, 'SUCCEEDED');
+  const row = result.json.rows[0];
+  assert.equal(row.mode, '0o400');
+  assert.equal(row.envLeak, false);
+  assert.equal(row.authType, 'API_KEY');
+  assert.equal(row.ref, credential.credentialId);
+  assert.equal(row.in, 'header');
+  assert.equal(row.auth, '******');
+
+  const taskId = submitted.json.taskId;
+  const detail = await sbx.api('GET', `/api/v1/sandbox/tasks/${taskId}`);
+  assert.ok(detail.json.credential);
+  assert.ok(detail.json.credential.revokedAt, '任务结束应标记凭据已回收');
+  assert.equal(detail.json.credential.leaseId, credential.leaseId);
+  assert.deepEqual(detail.json.credential.secretKeys, ['value']);
+  assert.ok(!JSON.stringify(detail.json).includes(secret));
+
+  const taskFile = path.join(sbx.dataDir, 'tasks', `${taskId}.json`);
+  assert.ok(!fs.readFileSync(taskFile, 'utf8').includes(secret), '任务记录不得落明文');
+  assert.equal(fs.existsSync(path.join(sbx.dataDir, 'work', taskId)), false, '工作目录应已清理');
+});
+
+test('凭据脱敏：失败任务的 stdout / stderr / error 均无明文', async () => {
+  const credential = credentialPayload();
+  const secret = credential.fields.value;
+  const script = [
+    'import json, os, sys',
+    "cred = json.load(open(os.environ['SDP_CREDENTIAL_FILE'], 'r', encoding='utf-8'))",
+    "secret = cred['fields']['value']",
+    "print('stdout leak: ' + secret)",
+    "sys.stderr.write('stderr leak: ' + secret + '\\n')",
+    'sys.exit(3)'
+  ].join('\n');
+  const { task, result } = await sbx.run({ runtime: 'python', mode: 'dry_run', script, credential });
+  assert.equal(task.status, 'FAILED');
+  assert.equal(result.json.errorCode, 'SCRIPT_ERROR');
+  const dump = JSON.stringify(result.json);
+  assert.ok(!dump.includes(secret));
+  assert.ok(result.json.logs.stdout.includes('******'));
+  assert.ok(result.json.logs.stderr.includes('******'));
+  assert.ok(String(result.json.error).includes('******'));
+});
+
+test('凭据脱敏：BASIC base64 派生值、预览行与 artifact JSONL 全量脱敏', async () => {
+  const credential = credentialPayload({
+    authType: 'BASIC',
+    fields: { username: 'sdp_user', password: 'P@ssw0rd-2026' },
+    secretKeys: ['password']
+  });
+  const basic = Buffer.from('sdp_user:P@ssw0rd-2026', 'utf8').toString('base64');
+  const script = [
+    'import json, os, base64',
+    "cred = json.load(open(os.environ['SDP_CREDENTIAL_FILE'], 'r', encoding='utf-8'))",
+    "f = cred['fields']",
+    "token = base64.b64encode((f['username'] + ':' + f['password']).encode('utf-8')).decode('ascii')",
+    "rows = [{'i': i, 'user': f['username'], 'token': token, 'pwd': f['password']} for i in range(300)]",
+    "print(json.dumps({'rows': rows}))"
+  ].join('\n');
+  const { task, result } = await sbx.run({ runtime: 'python', mode: 'dry_run', script, credential });
+  assert.equal(task.status, 'SUCCEEDED');
+  assert.equal(result.json.rowCount, 300);
+  assert.equal(result.json.previewRows[0].user, 'sdp_user');
+  assert.equal(result.json.previewRows[0].pwd, '******');
+  assert.equal(result.json.previewRows[0].token, '******');
+  const downloaded = await sbx.api('GET', result.json.artifact.downloadUrl);
+  assert.equal(downloaded.status, 200);
+  assert.ok(!downloaded.text.includes('P@ssw0rd-2026'));
+  assert.ok(!downloaded.text.includes(basic));
+  assert.ok(downloaded.text.includes('******'));
+});
+
+test('凭据校验：过期 / 超 TTL / 未声明字段 被 400 拒绝', async () => {
+  const base = { runtime: 'python', script: "print('[]')" };
+  const expired = await sbx.api('POST', '/api/v1/sandbox/tasks', {
+    ...base,
+    credential: credentialPayload({ expiresAt: new Date(Date.now() - 1000).toISOString() })
+  });
+  assert.equal(expired.status, 400);
+  assert.equal(expired.json.code, 'CREDENTIAL_EXPIRED');
+
+  const tooLong = await sbx.api('POST', '/api/v1/sandbox/tasks', {
+    ...base,
+    credential: credentialPayload({ expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString() })
+  });
+  assert.equal(tooLong.status, 400);
+  assert.equal(tooLong.json.code, 'CREDENTIAL_TTL_EXCEEDED');
+
+  const badKeys = await sbx.api('POST', '/api/v1/sandbox/tasks', {
+    ...base,
+    credential: credentialPayload({ secretKeys: ['password'] })
+  });
+  assert.equal(badKeys.status, 400);
+  assert.equal(badKeys.json.code, 'CREDENTIAL_REJECTED');
+});
+
+test('凭据租约到期即终止执行（CREDENTIAL_EXPIRED）', async () => {
+  const credential = credentialPayload({ expiresAt: new Date(Date.now() + 1500).toISOString() });
+  const { task, result } = await sbx.run(
+    { runtime: 'python', script: "import time\ntime.sleep(10)\nprint('[]')", timeoutMs: 20000, credential },
+    20000
+  );
+  assert.equal(task.status, 'FAILED');
+  assert.equal(result.json.errorCode, 'CREDENTIAL_EXPIRED');
 });

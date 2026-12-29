@@ -43,6 +43,13 @@ public class ScriptController {
         return R.ok(scriptService.runtimeInfo());
     }
 
+    /** 可绑定凭证选择器（sandbox-credential-vault）：仅摘要不含明文；启用、未过期且支持沙箱注入。 */
+    @GetMapping("/credentials")
+    @PreAuthorize("hasAuthority('script:view')")
+    public R<List<Map<String, Object>>> bindableCredentials(@RequestParam(defaultValue = "100") int limit) {
+        return R.ok(scriptService.bindableCredentials(limit));
+    }
+
     /** 未保存草稿的内联静态检查（不落库）。 */
     @PostMapping("/check")
     @PreAuthorize("hasAuthority('script:manage')")

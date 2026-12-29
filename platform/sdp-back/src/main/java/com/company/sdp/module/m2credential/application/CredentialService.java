@@ -236,6 +236,57 @@ public class CredentialService {
         return entity.getAuthType();
     }
 
+    /** 记录凭证最近使用时间（沙箱凭据租约签发等运行时使用）。 */
+    public void markUsed(String credentialId) {
+        if (!StringUtils.hasText(credentialId)) {
+            return;
+        }
+        try {
+            credentialMapper.update(null, new LambdaUpdateWrapper<CredentialEntity>()
+                    .eq(CredentialEntity::getCredentialId, credentialId)
+                    .set(CredentialEntity::getLastUsedTime, LocalDateTime.now()));
+        } catch (Exception e) {
+            log.warn("更新凭证最近使用时间失败 credentialId={}: {}", credentialId, e.getMessage());
+        }
+    }
+
+    /**
+     * 绑定选择器：启用、未过期且 authType 在白名单内的凭证摘要（不含密文/明文）。
+     */
+    public List<Map<String, Object>> bindableSummaries(List<String> allowedAuthTypes, int limit) {
+        int safe = Math.max(1, Math.min(200, limit));
+        List<CredentialEntity> list = credentialMapper.selectList(new LambdaQueryWrapper<CredentialEntity>()
+                .eq(CredentialEntity::getStatus, "启用")
+                .orderByDesc(CredentialEntity::getCreateTime)
+                .last("LIMIT " + safe));
+        LocalDateTime now = LocalDateTime.now();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (CredentialEntity e : list) {
+            if (e.getExpireTime() != null && e.getExpireTime().isBefore(now)) {
+                continue;
+            }
+            if (allowedAuthTypes != null && !allowedAuthTypes.isEmpty()
+                    && !allowedAuthTypes.contains(e.getAuthType())) {
+                continue;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("credentialId", e.getCredentialId());
+            m.put("credentialName", e.getCredentialName());
+            m.put("authType", e.getAuthType());
+            try {
+                m.put("authTypeLabel", AuthTypeSchema.require(e.getAuthType()).label());
+            } catch (Exception ex) {
+                m.put("authTypeLabel", e.getAuthType());
+            }
+            m.put("status", e.getStatus());
+            m.put("maskedAccount", AuthTypeSchema.maskedAccount(e.getAuthType(),
+                    AuthTypeSchema.parse(objectMapper, e.getSecretConfig())));
+            m.put("expireTime", e.getExpireTime());
+            out.add(m);
+        }
+        return out;
+    }
+
     public CredentialEntity require(String id) {
         CredentialEntity entity = credentialMapper.selectById(id);
         if (entity == null) {

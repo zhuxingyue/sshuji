@@ -17,6 +17,10 @@ public class CollectJob {
     private String jobId;
     private String demandId;
     private String sourceId;
+    /** 需求数据源绑定ID（多源 A 方案：一个任务只绑定一条 demand_source） */
+    private String demandSourceId;
+    /** 需求内数据源键（冗余展示与分表用） */
+    private String sourceKey;
     /** 创建人：任务调度操作（编辑/启停/删除/执行）仅本人或管理者可执行 */
     private String ownerId;
     /** 非表字段：创建人姓名（列表/详情展示用） */

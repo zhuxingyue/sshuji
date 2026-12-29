@@ -61,8 +61,22 @@
  * 迭代五 M4.5 批次一落地（Phase2.14）：V33 凭证中心（credential 表 + m2credential + credential:view/manage）与
  * 数据源四层底座（source-type-registry 类型注册表 GET /api/v1/source-types、GET /sources/{id}/schema；credential-vault 凭证中心
  * 引用保护/轮换/usages 与 AuthInjector 认证注入；source-config-layers credentialRef/defaultConfig/configVersion + 四层运行时合并，
- * 兼容旧 conn_config 内联凭据，修复 API 嵌套 headers 明文与服务无认证注入）；前端凭证中心页 /credentials 与数据源表单凭证选择/默认采集参数；
- * M4.5 批次二待办：param-variables、demand-multi-source、job-multi-source（sandbox-credential-vault 依赖已解除，归 M4.2）。
+ * 兼容旧 conn_config 内联凭据，修复 API 嵌套 headers 明文与服务无认证注入）；前端凭证中心页 /credentials 与数据源表单凭证选择/默认采集参数。
+ * 迭代五 M4.5 批次二落地（Phase2.15）：V34 demand_source（需求 1:N 绑定 + 存量单源回填 default）与 collect_job.demand_source_id/source_key，
+ * result/V3 job_exec_log 源标识；ParamTemplateResolver（系统/业务变量、SQL 参数化与标识符白名单、HTTP 编码、路径防穿越）与业务变量定义随
+ * SourceTypeRegistry.variables 下发；demand-multi-source（source-bindings CRUD、按绑定试运行、状态按绑定派生）；job-multi-source（按绑定建任务、
+ * 执行上下文按绑定四层合并 + 变量解析、结果按源分表 tableKey=source_key[__tableKey]、SourceRateLimiter 同源限流、timeline/DAG/执行日志带源标识、
+ * AI 工具按 demandId+sourceKey/bindingId 带参采样与试运行、bind_demand_source/create_job 支持多源）；前端多源绑定弹窗、需求详情绑定管理与任务页绑定源选择。
+ * M4.5 6 项已承诺能力全部落地（sandbox-credential-vault 依赖已解除）。
+ * 迭代四 M4.1 批次三落地与 M4 收口（Phase2.16）：sandbox-credential-vault 沙箱凭据托管与短期注入（平台 SandboxCredentialVault 按 credentialId
+ * 内存解密、仅保留 authType 声明字段并签发任务级租约 clease_<uuid>，TTL 夹紧 5s~300s；沙箱只写工作目录 credentials.json(0400) 与
+ * SDP_CREDENTIAL_* 元数据环境变量，结束零覆盖删除并标记 revokedAt；stdout/stderr/error/warnings/rows/previewRows/artifact 全量脱敏，
+ * 含 JSON 转义/base64/URL 编码派生值；绑定载体为 params.credential_ref，不新增迁移，绑定变更计入 materialChange 升版本并清检查快照）、
+ * 主链路冒烟门禁持久化（platform/scripts/smoke-main-link.py，23 项：主链路 6 步 + 越权 3 项 + AU-05 调试不入库 + AU-08 exec_type 记录）、
+ * 热点文件拆分（BlueprintView 能力详情抽屉拆为 BlueprintCapabilityDrawer.vue，1432→1172 行）；
+ * M4.1 承诺 11 项 P0 全部落地（承诺交付率 11/11、溢出 0），M4 阶段按 Phase2.11 §1.4 收口为 done；
+ * Phase3 迭代四验收项中 AU-02 容器级隔离（承载 sandbox-cluster）、AU-04 双视图（承载 dual-view）、AU-05 轻量需求（未立项）三项未在 M4.1 完成，
+ * 已回登记 M4.2 候选池并写明原因；sandbox-service 多副本/环境隔离、对象存储临时区等余项同样登记 M4.2 候选池。
  */
 
 export type CapStatus = 'done' | 'doing' | 'planned'
@@ -183,17 +197,17 @@ export const STAGES: StageInfo[] = [
     name: 'M4 自动化采集',
     iteration: '迭代四',
     weeks: '6-8 周',
-    status: 'doing',
-    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库；承接迭代三遗留（Phase2.10）：需求附件解析与表单回填、批量审核与需求版本关系图、评测样本扩容与准确率门禁、执行者能力延伸与 Harness 接缝；按 Phase2.11 拆两段：M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 + AI_SCRIPT 审批后执行与受控落库 + L-03 评测准确率门禁），M4.2 余项（多实例/分布式队列/浏览器/MCP/外部连接器/编排自愈/L-01/L-02）为候选池。M4.1 批次一已落地（Phase2.12）：sandbox-service 双运行时沙箱、V31 脚本工作台/检查/试运行/版本、AI_SCRIPT 审批后真实执行并经 CollectExecutor 受控链落表、审批中心与 agent-service 衔接；M4.1 批次二已落地（Phase2.13）：V32 result_ingest_record 入库台账与 IngestService 结果包受控入库（幂等/TTL/归属/生效/映射校验与脱敏预览）、ai-eval-scale 分类型评测门禁（每类 ≥20 样本、语法≥95%/映射≥90%）接入 test:gate 并归档报告、AI 改稿 diff 采纳（agent-service script-rewrite + 工作台 diff 弹窗，人工确认仅回填编辑器）；M4.1 仅余 sandbox-credential-vault 短期凭据注入（依赖 M4.5 credential-vault）待收口',
-    criteria: ['[P0] AU-01~09 全通过', '[P0] AI 脚本经试运行、审批后在沙箱自动执行（M4.1 批次一已落地）', '[P0] 沙箱隔离验收通过（双运行时、网络白名单、依赖准入已落地；凭据短期注入依赖 M4.5 credential-vault）', '[P0] 沙箱/AI 产出仅经受控入库入口落表（批次二 IngestService/IngestPipeline 统一 CollectExecutor 与结果包入库，幂等键 traceId+artifactSha256+tableKey，无旁路）', '[P0] 每类 source_type ≥20 样本，脚本语法正确率 ≥95% 与映射准确率 ≥90% 门禁生效并阻断不达标灰度（批次二 ai-eval-scale 已接入 test:gate）', '[P1 候选池 M4.2] 自动化编排发布/启停/回滚可审计', '[P1 候选池 M4.2] 扩展能力经平台动态工具目录接入', '[P1 候选池 M4.2] 沙箱多实例水平扩展与节点宕机任务恢复验收通过', '[P1 候选池 M4.2] 需求附件解析仅产草稿并可回填表单，批量审核不代审批']
+    status: 'done',
+    goal: '脚本开发工作台与 AI 脚本生成、静态检查/沙箱试运行、自动化编排执行与沙箱独立服务接入（AI_SCRIPT 审批后自动执行）；扩展执行/检索/编码能力与 AI/沙箱结果受控落库；承接迭代三遗留（Phase2.10）：需求附件解析与表单回填、批量审核与需求版本关系图、评测样本扩容与准确率门禁、执行者能力延伸与 Harness 接缝；按 Phase2.11 拆两段：M4.1 承诺 11 项 P0（双运行时沙箱最小闭环 + 脚本工作台/静态检查 + AI_SCRIPT 审批后执行与受控落库 + L-03 评测准确率门禁），M4.2 余项（多实例/分布式队列/浏览器/MCP/外部连接器/编排自愈/L-01/L-02）为候选池。M4.1 批次一已落地（Phase2.12）：sandbox-service 双运行时沙箱、V31 脚本工作台/检查/试运行/版本、AI_SCRIPT 审批后真实执行并经 CollectExecutor 受控链落表、审批中心与 agent-service 衔接；M4.1 批次二已落地（Phase2.13）：V32 result_ingest_record 入库台账与 IngestService 结果包受控入库（幂等/TTL/归属/生效/映射校验与脱敏预览）、ai-eval-scale 分类型评测门禁（每类 ≥20 样本、语法≥95%/映射≥90%）接入 test:gate 并归档报告、AI 改稿 diff 采纳（agent-service script-rewrite + 工作台 diff 弹窗，人工确认仅回填编辑器）；M4.1 批次三已落地（Phase2.16）：sandbox-credential-vault 沙箱凭据托管与短期注入（任务级租约、只读文件注入、全链路脱敏、结束即回收）、主链路冒烟门禁持久化与热点文件拆分；M4.1 承诺 11 项 P0 全部落地，按 Phase2.11 §1.4 收口：容器级隔离 / 双视图 / 轻量需求等余项已回登记 M4.2 候选池，不再阻塞 M4 收口',
+    criteria: ['[P0] M4.1 承诺 11 项 P0 全部落地（承诺交付率 11/11、溢出 0；Phase2.12/2.13/2.16 三批次）', '[P0] AU-01 Python/Node 脚本全链路（编写→静态检查→沙箱试运行→审批→任务执行→受控落库）已验证', '[P0] AU-02 白名单与危险调用拦截已验证（静态 NET-002/DEP-001/PY-DANGER-001 + 运行期 socket/net/dns/子进程拦截）', '[P0] AU-03 调试不入库已验证（试运行仅落试运行记录、结果表行数不变，主链路冒烟门禁覆盖）', '[P0] AU-04 审批门禁与 exec_type 记录已验证（未生效/停用脚本不可执行、重复审批拦截、exec_type 记录与 ai_generated 标注）', '[P0] 沙箱凭据短期注入已验证（明文不进脚本/日志/结果，任务结束回收，轮换后新值生效；e2e 52/52 + 沙箱单测 21/21）', '[P0] 沙箱/AI 产出仅经受控入库入口落表（IngestService/IngestPipeline 统一 CollectExecutor 与结果包入库，幂等键 traceId+artifactSha256+tableKey，无旁路）', '[P0] 每类 source_type ≥20 样本，脚本语法正确率 ≥95% 与映射准确率 ≥90% 门禁生效并阻断不达标灰度（ai-eval-scale 已接入 test:gate）', '[P1 候选池 M4.2] AU-02 容器级隔离（seccomp/只读根文件系统/cgroup）→ 承载 sandbox-cluster', '[P1 候选池 M4.2] AU-04 双视图配置器双向同步 → 承载 dual-view', '[P1 候选池 M4.2] AU-05 轻量需求自动生成（首次保存脚本/配置时生成 demand_id 与轻量需求）→ 未立项，M4.2 启动前 Grooming 立项', '[P1 候选池 M4.2] 自动化编排发布/启停/回滚可审计', '[P1 候选池 M4.2] 扩展能力经平台动态工具目录接入', '[P1 候选池 M4.2] 沙箱多实例水平扩展与节点宕机任务恢复验收通过', '[P1 候选池 M4.2] 需求附件解析仅产草稿并可回填表单，批量审核不代审批']
   },
   {
     key: 'M4.5',
     name: 'M4.5 数据源通用化与多源任务',
     iteration: '迭代五',
     weeks: '3-4 周',
-    status: 'doing',
-    goal: '数据源拆为凭证/连接/采集参数/参数变量四层（凭证独立维护与引用、同一连接按需求关联改参数复用）；需求可关联多个数据源并按 A 方案「每源一任务」执行，结果按源分表、治理按源独立；承接迭代三遗留（Phase2.10 L-04）：FILE/API 样例 schema 稳定性与凭据安全表单（凭据不经对话/模型）；按 Phase2.11 保持 6 项整体已承诺（凭据安全表单 P0，FILE/API 样例稳定性 P1 候选）。M4.5 批次一已落地（Phase2.14）：V33 凭证中心（credential 表 + /api/v1/credentials + credential:view/manage）、source-type-registry（/api/v1/source-types 与 /sources/{id}/schema）、source-config-layers（credentialRef/defaultConfig/configVersion 四层拆分与运行时合并、AuthInjector 认证注入，修复 API 嵌套 headers 明文与数据服务无认证注入）；前端凭证中心页 /credentials 与数据源表单凭证选择/默认采集参数；余 param-variables / demand-multi-source / job-multi-source 待批次二',
+    status: 'done',
+    goal: '数据源拆为凭证/连接/采集参数/参数变量四层（凭证独立维护与引用、同一连接按需求关联改参数复用）；需求可关联多个数据源并按 A 方案「每源一任务」执行，结果按源分表、治理按源独立；承接迭代三遗留（Phase2.10 L-04）：FILE/API 样例 schema 稳定性与凭据安全表单（凭据不经对话/模型）；按 Phase2.11 保持 6 项整体已承诺（凭据安全表单 P0，FILE/API 样例稳定性 P1 候选）。M4.5 批次一已落地（Phase2.14）：V33 凭证中心（credential 表 + /api/v1/credentials + credential:view/manage）、source-type-registry（/api/v1/source-types 与 /sources/{id}/schema）、source-config-layers（credentialRef/defaultConfig/configVersion 四层拆分与运行时合并、AuthInjector 认证注入，修复 API 嵌套 headers 明文与数据服务无认证注入）；前端凭证中心页 /credentials 与数据源表单凭证选择/默认采集参数。M4.5 批次二已落地（Phase2.15）：V34 demand_source 与 collect_job.demand_source_id/source_key、result/V3 执行日志源标识；ParamTemplateResolver 系统/业务变量与模板解析（SQL 参数化/标识符白名单/HTTP 编码/路径防穿越）；需求 1:N 多源绑定（source-bindings CRUD、按绑定试运行、状态按绑定派生）；A 方案每源一任务（按绑定建任务、执行上下文按绑定四层合并+变量解析、结果按源分表、SourceRateLimiter 同源限流、timeline/DAG/执行日志带源标识、AI 工具按绑定查询与带参试运行）；M4.5 6 项已承诺能力全部落地（sandbox-credential-vault 已随 M4.1 批次三 Phase2.16 落地）',
     criteria: ['[P0] 同一凭证/连接可被多个数据源与需求复用，关联时改采集参数即可采集，无需新建数据源', '[P0] 凭证明文不落库不进日志，API 嵌套 headers 与数据服务认证统一由凭证中心注入', '[P0] 需求多源绑定后各源任务独立成功/失败/水位/告警，结果按源分表且映射不串', '[P0] 存量单源需求与旧配置双读兼容不回退', '[P1 候选] FILE/API 样例 schema 稳定可推断，凭据仅由数据源/凭证中心安全表单录入，对话与模型只见脱敏摘要']
   },
   {
@@ -591,9 +605,9 @@ export const CAPABILITIES: Capability[] = [
     points: [
       '按 source_type 注册适配器与能力声明（schema/采样/执行/配置表单）（已落地）',
       '类型注册表声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities（已落地）',
-      'SourceApi 新增 resolveRuntimeConfig 委托 SourceConfigResolver，AgentToolService 已改用四层解析；SourceApiImpl 旧方法与 SourceMapper 直读收口随批次二绑定层完成',
+      'SourceApi 新增 resolveRuntimeConfig 委托 SourceConfigResolver，AgentToolService 已改用四层解析；SourceApiImpl 旧方法与绑定层收口已随批次二完成',
       '连接配置单一事实源与配置版本校验；GET /api/v1/source-types 与 /sources/{id}/schema 下发元数据（已落地）',
-      '全类型 schema 推断与凭据安全表单/托管（凭据仅由凭证中心/数据源页面录入，对话与模型只见脱敏摘要；FILE/API 样例 schema 稳定性与数据源/凭证动态表单已落地，AI 侧样例推断按类型能力声明归批次二）',
+      '全类型 schema 推断与凭据安全表单/托管（凭据仅由凭证中心/数据源页面录入，对话与模型只见脱敏摘要；FILE/API 样例 schema 稳定性、数据源/凭证动态表单与 AI 侧按绑定带参样例推断均已落地）',
       '外部数据连接器（SaaS/消息/对象存储/第三方 MCP 数据源）按注册表扩展，AI 只读连接器沿用同一能力声明（归 M4.2/M9）'
     ],
     deps: ['source-service'],
@@ -634,9 +648,9 @@ export const CAPABILITIES: Capability[] = [
     points: [
       'conn_config 瘦身为连接定位；启用 credential_ref；新增 default_config 与 config_version（已落地）',
       'SourceTypeRegistry 声明 connectionSchema/credentialSchema/bindingSchema/bindingKeys/variables/capabilities，驱动校验、表单与 AI schema（已落地）',
-      '运行时合并顺序：connection < credential 展开 < default_config < 绑定 source_config < 系统变量注入，白名单禁止覆盖连接与凭证键（四层合并与白名单已落地，系统变量注入归 param-variables）',
+      '运行时合并顺序：connection < credential 展开 < default_config < 绑定 source_config < 系统变量注入，白名单禁止覆盖连接与凭证键（四层合并、白名单与系统变量注入均已落地）',
       '兼容双读旧 conn_config 整包，编辑保存或迁移后归一；保持 SourceAdapter.fetch(config, maxRows) SPI 不变（已落地）',
-      'test(id, bindingParams) 区分连接探测与带参试运行；Robots 校验按绑定目标；File rootPath 规范化防路径穿越（rootPath + 相对 path 拼接已落地，带参试运行与防路径穿越归批次二）'
+      'test(id, bindingParams) 区分连接探测与带参试运行；Robots 校验按绑定目标；File rootPath 规范化防路径穿越（均已落地）'
     ],
     deps: ['source-type-registry', 'credential-vault'],
     api: 'GET /api/v1/source-types · GET /api/v1/sources/{id}/schema',
@@ -647,16 +661,16 @@ export const CAPABILITIES: Capability[] = [
     name: '参数变量与模板解析',
     moduleKey: 'M2',
     stageKey: 'M4.5',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-07',
-    progress: 0,
-    desc: '采集参数支持参数变量模板：系统变量（now/today/watermark/lastSuccessTime/batchNo/maxRows/page）由执行期注入，业务变量（shopId/bizDate/tenantId 等）随数据类型在 bindingSchema 中声明定义、在需求关联时填值。',
+    progress: 100,
+    desc: '采集参数支持参数变量模板：系统变量（now/today/watermark/lastSuccessTime/batchNo/maxRows/page/cursor）由执行期注入，业务变量（shopId/bizDate/tenantId 等）随数据类型在 bindingSchema/variables 中声明定义、在需求关联时填值。M4.5 批次二已落地（Phase2.15）：ParamTemplateResolver 统一解析 ${var} 与 ${var:default}，DB SQL 参数化（? 绑定）/标识符白名单、HTTP query/header/body 编码与路径防穿越，系统变量注入执行链路；变量定义随 SourceTypeRegistry.variables 下发并有单测覆盖。',
     points: [
-      '系统变量由执行上下文与水位自动注入',
-      '业务变量定义随类型注册表 bindingSchema 下发，前端动态渲染变量表单与必填校验',
-      'ParamTemplateResolver 统一解析模板，SQL 参数化/标识符白名单与 HTTP 编码防注入',
-      '变量缺失、引用明文凭据或越界取值即报错，失败不执行采集',
-      '执行期变量快照写入执行日志与 trace，便于回放排障'
+      '系统变量（now/today/watermark/lastSuccessTime/batchNo/maxRows/page/cursor）由执行上下文与水位自动注入（已落地）',
+      '业务变量定义随类型注册表 bindingSchema/variables 下发，前端动态渲染变量表单与必填校验（已落地）',
+      'ParamTemplateResolver 统一解析模板，SQL 参数化/标识符白名单与 HTTP 编码防注入（已落地）',
+      '变量缺失、引用明文凭据或越界取值即报错，失败不执行采集（已落地）',
+      '执行期变量快照写入执行日志与 trace 属后续增强（当前执行日志已记录来源标识 demand_source_id/source_key/source_id）'
     ],
     deps: ['source-config-layers'],
     api: 'GET /api/v1/source-types（含 variables 定义） · PUT /api/v1/demands/{id}/source-bindings/{bindingId}',
@@ -667,16 +681,16 @@ export const CAPABILITIES: Capability[] = [
     name: '需求多源绑定与参数配置',
     moduleKey: 'M1',
     stageKey: 'M4.5',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-01/07',
-    progress: 0,
-    desc: '一个需求可 1:N 绑定多个数据源（demand_source），每条绑定含 source_key、采集参数与变量值；在关联弹窗中按 bindingSchema 填写参数、可试运行校验，映射完整性与需求状态按绑定派生。',
+    progress: 100,
+    desc: '一个需求可 1:N 绑定多个数据源（demand_source），每条绑定含 source_key、采集参数与变量值；在关联弹窗中按 bindingSchema 填写参数、可试运行校验，映射完整性与需求状态按绑定派生。M4.5 批次二已落地（Phase2.15）：V34 新建 demand_source 与 source-bindings CRUD（GET/POST/PUT/DELETE /api/v1/demands/{id}/source-bindings）、sourceKey 规则与唯一性校验、绑定白名单与变量校验、按绑定试运行（POST /api/v1/sources/{id}/test 带 bindingParams）、存量单源回填 default 绑定。',
     points: [
-      '新增 demand_source（demand_id/source_id/source_key/source_config/sort_no/status）',
-      'SdDemandSourceDialog 支持多源绑定与按类型自定义参数/变量表单、必填校验与默认值预填',
-      '已绑定列表支持编辑采集参数、更换源、解绑（校验任务与映射）与关联前试运行',
-      'bindSource/change 接收绑定参数，白名单校验，拒绝连接/凭证键与缺失必填变量',
-      '存量 collect_demand.source_id/source_config 回填为默认绑定，单源需求行为不回退'
+      '新增 demand_source（demand_id/source_id/source_key/source_config/sort_no/status，唯一键 demand_id+source_key）（已落地）',
+      'SdDemandSourceDialog 支持多源绑定与按类型自定义参数/变量表单、必填校验与默认值预填（已落地）',
+      '已绑定列表支持编辑采集参数、更换源、解绑（校验任务与映射）与关联前试运行（已落地）',
+      'bindSource/change 与 source-bindings 接口接收绑定参数，白名单校验，拒绝连接/凭证键与缺失必填变量（已落地）',
+      '存量 collect_demand.source_id/source_config 回填为默认绑定，单源需求行为不回退（已落地）'
     ],
     deps: ['source-config-layers', 'param-variables'],
     route: '/demands',
@@ -688,17 +702,17 @@ export const CAPABILITIES: Capability[] = [
     name: '多源任务执行与结果归属（A 方案）',
     moduleKey: 'M8',
     stageKey: 'M4.5',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-03',
-    progress: 0,
-    desc: '按 A 方案实现「需求 1:N 源、任务 1:1 源」：每个数据源绑定对应一个独立采集任务，执行上下文从需求唯一源改为任务绑定源；多源由多任务 + DAG/Cron 编排，各源独立成功/失败/水位/告警，结果按源分表复用多结果表机制。',
+    progress: 100,
+    desc: '按 A 方案实现「需求 1:N 源、任务 1:1 源」：每个数据源绑定对应一个独立采集任务，执行上下文从需求唯一源改为任务绑定源；多源由多任务 + DAG/Cron 编排，各源独立成功/失败/水位/告警，结果按源分表复用多结果表机制。M4.5 批次二已落地（Phase2.15）：collect_job 绑定 demand_source_id/source_key（同绑定重复建任务 409、多绑定须指定 demandSourceId）、CollectExecutor 按绑定四层合并与系统/业务变量解析、结果按源分表（tableKey=source_key[__tableKey]）、result/V3 执行日志源标识、timeline/DAG 带源标识、SourceRateLimiter 同源限流、AI 工具按绑定带参查询与试运行。',
     points: [
-      'collect_job 新增 demand_source_id / source_key，建任务指定需求+绑定源，source_id 冗余保留',
-      'CollectExecutor 执行上下文改读任务绑定与四层合并配置；多轮排空天然按任务隔离',
-      '结果表按源分表（table_key = source_key[__原 tableKey]），复用 V11 多结果表建表与映射机制',
-      '水位 watermark_store、去重 scope、质量评分按源独立；单源失败不影响其他源',
-      'timeline 冲突检测按绑定源；同源并发任务接入连接级分布式限流（rate_limit/min_interval 真正生效）',
-      '告警/Webhook/执行日志/审计/监控看板带源标识；AI 工具按绑定源查询 schema 与试运行'
+      'collect_job 新增 demand_source_id / source_key，建任务指定需求+绑定源，source_id 冗余保留（已落地）',
+      'CollectExecutor 执行上下文改读任务绑定与四层合并配置 + 变量解析；多轮排空天然按任务隔离（已落地）',
+      '结果表按源分表（table_key = source_key[__原 tableKey]），复用 V11 多结果表建表与映射机制（已落地）',
+      '水位 watermark_store、去重 scope、质量评分按源独立；单源失败不影响其他源（已落地）',
+      'timeline 冲突检测与 DAG 节点按绑定源；同源并发任务接入连接级限流（rate_limit/min_interval 生效，进程内实现）（已落地）',
+      '执行日志/timeline/DAG 带源标识（告警/Webhook 按每源独立任务天然隔离）；AI 工具按 demandId+sourceKey/bindingId 查询 schema 与带参试运行（已落地）'
     ],
     deps: ['demand-multi-source', 'exec-log', 'schedule-timeline', 'concurrency'],
     route: '/jobs',
@@ -1073,9 +1087,9 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本编辑与调试预览',
     moduleKey: 'M7',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-12',
-    progress: 95,
+    progress: 100,
     desc: 'Monaco 按需加载的脚本编辑器，支持参数/依赖声明、AI 草稿 diff 采纳、沙箱内调试预览与结果抽样。M4.1 批次一已落地脚本工作台（/scripts）：Monaco 编辑、参数/依赖/网络白名单声明、静态检查、沙箱试运行与结果抽样、版本快照与回滚、提交审批；批次二已落地 AI 改稿 diff 采纳（POST /api/v1/scripts/{id}/ai-rewrite 返回原文/建议稿/变更说明，工作台行级 LCS diff 弹窗对比，人工确认后仅回填编辑器，不自动保存/试运行/提交）。',
     points: ['Monaco 路由级懒加载', '脚本参数与依赖清单声明', '沙箱内调试运行与预览行数上限', '版本快照、回滚与提交审批（已落地）', 'AI 草稿 diff 对比与采纳（已落地，人工确认仅回填编辑器）'],
     deps: ['sandbox-runtime'],
@@ -1088,10 +1102,10 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本静态检查与样例测试',
     moduleKey: 'M7',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-12',
-    progress: 90,
-    desc: '人工与 AI 脚本共用质量门：语法/AST/危险 API/依赖白名单静态检查，基于样例或模拟数据执行断言与输出 schema 校验。M4.1 批次一已落地：ScriptStaticChecker（PY/JS 危险 API、凭据硬编码、路径穿越、内网/元数据地址、网络白名单、依赖白名单、输出契约）与 sandbox-service 沙箱试运行（样例输入、预览行、执行断言），检查报告回显工作台与审批中心，FAIL/过期拦截提交审批与审批通过；批次二已接入按 source_type 每类 ≥20 样本的评测门禁（test:gate）与评测报告归档查询。',
+    progress: 100,
+    desc: '人工与 AI 脚本共用质量门：语法/AST/危险 API/依赖白名单静态检查，基于样例或模拟数据执行断言与输出 schema 校验。M4.1 批次一已落地：ScriptStaticChecker（PY/JS 危险 API、凭据硬编码、路径穿越、内网/元数据地址、网络白名单、依赖白名单、输出契约）与 sandbox-service 沙箱试运行（样例输入、预览行、执行断言），检查报告回显工作台与审批中心，FAIL/过期拦截提交审批与审批通过；批次二已接入按 source_type 每类 ≥20 样本的评测门禁（test:gate）与评测报告归档查询；M4.1 P0 已收口，输出字段与需求技术映射一致性自动校验归 M4.2 候选池。',
     points: [
       '语法、AST、危险 API 与依赖白名单检查（已落地）',
       '样例数据/模拟数据用例执行与结果断言（已落地）',
@@ -1411,10 +1425,10 @@ export const CAPABILITIES: Capability[] = [
     name: 'AI 脚本开发工作台',
     moduleKey: 'AI',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-05/12',
-    progress: 88,
-    desc: '在 /ai 工作台与脚本页按需求、数据源类型与字段映射生成参数化脚本骨架（Python3/Node），支持自然语言改稿、diff 采纳、依赖声明与版本草稿；生成物不直接执行。M4.1 批次一已落地：脚本草稿由 agent-service/工作台生成落 custom_script（source_type=ai_generated）+ script_version 快照，自动静态检查并回显风险点，页面内完成试运行/提交审批；批次二已落地自然语言局部改稿与 diff 采纳：POST /api/v1/scripts/{id}/ai-rewrite 经 agent-service /api/agent/script-rewrite（主模型→轻量模型→原文降级）返回原文/建议稿/变更说明（applied=false），工作台行级 diff 对比、人工确认采纳仅回填编辑器（编辑器已有修改时二次确认），不自动保存/试运行/提交审批。',
+    progress: 100,
+    desc: '在 /ai 工作台与脚本页按需求、数据源类型与字段映射生成参数化脚本骨架（Python3/Node），支持自然语言改稿、diff 采纳、依赖声明与版本草稿；生成物不直接执行。M4.1 批次一已落地：脚本草稿由 agent-service/工作台生成落 custom_script（source_type=ai_generated）+ script_version 快照，自动静态检查并回显风险点，页面内完成试运行/提交审批；批次二已落地自然语言局部改稿与 diff 采纳：POST /api/v1/scripts/{id}/ai-rewrite 经 agent-service /api/agent/script-rewrite（主模型→轻量模型→原文降级）返回原文/建议稿/变更说明（applied=false），工作台行级 diff 对比、人工确认采纳仅回填编辑器（编辑器已有修改时二次确认），不自动保存/试运行/提交审批；M4.1 P0 已收口，模板片段复用归 M4.2 候选池。',
     points: [
       '注入需求/映射/数据源 schema，生成入口契约（参数、分页/水位、返回字段）与样例注释',
       '生成物落 custom_script 草稿并记录模型/提示词/技能版本与来源追溯（已落地）',
@@ -1603,10 +1617,10 @@ export const CAPABILITIES: Capability[] = [
     name: '双运行时沙箱',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-05/12',
-    progress: 70,
-    desc: 'Python3 与 Node 双运行时隔离执行用户脚本，最小权限与资源上限。M4.1 批次一已落地：sandbox-service 双运行时（Python3 sitecustomize 注入 + Node --permission/node_guard）、并发/超时/输出大小/行数上限与任务产物回收；容器级隔离（seccomp/只读根文件系统/cgroup）随 M4.2 sandbox-cluster 补齐。',
+    progress: 100,
+    desc: 'Python3 与 Node 双运行时隔离执行用户脚本，最小权限与资源上限。M4.1 批次一已落地：sandbox-service 双运行时（Python3 sitecustomize 注入 + Node --permission/node_guard）、并发/超时/输出大小/行数上限与任务产物回收；容器级隔离（seccomp/只读根文件系统/cgroup）随 M4.2 sandbox-cluster 补齐；M4.1 P0（双运行时隔离与资源上限）已收口。',
     points: ['双运行时隔离（已落地）', '并发/超时/输出/行数上限（已落地）', '执行审计与产物回收（已落地）', '容器级镜像与资源 cgroup 限额（M4.2）'],
     deps: ['ai-agent'],
     api: 'GET http://127.0.0.1:3090/health（sandbox-service）',
@@ -1617,10 +1631,10 @@ export const CAPABILITIES: Capability[] = [
     name: '网络白名单与隔离',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-12',
-    progress: 60,
-    desc: '沙箱出网仅允许数据源白名单，配合 NetworkPolicy/iptables 兜底。M4.1 批次一已落地：静态准入扫描外网白名单/内网与元数据地址（SSRF）拦截 + 运行期 socket/net/dns 拦截（sitecustomize / node_guard），未在白名单一律拒绝；NetworkPolicy/iptables 兜底与浏览器 Robots 校验随 M4.2 sandbox-cluster/sandbox-browser 补齐。',
+    progress: 100,
+    desc: '沙箱出网仅允许数据源白名单，配合 NetworkPolicy/iptables 兜底。M4.1 批次一已落地：静态准入扫描外网白名单/内网与元数据地址（SSRF）拦截 + 运行期 socket/net/dns 拦截（sitecustomize / node_guard），未在白名单一律拒绝；NetworkPolicy/iptables 兜底与浏览器 Robots 校验随 M4.2 sandbox-cluster/sandbox-browser 补齐；M4.1 P0（出网白名单与 SSRF 拦截）已收口。',
     points: ['出网白名单（已落地）', '内网/元数据地址（SSRF）拦截（已落地）', '运行期网络系统调用拦截（已落地）', 'NetworkPolicy/iptables 兜底（M4.2）', '浏览器抓取 Robots 校验（M4.2 规划）'],
     deps: ['sandbox-runtime'],
     acceptance: '白名单外访问 100% 被拒绝并告警'
@@ -1633,7 +1647,7 @@ export const CAPABILITIES: Capability[] = [
     status: 'doing',
     fr: 'FR-12',
     progress: 65,
-    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合；同时作为执行/检索/编码能力扩展的统一运行底座，只产出结果包、不直连业务库或结果表；支持接入层多副本 + Worker 池水平扩展的多实例集群部署。M4.1 批次一已落地独立进程 sandbox-service（Node 24 零依赖，默认 3090，X-Sandbox-Token 服务令牌，/health + /api/v1/sandbox/tasks 异步协议、双运行时、白名单、依赖准入与产物区）；无状态多副本与 Worker 池水平扩展随 M4.2 sandbox-cluster/sandbox-scheduler 补齐。',
+    desc: '按 P3 将自动化采集执行与沙箱拆分独立服务接入平台：双运行时隔离、网络白名单、依赖准入、资源限额、审批后执行与异步任务编排，降低主平台压力与耦合；同时作为执行/检索/编码能力扩展的统一运行底座，只产出结果包、不直连业务库或结果表；支持接入层多副本 + Worker 池水平扩展的多实例集群部署。M4.1 批次一已落地独立进程 sandbox-service（Node 24 零依赖，默认 3090，X-Sandbox-Token 服务令牌，/health + /api/v1/sandbox/tasks 异步协议、双运行时、白名单、依赖准入与产物区）；无状态多副本与 Worker 池水平扩展随 M4.2 sandbox-cluster/sandbox-scheduler 补齐；M4 收口后按 Phase2.11 §1.4 登记为候选池遗留（不阻塞阶段收口）。',
     points: [
       '独立服务接入与平台受控服务令牌通信（不直连业务库）（已落地）',
       'Python/Node 双运行时、超时/并发/输出/行数限额与产物回收（已落地）',
@@ -1652,10 +1666,10 @@ export const CAPABILITIES: Capability[] = [
     name: '脚本依赖与安全准入',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-12',
-    progress: 70,
-    desc: '沙箱镜像预置受控依赖并锁定版本，危险 API/子进程/文件系统与出网行为静态扫描 + 运行时拦截，确保脚本只能在白名单能力内运行。M4.1 批次一已落地：平台侧 ScriptStaticChecker（PY/JS 危险调用、凭据硬编码、路径穿越、内网/元数据地址、网络与依赖白名单、输出契约）与 sandbox-service 静态准入共用规则，运行期子进程/网络/文件系统拦截生效；预置镜像依赖版本锁定与制品缓存随 M4.2 补齐。',
+    progress: 100,
+    desc: '沙箱镜像预置受控依赖并锁定版本，危险 API/子进程/文件系统与出网行为静态扫描 + 运行时拦截，确保脚本只能在白名单能力内运行。M4.1 批次一已落地：平台侧 ScriptStaticChecker（PY/JS 危险调用、凭据硬编码、路径穿越、内网/元数据地址、网络与依赖白名单、输出契约）与 sandbox-service 静态准入共用规则，运行期子进程/网络/文件系统拦截生效；预置镜像依赖版本锁定与制品缓存随 M4.2 补齐；M4.1 P0（依赖白名单 + 静态扫描 + 运行期拦截）已收口。',
     points: [
       'Python/Node 依赖白名单与版本锁定（白名单已落地，镜像制品缓存 M4.2）',
       '危险 API、内网地址与元数据访问静态扫描（已落地）',
@@ -1670,28 +1684,29 @@ export const CAPABILITIES: Capability[] = [
     name: '沙箱凭据托管与短期注入',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'planned',
+    status: 'done',
     fr: 'FR-07/12',
-    progress: 0,
-    desc: '【批次二，依赖 M4.5 credential-vault（已随 Phase2.14 落地）】自动化任务运行时按数据源与任务签发短期凭据/令牌，只读注入沙箱环境，脚本、模型与日志均不接触明文凭据，任务结束即回收；平台数据源凭证中心（credential-vault）为统一出站凭证事实源，沙箱按 credentialId 签发不接触原始密文。',
+    progress: 100,
+    desc: 'M4.1 批次三已落地（Phase2.16）：自动化任务运行时按 credentialId 签发任务级短期凭据租约并只读注入沙箱，脚本、模型与日志均不接触明文，任务结束即回收；平台凭证中心（credential-vault）为统一出站凭证事实源，沙箱按 credentialId 签发、不接触原始密文。平台侧 SandboxCredentialVault 内存解密后仅保留 authType 声明字段，签发 clease_<uuid> 租约（TTL 夹紧 5s~300s）并下发 credential 载荷；沙箱侧仅写工作目录 credentials.json（0400）与 SDP_CREDENTIAL_FILE/REF/LEASE_ID/AUTH_TYPE/SECRET_KEYS/EXPIRES_AT 元数据环境变量，结束零覆盖删除并标记 revokedAt；stdout/stderr/error/warnings/rows/previewRows/artifact 全量脱敏（含 JSON 转义、base64、URL 编码派生值，BASIC 额外含 base64(user:pass)）；脚本绑定载体为 params.credential_ref（仅存凭证ID，不新增迁移），绑定变更计入 materialChange（升版本 + 清检查快照 + 已生效退回草稿），停用或不存在的凭证拒绝绑定与保存。',
     points: [
-      '任务级短期凭据/令牌签发与最小权限授予',
-      '环境变量或只读文件注入，日志自动脱敏',
-      '运行结束/超时/失败即时回收与轮换',
-      '与数据源凭证中心（credential-vault）及 source_type 注册表联动，按 credentialId 签发短期只读凭据'
+      '任务级短期凭据/令牌签发与最小权限授予（已落地：clease_<uuid> 租约 + TTL 5s~300s 夹紧 + 仅下发 authType 声明字段）',
+      '只读文件注入与日志自动脱敏（已落地：credentials.json 0400 + 环境变量仅元数据 + 全链路脱敏含派生值）',
+      '运行结束/超时/失败即时回收与轮换（已落地：零覆盖删除 + revokedAt 标记 + 租约到期即终止执行 CREDENTIAL_EXPIRED）',
+      '与数据源凭证中心（credential-vault）及 source_type 注册表联动，按 credentialId 签发短期只读凭据（已落地）'
     ],
     deps: ['sandbox-runtime', 'sandbox-network', 'source-type-registry', 'credential-vault'],
-    acceptance: '脚本与日志中无明文凭据；凭据仅任务期内有效'
+    api: 'POST/PUT /api/v1/scripts（credentialRef 绑定/解除） · POST /api/v1/scripts/{id}/dry-run（credentialRef 临时指定） · GET http://127.0.0.1:3090/api/v1/sandbox/tasks/{taskId}（凭据元数据台账）',
+    acceptance: '脚本与日志中无明文凭据；凭据仅任务期内有效（e2e 52/52 + 沙箱单测 21/21 已验证）'
   },
   {
     key: 'sandbox-task-protocol',
     name: '沙箱任务协议与结果产物区',
     moduleKey: 'SB',
     stageKey: 'M4',
-    status: 'doing',
+    status: 'done',
     fr: 'FR-05/12',
-    progress: 80,
-    desc: '沙箱服务统一异步任务协议（submit → status → result artifact）与标准化结果包输出；大结果写对象存储临时区并带 sha256/TTL，小结果限量预览返回；不直连业务库/结果库，入库统一交平台 IngestService。M4.1 批次一已落地：sandbox-service 异步协议（提交/状态/结果/产物下载/取消，超时与并发上限、幂等与 TTL 清理）与平台侧 sandbox_task 台账（task_id、状态、错误码、行数、耗时、产物摘要）；批次二已落地结果包正式契约（schema/rows/previewRows/watermarkHint/artifact sha256+bytes+expiresAt）经 IngestService 受控入库与 V32 result_ingest_record 幂等台账；对象存储临时区随 M4.2/M6 对象存储接入补齐。',
+    progress: 100,
+    desc: '沙箱服务统一异步任务协议（submit → status → result artifact）与标准化结果包输出；大结果写对象存储临时区并带 sha256/TTL，小结果限量预览返回；不直连业务库/结果库，入库统一交平台 IngestService。M4.1 批次一已落地：sandbox-service 异步协议（提交/状态/结果/产物下载/取消，超时与并发上限、幂等与 TTL 清理）与平台侧 sandbox_task 台账（task_id、状态、错误码、行数、耗时、产物摘要）；批次二已落地结果包正式契约（schema/rows/previewRows/watermarkHint/artifact sha256+bytes+expiresAt）经 IngestService 受控入库与 V32 result_ingest_record 幂等台账；对象存储临时区随 M4.2/M6 对象存储接入补齐；M4.1 P0（异步协议 + 结果包契约 + 任务台账）已收口。',
     points: [
       'submit/status/cancel/result/artifact 异步协议：轮询 + 超时 + 取消 + 并发上限（已落地）',
       '结果包（Result Envelope）：schema、rowCount、artifact 引用、previewRows、watermarkHint（已落地）',
@@ -3043,7 +3058,7 @@ export const CAPABILITIES: Capability[] = [
  * 调整承诺分层只改本区块；校验要求：所有 planned 能力必须有 commitment，frozen 必须带 trigger。
  * ========================================================================== */
 
-/** 已承诺（P0）能力：按顺序承诺的迭代列出 P0 准出项（M4 为 M4.1 承诺集，11 项；批次一已落地沙箱最小闭环/脚本工作台/AI_SCRIPT 执行，批次二已收口 ai-result-ingest、ai-eval-scale 与 AI 改稿 diff，仅余 sandbox-credential-vault 短期凭据注入依赖 M4.5 credential-vault（已解除）；M4.5 6 项中 credential-vault / source-type-registry / source-config-layers 已随 Phase2.14 批次一落地，余 param-variables / demand-multi-source / job-multi-source 待批次二） */
+/** 已承诺（P0）能力：按顺序承诺的迭代列出 P0 准出项（M4 为 M4.1 承诺集，11 项，已随 Phase2.12/2.13/2.16 三批次全部落地，承诺交付率 11/11、溢出 0；M4.5 6 项已全部落地：credential-vault / source-type-registry / source-config-layers 随 Phase2.14 批次一，param-variables / demand-multi-source / job-multi-source 随 Phase2.15 批次二） */
 const COMMITTED_BY_STAGE: Record<string, string[]> = {
   M4: [
     'sandbox-runtime',
@@ -3094,8 +3109,8 @@ const FROZEN_BY_STAGE: Record<string, string> = {
   FUTURE: '按需评估：端到端自动采集流水线、受控能力生态、CDC 实时采集需单独立项评审'
 }
 
-/** 已收口阶段（M2）的 doing 遗留：降级为候选池，不再阻塞阶段收口 */
-const CLOSURE_RESIDUAL_KEYS = new Set(['base-observe', 'sso', 'openapi-doc'])
+/** 已收口阶段（M2 / M4）的 doing 遗留：降级为候选池，不再阻塞阶段收口 */
+const CLOSURE_RESIDUAL_KEYS = new Set(['base-observe', 'sso', 'openapi-doc', 'sandbox-service'])
 
 const COMMITTED_KEYS = new Set(Object.values(COMMITTED_BY_STAGE).flat())
 

@@ -10,7 +10,6 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,10 +31,14 @@ public class DbSourceAdapter implements SourceAdapter {
     @Override
     public ProbeResult probe(Map<String, Object> config) {
         long start = System.currentTimeMillis();
-        try (Connection conn = connect(config); Statement st = conn.createStatement()) {
-            st.setQueryTimeout(3);
+        try (Connection conn = connect(config)) {
             String probeSql = str(config.getOrDefault("probeSql", "SELECT 1"));
-            st.execute(probeSql);
+            List<Object> probeParams = paramList(config.get("__sdp_probe_params"));
+            try (PreparedStatement ps = conn.prepareStatement(probeSql)) {
+                ps.setQueryTimeout(3);
+                bindParams(ps, 1, probeParams);
+                ps.execute();
+            }
             return new ProbeResult(true, System.currentTimeMillis() - start, "连接成功");
         } catch (Exception e) {
             return new ProbeResult(false, System.currentTimeMillis() - start, "连接失败：" + e.getMessage());
@@ -59,12 +62,14 @@ public class DbSourceAdapter implements SourceAdapter {
                     + " ORDER BY sdp_delta." + watermarkField + " ASC";
         }
         List<Map<String, Object>> rows = new ArrayList<>();
+        List<Object> sqlParams = paramList(config.get("__sdp_sql_params"));
         try (Connection conn = connect(config);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setQueryTimeout(60);
             ps.setMaxRows(maxRows);
+            int idx = bindParams(ps, 1, sqlParams);
             if (incremental) {
-                ps.setString(1, watermarkValue);
+                ps.setString(idx, watermarkValue);
             }
             try (ResultSet rs = ps.executeQuery()) {
                 rows = readRows(rs);
@@ -81,16 +86,37 @@ public class DbSourceAdapter implements SourceAdapter {
      */
     public List<Map<String, Object>> sample(Map<String, Object> config, int maxRows) {
         String sql = stripTrailingSemicolon(resolveSql(config));
+        List<Object> sqlParams = paramList(config.get("__sdp_sql_params"));
         try (Connection conn = connect(config);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setQueryTimeout(5);
             ps.setMaxRows(Math.max(1, maxRows));
+            bindParams(ps, 1, sqlParams);
             try (ResultSet rs = ps.executeQuery()) {
                 return readRows(rs);
             }
         } catch (Exception e) {
             throw new IllegalStateException("DB 样例查询失败：" + e.getMessage(), e);
         }
+    }
+
+    /** 模板参数绑定：按顺序 setString，返回下一个可用参数下标。 */
+    private int bindParams(PreparedStatement ps, int startIdx, List<Object> params) throws Exception {
+        int idx = startIdx;
+        for (Object p : params) {
+            ps.setString(idx++, p == null ? null : String.valueOf(p));
+        }
+        return idx;
+    }
+
+    private List<Object> paramList(Object raw) {
+        List<Object> out = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                out.add(item);
+            }
+        }
+        return out;
     }
 
     private String resolveSql(Map<String, Object> config) {

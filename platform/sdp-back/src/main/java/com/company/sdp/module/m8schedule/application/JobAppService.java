@@ -11,6 +11,8 @@ import com.company.sdp.module.audit.application.AuditService;
 import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m1demand.application.DemandAppService;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
+import com.company.sdp.module.m1demand.entity.FieldMapping;
+import com.company.sdp.module.m1demand.entity.DemandSource;
 import com.company.sdp.module.m1demand.mapper.DemandMapper;
 import com.company.sdp.module.m3auth.entity.SysUser;
 import com.company.sdp.module.m3auth.mapper.UserMapper;
@@ -43,6 +45,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -119,13 +122,16 @@ public class JobAppService {
         vo.put("runtime", jobRunService.runtimeInfo(jobId));
         vo.put("scheduled", quartzScheduleManager.isScheduled(jobId));
         vo.put("recentLogs", resultRepository.pageLogs(jobId, null, 1, 10));
+        vo.put("binding", StringUtils.hasText(job.getDemandSourceId())
+                ? demandApi.binding(job.getDemandSourceId()) : null);
         return vo;
     }
 
     @Transactional
     public CollectJob create(JobDTO dto) {
-        demandAppService.assertJobCreatable(dto.getDemandId());
+        DemandApi.Binding binding = demandAppService.requireJobBinding(dto.getDemandId(), dto.getDemandSourceId());
         demandAppService.assertMappingsComplete(dto.getDemandId());
+        validateEffectiveTableKeys(dto.getDemandId(), binding);
         validateCron(dto.getCronExpr());
         validateDependencies(dto.getDependsOn(), null);
         DemandApi.Snapshot demand = demandApi.load(dto.getDemandId());
@@ -135,15 +141,18 @@ public class JobAppService {
         CollectJob job = new CollectJob();
         job.setJobId(Ids.jobId());
         job.setDemandId(dto.getDemandId());
-        job.setSourceId(demand.sourceId());
+        job.setSourceId(binding.sourceId());
+        job.setDemandSourceId(binding.demandSourceId());
+        job.setSourceKey(binding.sourceKey());
         job.setOwnerId(SecurityUtils.userId());
         apply(job, dto);
         jobMapper.insert(job);
-        // 需求 ↔ 任务：建任务即关联，需求状态进入「已完成」
-        demandAppService.linkJob(job.getDemandId(), job.getJobId());
+        // 需求 ↔ 任务：建任务即关联，需求状态按绑定任务完成情况派生
+        demandAppService.linkJob(job.getDemandId(), job.getJobId(), job.getDemandSourceId());
         quartzScheduleManager.sync(job);
         auditService.record("job", "create", job.getJobId(),
-                "创建任务：" + job.getJobName() + "，Cron：" + job.getCronExpr());
+                "创建任务：" + job.getJobName() + "，Cron：" + job.getCronExpr()
+                        + (StringUtils.hasText(job.getSourceKey()) ? "，数据源：" + job.getSourceKey() : ""));
         return job;
     }
 
@@ -152,30 +161,89 @@ public class JobAppService {
         CollectJob job = require(jobId);
         SecurityUtils.assertOwnerOrAdmin(job.getOwnerId(), "仅可编辑本人创建的任务");
         String oldDemandId = job.getDemandId();
-        if (!oldDemandId.equals(dto.getDemandId())) {
-            demandAppService.assertJobCreatable(dto.getDemandId());
-        }
+        boolean demandChanged = !oldDemandId.equals(dto.getDemandId());
+        DemandApi.Binding binding = demandChanged
+                ? demandAppService.requireJobBinding(dto.getDemandId(), dto.getDemandSourceId())
+                : resolveUpdateBinding(job, dto.getDemandSourceId());
         demandAppService.assertMappingsComplete(dto.getDemandId());
+        validateEffectiveTableKeys(dto.getDemandId(), binding);
         validateCron(dto.getCronExpr());
         validateDependencies(dto.getDependsOn(), jobId);
         DemandApi.Snapshot demand = demandApi.load(dto.getDemandId());
         if (demand == null) {
             throw BizException.notFound("需求不存在：" + dto.getDemandId());
         }
-        if (!StringUtils.hasText(demand.sourceId())) {
-            throw BizException.conflict("需求未关联数据源，请先创建并关联数据源后再创建采集任务");
-        }
         job.setDemandId(dto.getDemandId());
-        job.setSourceId(demand.sourceId());
+        job.setSourceId(binding.sourceId());
+        job.setDemandSourceId(binding.demandSourceId());
+        job.setSourceKey(binding.sourceKey());
         apply(job, dto);
         jobMapper.updateById(job);
-        if (!oldDemandId.equals(dto.getDemandId())) {
+        if (demandChanged) {
             demandAppService.unlinkJob(jobId);
-            demandAppService.linkJob(dto.getDemandId(), jobId);
+            demandAppService.linkJob(dto.getDemandId(), jobId, binding.demandSourceId());
         }
         quartzScheduleManager.sync(job);
         auditService.record("job", "update", jobId, "更新任务：" + job.getJobName());
         return job;
+    }
+
+    /**
+     * 编辑任务时解析数据源绑定：未指定则保持原绑定（兼容未传 demandSourceId 的旧前端）；
+     * 指定且变更时要求目标绑定属于同需求、启用且尚未被其他任务占用。
+     */
+    private DemandApi.Binding resolveUpdateBinding(CollectJob job, String requestedBindingId) {
+        DemandApi.Binding current = currentBinding(job);
+        if (!StringUtils.hasText(requestedBindingId)
+                || Objects.equals(requestedBindingId, current == null ? null : current.demandSourceId())) {
+            if (current == null) {
+                throw BizException.conflict("需求未关联数据源，请先关联数据源后再配置采集任务");
+            }
+            return current;
+        }
+        List<DemandSource> list = demandAppService.bindings(job.getDemandId());
+        DemandSource target = list.stream()
+                .filter(b -> requestedBindingId.equals(b.getDemandSourceId()))
+                .findFirst()
+                .orElseThrow(() -> BizException.badRequest("数据源绑定不属于该需求：" + requestedBindingId));
+        if (!"启用".equals(target.getStatus())) {
+            throw BizException.conflict("数据源绑定已停用：" + target.getSourceKey());
+        }
+        if (demandAppService.bindingJobCount(target.getDemandSourceId()) > 0) {
+            throw BizException.conflict("数据源绑定已关联其他任务：" + target.getSourceKey());
+        }
+        return new DemandApi.Binding(target.getDemandSourceId(), target.getDemandId(), target.getSourceId(),
+                target.getSourceKey(), target.getSourceConfig(), target.getSortNo(), target.getStatus());
+    }
+
+    private DemandApi.Binding currentBinding(CollectJob job) {
+        if (StringUtils.hasText(job.getDemandSourceId())) {
+            DemandApi.Binding b = demandApi.binding(job.getDemandSourceId());
+            if (b != null) {
+                return b;
+            }
+        }
+        DemandApi.Snapshot demand = demandApi.load(job.getDemandId());
+        if (demand == null || !StringUtils.hasText(demand.sourceId())) {
+            return null;
+        }
+        return new DemandApi.Binding(null, demand.demandId(), demand.sourceId(),
+                StringUtils.hasText(job.getSourceKey()) ? job.getSourceKey() : "default",
+                demand.sourceConfig(), 1, "启用");
+    }
+
+    /** 多源按源分表：校验有效 tableKey 合法且长度 ≤40（避免 metaId 64 截断冲突）。 */
+    private void validateEffectiveTableKeys(String demandId, DemandApi.Binding binding) {
+        if (binding == null || binding.defaultSource()) {
+            return;
+        }
+        List<FieldMapping> list = demandAppService.mappings(demandId);
+        for (FieldMapping fm : list) {
+            String effective = DemandApi.effectiveTableKey(binding.sourceKey(), fm.getTableKey());
+            if (effective.length() > 40 || !effective.matches("[A-Za-z0-9_]+")) {
+                throw BizException.badRequest("数据源标识与结果表键拼接后不合法或超长（≤40）：" + effective);
+            }
+        }
     }
 
     @Transactional
@@ -290,6 +358,8 @@ public class JobAppService {
             node.put("demandId", j.getDemandId());
             node.put("demandName", demandNames.getOrDefault(j.getDemandId(), j.getDemandId()));
             node.put("sourceId", j.getSourceId());
+            node.put("demandSourceId", j.getDemandSourceId());
+            node.put("sourceKey", j.getSourceKey());
             node.put("cronExpr", j.getCronExpr());
             node.put("jobStatus", j.getJobStatus());
             node.put("lastExecStatus", j.getLastExecStatus());
@@ -395,6 +465,8 @@ public class JobAppService {
                     vo.put("demandId", job.getDemandId());
                     vo.put("demandName", demandNames.getOrDefault(job.getDemandId(), job.getDemandId()));
                     vo.put("sourceId", job.getSourceId());
+                    vo.put("demandSourceId", job.getDemandSourceId());
+                    vo.put("sourceKey", job.getSourceKey());
                     vo.put("cronExpr", job.getCronExpr());
                     vo.put("jobStatus", job.getJobStatus());
                     vo.put("lastExecStatus", job.getLastExecStatus());
@@ -405,6 +477,7 @@ public class JobAppService {
                     vo.put("durationMs", durationMs);
                     vo.put("estimated", estimated);
                     internal.add(new TimelineSlot(job.getJobId(), job.getJobName(), job.getDemandId(), job.getSourceId(),
+                            job.getDemandSourceId(), job.getSourceKey(),
                             enabled, startMs, endMs, vo));
                     if (estimated && enabled) {
                         estimatedSlots++;
@@ -451,6 +524,12 @@ public class JobAppService {
                     severity = "high";
                     suggestion = "错开同一数据源上任务的调度时间或合并采集任务";
                 } else if (StringUtils.hasText(a.demandId()) && a.demandId().equals(b.demandId())) {
+                    // 多源：同需求不同数据源绑定同时执行不视为冲突（按源独立采集）
+                    String aBinding = StringUtils.hasText(a.demandSourceId()) ? a.demandSourceId() : a.sourceKey();
+                    String bBinding = StringUtils.hasText(b.demandSourceId()) ? b.demandSourceId() : b.sourceKey();
+                    if (!Objects.equals(aBinding, bBinding)) {
+                        continue;
+                    }
                     type = "同需求任务重叠";
                     severity = "medium";
                     suggestion = "合并同需求的重复任务或错开执行时间";
@@ -524,6 +603,7 @@ public class JobAppService {
     }
 
     private record TimelineSlot(String jobId, String jobName, String demandId, String sourceId,
+                                String demandSourceId, String sourceKey,
                                 boolean enabled, long startMs, long endMs, Map<String, Object> vo) {
     }
 

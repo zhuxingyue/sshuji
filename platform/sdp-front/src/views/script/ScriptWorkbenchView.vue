@@ -128,9 +128,11 @@
             脚本契约：环境变量 <span class="mono">SDP_PARAMS</span>（JSON 参数）、
             <span class="mono">SDP_INPUT_FILE</span>（样例输入 JSON 文件路径）、
             <span class="mono">SDP_NETWORK_WHITELIST</span>、<span class="mono">SDP_TASK_ID</span>、
-            <span class="mono">SDP_DRY_RUN</span>；标准输出末行需为 JSON 数组或
+            <span class="mono">SDP_DRY_RUN</span>、<span class="mono">SDP_CREDENTIAL_FILE</span>
+            （绑定凭证的只读 JSON 文件，仅任务期内存在）；标准输出末行需为 JSON 数组或
             <span class="mono">{"rows":[...],"warnings":[...]}</span>，行内可用
-            <span class="mono">__sdp_result_table</span> 标记多结果表。
+            <span class="mono">__sdp_result_table</span> 标记多结果表。输出中的秘密值会被自动脱敏为
+            <span class="mono">******</span>。
           </div>
         </div>
 
@@ -205,6 +207,28 @@
                     <el-option v-for="h in form.network" :key="h" :label="h" :value="h" />
                   </el-select>
                   <div class="muted tip">留空表示禁止所有外网访问；内网地址（127.0.0.1 / 10.x / 192.168.x 等）始终禁止</div>
+                </el-form-item>
+                <el-form-item label="绑定凭证">
+                  <el-select
+                    v-model="form.credentialRef"
+                    clearable
+                    filterable
+                    :disabled="!canEdit"
+                    placeholder="不绑定（脚本不接触任何凭据）"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="c in credentialOptions"
+                      :key="c.credentialId"
+                      :label="credentialLabel(c)"
+                      :value="c.credentialId"
+                    />
+                  </el-select>
+                  <div class="muted tip">
+                    仅保存凭证 ID（不含明文）；试运行与正式执行时由平台签发任务级短期租约，脚本经
+                    <span class="mono">SDP_CREDENTIAL_FILE</span> 只读读取，日志与结果中的秘密值自动脱敏，任务结束即回收。
+                    默认参数中的 <span class="mono">credential_ref</span> 以此处选择为准。
+                  </div>
                 </el-form-item>
                 <el-form-item label="默认参数">
                   <el-input
@@ -282,6 +306,21 @@
                     class="mono"
                     placeholder='[{ "id": 1 }]（最多 200 行）'
                   />
+                </el-form-item>
+                <el-form-item label="注入凭证">
+                  <el-select v-model="dryCredentialChoice" filterable style="width: 100%">
+                    <el-option :label="`按脚本绑定（${boundCredentialLabel}）`" :value="DRY_CREDENTIAL_SCRIPT" />
+                    <el-option label="本次不注入" :value="DRY_CREDENTIAL_NONE" />
+                    <el-option
+                      v-for="c in credentialOptions"
+                      :key="c.credentialId"
+                      :label="credentialLabel(c)"
+                      :value="c.credentialId"
+                    />
+                  </el-select>
+                  <div class="muted tip">
+                    注入的凭据仅在本次任务期内有效（租约到期即终止执行）；凭证已停用/过期时试运行会被直接拒绝。
+                  </div>
                 </el-form-item>
                 <el-form-item label=" ">
                   <el-button
@@ -534,6 +573,7 @@ import {
   editorLanguageOf,
   runtimeOf,
   scriptApi,
+  type BindableCredential,
   type ScriptAiRewriteResult,
   type ScriptCheckView,
   type ScriptRunView,
@@ -552,6 +592,9 @@ const ai = useAiStore()
 
 const scriptId = computed(() => String(route.params.id || ''))
 const canManage = computed(() => user.hasPerm('script:manage'))
+/** 试运行凭据选择：按脚本绑定（默认）/ 本次不注入 / 临时指定具体凭证。 */
+const DRY_CREDENTIAL_SCRIPT = '__SCRIPT__'
+const DRY_CREDENTIAL_NONE = '__NONE__'
 
 const loading = ref(false)
 const error = ref('')
@@ -568,6 +611,7 @@ const form = reactive({
   deps: [] as string[],
   network: [] as string[],
   paramsText: '{}',
+  credentialRef: '',
   changeNote: ''
 })
 
@@ -581,6 +625,8 @@ const checkResult = ref<ScriptCheckView | null>(null)
 const dryResult = ref<ScriptRunView | null>(null)
 const dryParamsText = ref('{}')
 const dryInputRowsText = ref('[]')
+const dryCredentialChoice = ref<string>(DRY_CREDENTIAL_SCRIPT)
+const bindableCredentials = ref<BindableCredential[]>([])
 const runs = ref<ScriptRunView[]>([])
 const versions = ref<ScriptVersionView[]>([])
 const versionDialog = ref(false)
@@ -596,6 +642,37 @@ const canEdit = computed(() => canManage.value && status.value !== '待审批')
 const sandboxAvailable = computed(() => !!runtimeInfo.value?.available)
 const editorLanguage = computed(() => editorLanguageOf(form.language))
 const depWhitelist = computed(() => runtimeInfo.value?.dependencyWhitelist?.[runtimeOf(form.language)] || [])
+
+/** 可选凭证：可绑定列表 + 当前已绑定但已不在列表内（如已停用/过期）的凭证。 */
+const credentialOptions = computed<BindableCredential[]>(() => {
+  const list = [...bindableCredentials.value]
+  const bound = detail.value?.credentialRef
+  if (bound && !list.some((c) => c.credentialId === bound)) {
+    const summary = detail.value?.credentialSummary
+    list.unshift(summary || { credentialId: bound, credentialName: bound, authType: '' })
+  }
+  return list
+})
+
+const boundCredentialLabel = computed(() => {
+  const ref = detail.value?.credentialRef
+  if (!ref) return '当前未绑定'
+  const found = credentialOptions.value.find((c) => c.credentialId === ref)
+  return found ? credentialLabel(found) : ref
+})
+
+function credentialLabel(c: BindableCredential) {
+  const parts = [c.credentialName || c.credentialId]
+  if (c.authTypeLabel || c.authType) parts.push(c.authTypeLabel || c.authType)
+  if (c.maskedAccount) parts.push(c.maskedAccount)
+  return parts.join(' · ')
+}
+
+function dryCredentialRefPayload(): string | null | undefined {
+  if (dryCredentialChoice.value === DRY_CREDENTIAL_SCRIPT) return undefined
+  if (dryCredentialChoice.value === DRY_CREDENTIAL_NONE) return ''
+  return dryCredentialChoice.value
+}
 
 const subtitle = computed(() => {
   const d = detail.value
@@ -651,6 +728,7 @@ const dirty = computed(() => {
   if ((form.timeoutMs || 30000) !== (d.timeoutMs || 30000)) return true
   if (!sameList(form.deps, d.dependencyManifest || [])) return true
   if (!sameList(form.network, d.networkWhitelist || [])) return true
+  if ((form.credentialRef || '') !== (d.credentialRef || '')) return true
   return canonicalJson(form.paramsText) !== JSON.stringify(normalizeJson(d.params || {}))
 })
 
@@ -807,6 +885,7 @@ function applyDetail(data: ScriptView) {
   form.deps = [...(data.dependencyManifest || [])]
   form.network = [...(data.networkWhitelist || [])]
   form.paramsText = JSON.stringify(data.params || {}, null, 2)
+  form.credentialRef = data.credentialRef || ''
   runs.value = data.recentRuns || []
 }
 
@@ -816,11 +895,13 @@ async function load(silent = false) {
     error.value = ''
   }
   try {
-    const [d, rt] = await Promise.all([
+    const [d, rt, creds] = await Promise.all([
       scriptApi.detail(scriptId.value),
-      scriptApi.runtime().catch(() => null)
+      scriptApi.runtime().catch(() => null),
+      scriptApi.bindableCredentials().catch(() => [] as BindableCredential[])
     ])
     if (rt) runtimeInfo.value = rt
+    bindableCredentials.value = creds || []
     applyDetail(d)
     loadVersions()
   } catch (e: any) {
@@ -864,6 +945,8 @@ async function save(silent = false): Promise<boolean> {
     ElMessage.error(e?.message || '默认参数格式不正确')
     return false
   }
+  // 绑定凭证以选择器为准：剔除参数中手写的 credential_ref，由显式 credentialRef 统一落库
+  delete params.credential_ref
   if (status.value === '已生效' && !silent) {
     try {
       await ElMessageBox.confirm(
@@ -886,6 +969,7 @@ async function save(silent = false): Promise<boolean> {
       networkWhitelist: form.network,
       params,
       timeoutMs: form.timeoutMs,
+      credentialRef: form.credentialRef || '',
       changeNote: form.changeNote || undefined
     })
     checkResult.value = null
@@ -968,7 +1052,11 @@ async function runDryRun() {
   dryRunning.value = true
   sideTab.value = 'dryrun'
   try {
-    const res = await scriptApi.dryRun(scriptId.value, { params, inputRows })
+    const res = await scriptApi.dryRun(scriptId.value, {
+      params,
+      inputRows,
+      credentialRef: dryCredentialRefPayload()
+    })
     dryResult.value = res
     if (res.status === 'SUCCEEDED') {
       ElMessage.success(`试运行成功：${res.rowCount ?? 0} 行，耗时 ${res.durationMs ?? '-'} ms`)
@@ -1144,6 +1232,7 @@ watch(
       checkResult.value = null
       dryResult.value = null
       versionDetail.value = null
+      dryCredentialChoice.value = DRY_CREDENTIAL_SCRIPT
       discardAiRewrite()
       aiInstruction.value = ''
       detail.value = null

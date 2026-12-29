@@ -5,6 +5,13 @@ import { spawn } from 'node:child_process';
 import { config as defaultConfig } from './config.mjs';
 import { staticScan } from './policy.mjs';
 import { TaskStore } from './store.mjs';
+import {
+  buildRedactor,
+  credentialMeta,
+  shredCredentialFile,
+  validateCredentialInput,
+  writeCredentialFile
+} from './credential.mjs';
 
 const RUNNABLE = new Set(['python', 'node']);
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED']);
@@ -70,8 +77,17 @@ export function validateTaskInput(body, cfg = defaultConfig) {
   let timeoutMs = Number(input.timeoutMs || cfg.defaultTimeoutMs);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) timeoutMs = cfg.defaultTimeoutMs;
   timeoutMs = Math.max(500, Math.min(Math.round(timeoutMs), cfg.maxTimeoutMs));
+  // 任务级短期凭据（sandbox-credential-vault）：仅内存保留，绝不写入任务记录
+  let credential = null;
+  if (input.credential !== undefined && input.credential !== null) {
+    const checkedCredential = validateCredentialInput(input.credential, cfg);
+    if (!checkedCredential.ok) {
+      return { ok: false, code: checkedCredential.code, errors: checkedCredential.errors };
+    }
+    credential = checkedCredential.credential;
+  }
   if (errors.length > 0) {
-    return { ok: false, errors };
+    return { ok: false, code: 'BAD_REQUEST', errors };
   }
   return {
     ok: true,
@@ -84,7 +100,8 @@ export function validateTaskInput(body, cfg = defaultConfig) {
       inputRows: Array.isArray(input.inputRows) ? input.inputRows : [],
       dependencyManifest,
       networkWhitelist,
-      timeoutMs
+      timeoutMs,
+      credential
     }
   };
 }
@@ -174,6 +191,9 @@ export class SandboxRunner {
         task.errorCode = 'INTERRUPTED';
         task.error = '沙箱服务重启，任务中断';
         task.finishedAt = now();
+        if (task.credential && !task.credential.revokedAt) {
+          task.credential.revokedAt = task.finishedAt;
+        }
         this.store.save(task);
       }
     }
@@ -190,7 +210,13 @@ export class SandboxRunner {
   submit(body) {
     const checked = validateTaskInput(body, this.config);
     if (!checked.ok) {
-      return { ok: false, status: 400, code: 'BAD_REQUEST', message: checked.errors[0], errors: checked.errors };
+      return {
+        ok: false,
+        status: 400,
+        code: checked.code || 'BAD_REQUEST',
+        message: checked.errors[0],
+        errors: checked.errors
+      };
     }
     const spec = checked.spec;
     const scan = staticScan(
@@ -222,6 +248,8 @@ export class SandboxRunner {
       timeoutMs: spec.timeoutMs,
       inputRowCount: spec.inputRows.length,
       findings: scan.findings,
+      // 仅保存非敏感元数据（leaseId/credentialId/authType/scope/secretKeys/expiresAt/revokedAt）
+      credential: spec.credential ? credentialMeta(spec.credential) : null,
       errorCode: null,
       error: null,
       createdAt: now(),
@@ -319,6 +347,9 @@ export class SandboxRunner {
       task.errorCode = 'CANCELLED';
       task.error = '任务已取消';
       task.finishedAt = now();
+      if (task.credential && !task.credential.revokedAt) {
+        task.credential.revokedAt = task.finishedAt;
+      }
       this.store.save(task);
       return { ok: true, task };
     }
@@ -341,7 +372,7 @@ export class SandboxRunner {
     }
   }
 
-  buildEnv(task, spec, workDir, inputFile) {
+  buildEnv(task, spec, workDir, inputFile, credentialFile) {
     const env = {
       PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
       HOME: workDir,
@@ -353,6 +384,15 @@ export class SandboxRunner {
       SDP_INPUT_FILE: inputFile,
       SDP_NETWORK_WHITELIST: JSON.stringify(spec.networkWhitelist || [])
     };
+    if (spec.credential && credentialFile) {
+      // 仅注入元数据：秘密取值只存在于工作目录只读文件 credentials.json
+      env.SDP_CREDENTIAL_FILE = credentialFile;
+      env.SDP_CREDENTIAL_REF = spec.credential.credentialId;
+      env.SDP_CREDENTIAL_LEASE_ID = spec.credential.leaseId;
+      env.SDP_CREDENTIAL_AUTH_TYPE = spec.credential.authType;
+      env.SDP_CREDENTIAL_SECRET_KEYS = JSON.stringify(spec.credential.secretKeys || []);
+      env.SDP_CREDENTIAL_EXPIRES_AT = spec.credential.expiresAt;
+    }
     return env;
   }
 
@@ -375,9 +415,27 @@ export class SandboxRunner {
       'utf8'
     );
 
+    // 凭据租约可能在排队期间过期：开跑前再校验一次，过期则不执行
+    if (spec.credential && Date.parse(spec.credential.expiresAt) <= Date.now()) {
+      task.status = 'FAILED';
+      task.errorCode = 'CREDENTIAL_EXPIRED';
+      task.error = '凭据租约已过期，任务未执行';
+      task.finishedAt = now();
+      task.durationMs = 0;
+      if (task.credential) task.credential.revokedAt = task.finishedAt;
+      this.store.save(task);
+      this.store.removeTaskDir(task.taskId);
+      spec.credential = null;
+      this.schedule();
+      return;
+    }
+
+    const credentialFile = spec.credential ? writeCredentialFile(workDir, spec.credential) : null;
+    const redact = spec.credential ? buildRedactor(spec.credential) : null;
+
     let cmd;
     let args;
-    const env = this.buildEnv(task, spec, workDir, inputFile);
+    const env = this.buildEnv(task, spec, workDir, inputFile, credentialFile);
     if (spec.runtime === 'python') {
       fs.writeFileSync(path.join(workDir, 'script.py'), spec.script, 'utf8');
       cmd = cfg.pythonBin;
@@ -404,7 +462,7 @@ export class SandboxRunner {
     task.startedAt = now();
     this.store.save(task);
 
-    const entry = { child: null, cancelled: false, timedOut: false, timer: null };
+    const entry = { child: null, cancelled: false, timedOut: false, credentialExpired: false, timer: null, credentialTimer: null };
     this.active.set(task.taskId, entry);
 
     const startedAtMs = Date.now();
@@ -452,14 +510,31 @@ export class SandboxRunner {
       }
     }, spec.timeoutMs);
 
+    // 凭据租约到期即终止执行（凭据仅任务期内有效）
+    if (spec.credential) {
+      const remainMs = Math.max(0, Date.parse(spec.credential.expiresAt) - Date.now());
+      entry.credentialTimer = setTimeout(() => {
+        if (TERMINAL.has(task.status)) return;
+        entry.credentialExpired = true;
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }, remainMs);
+      if (typeof entry.credentialTimer.unref === 'function') entry.credentialTimer.unref();
+    }
+
     let settled = false;
     const onDone = (code, signal, spawnError) => {
       if (settled) return;
       settled = true;
       if (entry.timer) clearTimeout(entry.timer);
+      if (entry.credentialTimer) clearTimeout(entry.credentialTimer);
       const durationMs = Date.now() - startedAtMs;
+      const mask = (text) => (redact ? redact.text(text) : text);
       try {
-        task.logs = { stdout: tail(stdout, 8000), stderr: tail(stderr, 8000) };
+        task.logs = { stdout: mask(tail(stdout, 8000)), stderr: mask(tail(stderr, 8000)) };
         if (stdoutOverflow || stderrOverflow) {
           task.warnings = [...(task.warnings || []), '输出超过上限，已截断'];
         }
@@ -467,6 +542,10 @@ export class SandboxRunner {
           task.status = 'CANCELLED';
           task.errorCode = 'CANCELLED';
           task.error = '任务已取消';
+        } else if (entry.credentialExpired) {
+          task.status = 'FAILED';
+          task.errorCode = 'CREDENTIAL_EXPIRED';
+          task.error = '凭据租约到期，任务被终止';
         } else if (entry.timedOut) {
           task.status = 'TIMEOUT';
           task.errorCode = 'TIMEOUT';
@@ -479,19 +558,23 @@ export class SandboxRunner {
           task.status = 'FAILED';
           task.errorCode = 'POLICY_VIOLATION';
           const marker = stderr.split('\n').find((l) => l.includes('SDP_SANDBOX_VIOLATION')) || '';
-          task.error = marker.trim().slice(0, 500) || '触发运行期安全防护';
+          task.error = mask(marker.trim().slice(0, 500)) || '触发运行期安全防护';
         } else if (code !== 0) {
           task.status = 'FAILED';
           task.errorCode = 'SCRIPT_ERROR';
           task.error = (signal ? `脚本被信号 ${signal} 终止` : `脚本退出码 ${code}`) +
-            (stderr.trim() ? `：${tail(stderr.trim(), 500)}` : '');
+            (stderr.trim() ? `：${mask(tail(stderr.trim(), 500))}` : '');
         } else {
-          this.collectSuccess(task, spec, stdout);
+          this.collectSuccess(task, spec, stdout, redact);
         }
         task.finishedAt = now();
         task.durationMs = durationMs;
+        if (task.credential) task.credential.revokedAt = task.finishedAt;
         this.store.save(task);
       } finally {
+        // 即时回收：零覆盖后删除凭据文件，并释放内存中的明文
+        if (credentialFile) shredCredentialFile(credentialFile);
+        spec.credential = null;
         this.store.removeTaskDir(task.taskId);
         this.active.delete(task.taskId);
         this.schedule();
@@ -502,7 +585,7 @@ export class SandboxRunner {
     child.on('close', (code, signal) => onDone(code, signal, null));
   }
 
-  collectSuccess(task, spec, stdout) {
+  collectSuccess(task, spec, stdout, redact = null) {
     const parsed = parseResultOutput(stdout);
     if (parsed === null) {
       task.status = 'FAILED';
@@ -540,17 +623,21 @@ export class SandboxRunner {
       rows = rows.slice(0, this.config.maxRows);
       warnings.push(`结果行数超过上限 ${this.config.maxRows} 行，已截断`);
     }
-    const rowCount = rows.length;
-    task.schema = inferSchema(rows);
-    task.previewRows = rows.slice(0, this.config.previewRowLimit);
-    task.watermarkHint = watermarkHint === undefined ? null : watermarkHint;
-    task.warnings = [...(task.warnings || []), ...warnings];
+    // 全量脱敏：结果行（含嵌套字段与键名）、告警、水位线提示均不得携带凭据明文
+    const safeRows = redact ? rows.map((row) => redact.deep(row)) : rows;
+    const safeWarnings = redact ? warnings.map((w) => redact.text(w)) : warnings;
+    const safeWatermark = redact && typeof watermarkHint === 'string' ? redact.text(watermarkHint) : watermarkHint;
+    const rowCount = safeRows.length;
+    task.schema = inferSchema(safeRows);
+    task.previewRows = safeRows.slice(0, this.config.previewRowLimit);
+    task.watermarkHint = safeWatermark === undefined ? null : safeWatermark;
+    task.warnings = [...(task.warnings || []), ...safeWarnings];
     task.rowCount = rowCount;
 
     const needArtifact = spec.mode === 'execute' || rowCount > this.config.inlineRowLimit;
     if (needArtifact) {
       const file = this.store.artifactPath(task.taskId);
-      const jsonl = rows.map((r) => JSON.stringify(r)).join('\n') + (rowCount > 0 ? '\n' : '');
+      const jsonl = safeRows.map((r) => JSON.stringify(r)).join('\n') + (rowCount > 0 ? '\n' : '');
       fs.writeFileSync(file, jsonl, 'utf8');
       const bytes = Buffer.byteLength(jsonl, 'utf8');
       const ttlHours = this.config.artifactTtlHours;
@@ -564,7 +651,7 @@ export class SandboxRunner {
         expiresAt: new Date(Date.now() + ttlHours * 3600 * 1000).toISOString()
       };
     } else {
-      task.rows = rows;
+      task.rows = safeRows;
     }
     task.status = 'SUCCEEDED';
     task.errorCode = null;

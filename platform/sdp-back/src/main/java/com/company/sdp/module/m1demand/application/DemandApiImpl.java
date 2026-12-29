@@ -3,7 +3,9 @@ package com.company.sdp.module.m1demand.application;
 import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m1demand.domain.DemandStateMachine;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
+import com.company.sdp.module.m1demand.entity.DemandSource;
 import com.company.sdp.module.m1demand.mapper.DemandMapper;
+import com.company.sdp.module.m1demand.mapper.DemandSourceMapper;
 import com.company.sdp.module.m1demand.mapper.FieldMappingMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.sdp.common.BizException;
@@ -20,6 +22,7 @@ public class DemandApiImpl implements DemandApi {
 
     private final DemandMapper demandMapper;
     private final FieldMappingMapper mappingMapper;
+    private final DemandSourceMapper demandSourceMapper;
 
     @Override
     public Snapshot load(String demandId) {
@@ -65,7 +68,41 @@ public class DemandApiImpl implements DemandApi {
 
     @Override
     public boolean isSourceBound(String sourceId) {
+        if (sourceId == null || sourceId.isBlank()) {
+            return false;
+        }
+        if (demandSourceMapper.selectCount(new LambdaQueryWrapper<DemandSource>()
+                .eq(DemandSource::getSourceId, sourceId)) > 0) {
+            return true;
+        }
+        // 兼容回填前历史数据：collect_demand.source_id 仍视为已绑定
         return demandMapper.selectCount(new LambdaQueryWrapper<CollectDemand>()
                 .eq(CollectDemand::getSourceId, sourceId)) > 0;
+    }
+
+    @Override
+    public List<Binding> bindings(String demandId) {
+        return demandSourceMapper.selectList(new LambdaQueryWrapper<DemandSource>()
+                        .eq(DemandSource::getDemandId, demandId)
+                        .orderByAsc(DemandSource::getSortNo)
+                        .orderByAsc(DemandSource::getCreateTime)
+                        .orderByAsc(DemandSource::getDemandSourceId))
+                .stream()
+                .map(this::toBinding)
+                .toList();
+    }
+
+    @Override
+    public Binding binding(String demandSourceId) {
+        if (demandSourceId == null || demandSourceId.isBlank()) {
+            return null;
+        }
+        DemandSource ds = demandSourceMapper.selectById(demandSourceId);
+        return ds == null ? null : toBinding(ds);
+    }
+
+    private Binding toBinding(DemandSource ds) {
+        return new Binding(ds.getDemandSourceId(), ds.getDemandId(), ds.getSourceId(), ds.getSourceKey(),
+                ds.getSourceConfig(), ds.getSortNo(), ds.getStatus());
     }
 }

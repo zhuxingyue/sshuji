@@ -52,6 +52,16 @@ export interface ScriptRunView {
   findings?: ScriptFinding[]
 }
 
+export interface BindableCredential {
+  credentialId: string
+  credentialName: string
+  authType: string
+  authTypeLabel?: string
+  status?: string
+  maskedAccount?: string | null
+  expireTime?: string | null
+}
+
 export interface ScriptView {
   scriptId: string
   demandId?: string | null
@@ -71,6 +81,9 @@ export interface ScriptView {
   params?: Record<string, any> | null
   timeoutMs?: number
   status: string
+  /** sandbox-credential-vault：脚本绑定的凭证ID（仅保存 ID，明文永不落库） */
+  credentialRef?: string | null
+  credentialSummary?: BindableCredential | null
   lastCheckStatus?: string | null
   lastCheckTime?: string | null
   lastCheckSummary?: string | null
@@ -110,6 +123,16 @@ export interface ScriptRuntimeInfo {
   dependencyWhitelist: Record<string, string[]>
   languages: { language: string; runtime: string }[]
   limits: Record<string, number>
+  /** sandbox-credential-vault 运行时能力元信息（注入方式/掩码/TTL 上下限/可注入认证类型） */
+  credentialVault?: {
+    enabled: boolean
+    injection: string
+    mask: string
+    minTtlMs: number
+    maxTtlMs: number
+    allowedAuthTypes: string[]
+    activeLeases?: number
+  }
 }
 
 export interface ScriptPayload {
@@ -124,6 +147,10 @@ export interface ScriptPayload {
   timeoutMs?: number
   sourceType?: string
   changeNote?: string
+  /**
+   * 绑定凭证：undefined/null=保持现状，空串=解除绑定，非空=绑定到该凭证。
+   */
+  credentialRef?: string | null
 }
 
 export interface ScriptAiRewriteResult {
@@ -160,6 +187,10 @@ export const scriptApi = {
   runtime() {
     return http.get<ScriptRuntimeInfo>('/scripts/runtime')
   },
+  /** 可绑定凭证（启用、未过期且支持沙箱注入）；仅摘要不含明文。 */
+  bindableCredentials(limit = 100) {
+    return http.get<BindableCredential[]>('/scripts/credentials', { limit })
+  },
   detail(scriptId: string) {
     return http.get<ScriptView>(`/scripts/${scriptId}`)
   },
@@ -183,7 +214,10 @@ export const scriptApi = {
   check(scriptId: string, content?: string) {
     return http.post<ScriptCheckView>(`/scripts/${scriptId}/check`, content == null ? {} : { content })
   },
-  dryRun(scriptId: string, payload: { params?: Record<string, any>; inputRows?: Record<string, any>[] }) {
+  dryRun(
+    scriptId: string,
+    payload: { params?: Record<string, any>; inputRows?: Record<string, any>[]; credentialRef?: string | null }
+  ) {
     // 试运行同步等待沙箱任务结束（上限约 130s），放宽前端超时
     return http.post<ScriptRunView>(`/scripts/${scriptId}/dry-run`, payload, undefined, { timeout: 180000 })
   },

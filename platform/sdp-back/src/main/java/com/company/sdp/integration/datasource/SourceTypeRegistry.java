@@ -182,6 +182,10 @@ public class SourceTypeRegistry {
             if (key == null || key.startsWith("__")) {
                 continue;
             }
+            // variables：绑定层业务变量值（param-variables），结构由 ParamTemplateResolver 校验
+            if ("variables".equals(key)) {
+                continue;
+            }
             if (!allowed.contains(key)) {
                 unknown.add(key);
             }

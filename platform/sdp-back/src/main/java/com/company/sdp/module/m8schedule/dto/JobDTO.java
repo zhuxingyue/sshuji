@@ -11,6 +11,9 @@ public class JobDTO {
     @NotBlank(message = "需求不能为空")
     private String demandId;
 
+    /** 多源绑定：指定要采集的数据源绑定（单绑定可空，多绑定必填） */
+    private String demandSourceId;
+
     @NotBlank(message = "任务名称不能为空")
     private String jobName;
 

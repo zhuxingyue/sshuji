@@ -393,7 +393,9 @@ async function main() {
     assert.ok(out.traceId.startsWith('TA'));
     assert.ok(out.drafts.script.scriptId.startsWith('SC_GOLDEN_'));
     assert.equal(out.drafts.script.status, '草稿');
-    assert.ok(out.drafts.script.content.includes('credential_ref'));
+    // 凭据契约：模板仅经 SDP_CREDENTIAL_FILE 读取注入的只读文件，不硬编码任何秘密值
+    assert.ok(out.drafts.script.content.includes('SDP_CREDENTIAL_FILE'));
+    assert.ok(!/password\s*=\s*["'][^"']+["']/.test(out.drafts.script.content));
     assert.equal(out.drafts.mapping.persisted, true);
     assert.ok(out.drafts.mapping.draftId.startsWith('MD_GOLDEN_'));
     assert.equal(out.elements.schemaFields.length, 2);

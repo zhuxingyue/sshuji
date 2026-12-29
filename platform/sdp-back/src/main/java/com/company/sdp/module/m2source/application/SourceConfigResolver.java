@@ -10,7 +10,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -47,17 +49,19 @@ public class SourceConfigResolver {
             merge(merged, expanded);
         }
 
-        // 第三层：数据源默认采集参数
+        // 第三层：数据源默认采集参数（variables 仅作变量定义，不下发给适配器）
         if (StringUtils.hasText(entity.getDefaultConfig())) {
             Map<String, Object> defaults = codec.decrypt(entity.getDefaultConfig());
+            defaults.remove("variables");
             merge(merged, defaults);
         }
 
-        // 第四层：绑定参数覆盖（仅白名单键；连接/凭证键不可覆盖）
+        // 第四层：绑定参数覆盖（仅类型 bindingKeys 白名单 + variables；连接/凭证键不可覆盖）
         if (bindingConfig != null && !bindingConfig.isEmpty()) {
+            List<String> allowed = new ArrayList<>(typeRegistry.bindingKeys(entity.getSourceType()));
             Map<String, Object> filtered = new LinkedHashMap<>();
             bindingConfig.forEach((k, v) -> {
-                if (k != null && !k.startsWith("__")) {
+                if (k != null && !k.startsWith("__") && !"variables".equals(k) && allowed.contains(k)) {
                     filtered.put(k, v);
                 }
             });

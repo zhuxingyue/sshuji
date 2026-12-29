@@ -8,8 +8,8 @@
       <template #actions>
         <el-button v-if="canAudit" type="warning" @click="$router.push(`/demands/audit/${demandId}`)">审核</el-button>
         <el-button v-if="canEdit" type="primary" @click="$router.push(`/demands/${demandId}/change`)">编辑</el-button>
-        <el-button v-if="canCreateSource" type="primary" @click="sourceVisible = true">
-          关联数据源
+        <el-button v-if="canBindSource" type="primary" @click="openAddBinding">
+          {{ bindings.length ? '添加数据源' : '关联数据源' }}
         </el-button>
         <el-button v-if="detail?.demand?.sourceId && user.hasPerm('source:view')" @click="$router.push(`/sources/${detail.demand.sourceId}`)">数据源</el-button>
         <el-button v-if="canUseAgent" type="primary" plain @click="openAiAssistant">AI 助手</el-button>
@@ -30,7 +30,7 @@
         >
           建任务
         </el-button>
-        <el-button v-if="detail?.demand?.jobId && user.hasPerm('job:view')" @click="$router.push(`/jobs/${detail.demand.jobId}`)">任务</el-button>
+        <el-button v-if="(jobs.length || detail?.demand?.jobId) && user.hasPerm('job:view')" @click="$router.push(`/jobs?demandId=${demandId}`)">任务</el-button>
         <el-button v-if="canChange" @click="changeVisible = true">变更</el-button>
         <el-button v-if="canArchive" type="danger" plain @click="archive">归档</el-button>
         <el-button @click="$router.push(`/results?demandId=${demandId}`)">查看采集结果</el-button>
@@ -100,8 +100,53 @@
                   <section class="ov-card">
                     <header class="ov-card-head">
                       <span class="dot" />关联任务
+                      <span v-if="jobs.length" class="count">{{ jobs.length }} 个任务</span>
+                      <el-button
+                        v-if="jobs.length && user.hasPerm('job:view')"
+                        link
+                        type="primary"
+                        size="small"
+                        class="head-more"
+                        @click="$router.push(`/jobs?demandId=${demandId}`)"
+                      >
+                        全部任务
+                      </el-button>
                     </header>
-                    <template v-if="detail.demand.jobId">
+                    <template v-if="jobs.length">
+                      <div v-for="job in jobs" :key="job.jobId" class="ov-job">
+                        <div class="ov-job-head">
+                          <el-tag size="small" :type="!job.sourceKey || job.sourceKey === 'default' ? 'info' : 'primary'">
+                            {{ job.sourceKey || 'default' }}
+                          </el-tag>
+                          <button
+                            v-if="user.hasPerm('job:view')"
+                            class="link-btn ov-job-name"
+                            :title="`查看任务 ${job.jobId}`"
+                            @click="$router.push(`/jobs/${job.jobId}`)"
+                          >
+                            {{ job.jobName || job.jobId }}
+                          </button>
+                          <span v-else class="ov-job-name">{{ job.jobName || job.jobId }}</span>
+                          <SdStatusTag v-if="job.jobStatus" :status="job.jobStatus" type="job" />
+                          <SdStatusTag v-if="job.lastExecStatus" :status="job.lastExecStatus" type="exec" />
+                        </div>
+                        <div class="ov-job-meta">
+                          <el-link
+                            v-if="user.hasPerm('job:view')"
+                            type="primary"
+                            class="mono ov-job-id"
+                            @click="$router.push(`/jobs/${job.jobId}`)"
+                          >
+                            {{ job.jobId }}
+                          </el-link>
+                          <span v-else class="mono">{{ job.jobId }}</span>
+                          <span v-if="job.sourceId" class="mono muted" :title="job.sourceId">数据源 {{ job.sourceName || job.sourceId }}</span>
+                          <span v-if="job.cronExpr" class="mono muted">Cron {{ job.cronExpr }}</span>
+                          <span class="muted">最近执行 {{ job.lastExecTime ? fmtTime(job.lastExecTime) : '-' }}</span>
+                        </div>
+                      </div>
+                    </template>
+                    <template v-else-if="detail.demand.jobId">
                       <button v-if="user.hasPerm('job:view')" class="ov-action" @click="$router.push(`/jobs/${detail.demand.jobId}`)">
                         <el-icon><LinkIcon /></el-icon>
                         <span class="mono">{{ detail.demand.jobId }}</span>
@@ -119,8 +164,75 @@
                 <!-- 侧栏：数据源 / 结果表 / 附件 -->
                 <aside class="ov-side">
                   <section class="ov-card">
-                    <header class="ov-card-head"><span class="dot" />数据源</header>
-                    <template v-if="detail.demand.sourceId">
+                    <header class="ov-card-head">
+                      <span class="dot" />数据源
+                      <span v-if="bindings.length" class="count">{{ bindings.length }} 个绑定</span>
+                    </header>
+                    <template v-if="bindings.length">
+                      <div v-for="b in bindings" :key="b.demandSourceId" class="binding-item">
+                        <div class="binding-head">
+                          <el-tag size="small" :type="b.sourceKey === 'default' ? 'info' : 'primary'">{{ b.sourceKey }}</el-tag>
+                          <button
+                            v-if="user.hasPerm('source:view')"
+                            class="link-btn mono"
+                            :title="b.sourceName || b.sourceId"
+                            @click="$router.push(`/sources/${b.sourceId}`)"
+                          >
+                            {{ b.sourceId }}
+                          </button>
+                          <span v-else class="mono">{{ b.sourceId }}</span>
+                          <el-tag v-if="b.status === '停用'" size="small" type="danger">停用</el-tag>
+                          <span class="binding-type">{{ sourceTypeLabel(b.sourceType) }}</span>
+                        </div>
+                        <div class="ov-kv is-first">
+                          <span class="k">关联任务</span>
+                          <span class="v">
+                            <template v-if="b.jobIds && b.jobIds.length">
+                              <span v-for="jid in b.jobIds" :key="jid" class="binding-job">
+                                <el-link
+                                  v-if="user.hasPerm('job:view')"
+                                  type="primary"
+                                  class="mono job-link"
+                                  :title="jobById.get(jid)?.jobName || jid"
+                                  @click="$router.push(`/jobs/${jid}`)"
+                                >
+                                  {{ jid }}
+                                </el-link>
+                                <span v-else class="mono job-link">{{ jid }}</span>
+                                <SdStatusTag v-if="jobById.get(jid)?.jobStatus" :status="jobById.get(jid).jobStatus" type="job" />
+                              </span>
+                            </template>
+                            <span v-else class="muted">未建任务</span>
+                          </span>
+                        </div>
+                        <div v-if="bindingConfigSummary(b)" class="ov-kv">
+                          <span class="k">绑定参数</span>
+                          <span class="v mono small" :title="bindingConfigSummary(b)">{{ bindingConfigSummary(b) }}</span>
+                        </div>
+                        <div v-if="b.variableDefs && b.variableDefs.length" class="ov-kv">
+                          <span class="k">变量</span>
+                          <span class="v small">{{ b.variableDefs.map((v: any) => v.name).join('、') }}</span>
+                        </div>
+                        <div class="binding-actions">
+                          <el-button v-if="canBindSource" link type="primary" size="small" @click="openEditBinding(b)">
+                            编辑参数
+                          </el-button>
+                          <el-button v-if="canCreateBindingJob(b)" link type="primary" size="small" @click="gotoCreateJob(b)">
+                            建任务
+                          </el-button>
+                          <el-button
+                            v-if="canBindSource && !(b.jobCount > 0)"
+                            link
+                            type="danger"
+                            size="small"
+                            @click="removeBinding(b)"
+                          >
+                            解绑
+                          </el-button>
+                        </div>
+                      </div>
+                    </template>
+                    <template v-else-if="detail.demand.sourceId">
                       <button v-if="user.hasPerm('source:view')" class="ov-action" @click="$router.push(`/sources/${detail.demand.sourceId}`)">
                         <el-icon><LinkIcon /></el-icon>
                         <span class="mono">{{ detail.demand.sourceId }}</span>
@@ -485,7 +597,7 @@
     </el-dialog>
 
     <SdDemandChangeDialog v-model="changeVisible" :demand="detail?.demand" @saved="load" />
-    <SdDemandSourceDialog v-model="sourceVisible" :demand="detail?.demand" @saved="load" />
+    <SdDemandSourceDialog v-model="sourceVisible" :demand="detail?.demand" :binding="editingBinding" @saved="load" />
     <SdAgentAssistant
       v-model="agentVisible"
       :demand-id="demandId"
@@ -496,7 +608,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowRight,
@@ -521,6 +633,7 @@ import { useUserStore } from '@/stores/user'
 import { useAiStore } from '@/stores/ai'
 
 const route = useRoute()
+const router = useRouter()
 const user = useUserStore()
 const ai = useAiStore()
 const demandId = route.params.id as string
@@ -575,7 +688,15 @@ const fieldGroups = computed<any[]>(() => {
 const tab = ref('overview')
 const changeVisible = ref(false)
 const sourceVisible = ref(false)
+const editingBinding = ref<any>(null)
 const agentVisible = ref(false)
+const bindings = computed<any[]>(() => detail.value?.sourceBindings || [])
+const jobs = computed<any[]>(() => detail.value?.jobs || [])
+const jobById = computed(() => {
+  const map = new Map<string, any>()
+  for (const j of jobs.value) map.set(j.jobId, j)
+  return map
+})
 
 /** AI 助手入口：与 /api/v1/agent/** 权限一致（需求提交者/采集执行者/管理者） */
 const canUseAgent = computed(
@@ -774,7 +895,7 @@ async function submitAddFields() {
 const canAudit = computed(
   () => detail.value?.demand?.status === '待审核' && user.hasPerm(['demand:audit', 'approval:audit'])
 )
-const hasJob = computed(() => !!detail.value?.demand?.jobId)
+const hasJob = computed(() => jobs.value.length > 0 || !!detail.value?.demand?.jobId)
 const canEdit = computed(
   () =>
     detail.value &&
@@ -783,18 +904,54 @@ const canEdit = computed(
     user.hasPerm('demand:edit') &&
     user.canOperateOwner(detail.value.demand.ownerId)
 )
-const canCreateSource = computed(
+const canBindSource = computed(
   () =>
-    detail.value?.demand?.status === '开发中' &&
-    !detail.value?.demand?.sourceId &&
+    detail.value &&
+    ['开发中', '采集中', '已完成'].includes(detail.value.demand.status) &&
     user.hasPerm('source:manage')
 )
-const canCreateJob = computed(
-  () =>
-    detail.value?.demand?.status === '采集中' &&
-    !hasJob.value &&
+const canCreateJob = computed(() => {
+  if (!detail.value || detail.value.demand.status !== '采集中' || !user.hasPerm('job:config')) return false
+  const list = bindings.value
+  if (list.length) {
+    return list.some((b: any) => b.status !== '停用' && !(b.jobCount > 0))
+  }
+  return !hasJob.value && !!detail.value.demand.sourceId
+})
+function openAddBinding() {
+  editingBinding.value = null
+  sourceVisible.value = true
+}
+function openEditBinding(b: any) {
+  editingBinding.value = b
+  sourceVisible.value = true
+}
+function canCreateBindingJob(b: any) {
+  return (
+    ['采集中', '已完成'].includes(detail.value?.demand?.status) &&
+    detail.value?.mappingComplete !== false &&
+    b.status !== '停用' &&
+    !(b.jobCount > 0) &&
     user.hasPerm('job:config')
-)
+  )
+}
+function gotoCreateJob(b: any) {
+  router.push(`/jobs/create?demandId=${demandId}&demandSourceId=${b.demandSourceId}`)
+}
+async function removeBinding(b: any) {
+  await ElMessageBox.confirm(`确认解绑数据源「${b.sourceKey}（${b.sourceId}）」？`, '解绑确认', {
+    type: 'warning'
+  })
+  await http.delete(`/demands/${demandId}/source-bindings/${b.demandSourceId}`)
+  ElMessage.success('已解绑数据源')
+  await load()
+}
+function bindingConfigSummary(b: any) {
+  const cfg = b?.sourceConfig || {}
+  const keys = Object.keys(cfg).filter((k) => k !== 'variables' && !k.startsWith('__'))
+  if (!keys.length) return ''
+  return keys.map((k) => `${k}=${typeof cfg[k] === 'object' ? JSON.stringify(cfg[k]) : cfg[k]}`).join('；')
+}
 const canChange = computed(
   () =>
     detail.value &&
@@ -1199,6 +1356,132 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   color: var(--sdp-primary);
+}
+
+/* ---------- 多结果表 ---------- */
+.binding-item {
+  padding: 8px 0;
+  border-bottom: 1px dashed rgba(15, 23, 42, 0.08);
+}
+.binding-item:first-of-type {
+  padding-top: 2px;
+}
+.binding-item:last-of-type {
+  border-bottom: none;
+}
+.binding-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.binding-head .binding-type {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sdp-muted);
+  white-space: nowrap;
+}
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--sdp-primary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.binding-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+.job-link {
+  margin-left: 6px;
+  font-size: 12px;
+}
+.head-more {
+  flex: none;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
+  font-weight: 500;
+}
+.binding-job {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+.binding-job:first-child {
+  margin-left: 0;
+}
+.binding-job .job-link {
+  margin-left: 0;
+}
+/* ---------- 关联任务（多源多任务） ---------- */
+.ov-job {
+  padding: 10px 12px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.9), #fff);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ov-job + .ov-job {
+  margin-top: 8px;
+}
+.ov-job:hover {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 8px 18px -14px rgba(37, 99, 235, 0.6);
+}
+.ov-job-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ov-job-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sdp-text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.ov-job-name:hover {
+  color: var(--sdp-primary);
+}
+.ov-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+  padding-left: 2px;
+  font-size: 12px;
+  color: var(--sdp-muted);
+}
+.ov-job-id {
+  font-size: 12px;
+}
+.ov-job-meta .muted {
+  color: var(--sdp-muted);
+}
+.ov-kv .v.small {
+  font-size: 12px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
 }
 
 /* ---------- 多结果表 ---------- */

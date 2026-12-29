@@ -23,6 +23,15 @@
               <el-descriptions-item label="demand_id">
                 <el-link type="primary" class="mono" @click="$router.push(`/demands/${job.demandId}`)">{{ job.demandId }}</el-link>
               </el-descriptions-item>
+              <el-descriptions-item label="数据源绑定">
+                <template v-if="job.sourceKey || job.sourceId">
+                  <el-tag v-if="job.sourceKey" size="small" :type="job.sourceKey === 'default' ? 'info' : 'primary'">
+                    {{ job.sourceKey }}
+                  </el-tag>
+                  <span v-if="job.sourceId" class="mono" style="margin-left: 6px">{{ job.sourceId }}</span>
+                </template>
+                <span v-else class="muted">-</span>
+              </el-descriptions-item>
               <el-descriptions-item label="创建人">{{ job.ownerName || job.ownerId }}</el-descriptions-item>
               <el-descriptions-item label="Cron"><span class="mono">{{ job.cronExpr }}</span></el-descriptions-item>
               <el-descriptions-item label="Quartz 已注册">{{ detail.scheduled ? '是' : '否' }}</el-descriptions-item>
@@ -32,12 +41,26 @@
               <el-descriptions-item label="前置依赖">{{ job.dependsOn === '[]' ? '无' : job.dependsOn }}</el-descriptions-item>
               <el-descriptions-item label="最近状态"><SdStatusTag :status="job.lastExecStatus" type="exec" /></el-descriptions-item>
               <el-descriptions-item label="最近执行">{{ job.lastExecTime || '-' }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.binding" label="绑定策略">
+                <span class="muted">sourceKey={{ detail.binding.sourceKey }} · 有效表键前缀：{{ detail.binding.sourceKey === 'default' ? '无（默认表）' : detail.binding.sourceKey }}</span>
+              </el-descriptions-item>
             </el-descriptions>
           </el-card>
 
           <el-card shadow="never" header="执行历史" style="margin-top: 12px">
             <el-table :data="logs" size="small" empty-text="暂无执行记录">
               <el-table-column prop="log_id" label="log_id" width="80" />
+              <el-table-column label="来源" width="120">
+                <template #default="{ row }">
+                  <el-tag v-if="row.source_key" size="small" :type="row.source_key === 'default' ? 'info' : 'primary'">
+                    {{ row.source_key }}
+                  </el-tag>
+                  <span v-else class="muted">-</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="source_id" label="source_id" width="130">
+                <template #default="{ row }"><span class="mono">{{ row.source_id || '-' }}</span></template>
+              </el-table-column>
               <el-table-column prop="start_time" label="开始时间" width="170" />
               <el-table-column prop="duration" label="耗时(ms)" width="90" />
               <el-table-column prop="row_count" label="新增行" width="80" />
@@ -87,6 +110,14 @@
               <el-descriptions-item label="状态"><SdStatusTag :status="detail.runtime.latestLog.exec_status" type="exec" /></el-descriptions-item>
               <el-descriptions-item label="行数">{{ detail.runtime.latestLog.row_count }}</el-descriptions-item>
               <el-descriptions-item label="开始">{{ detail.runtime.latestLog.start_time }}</el-descriptions-item>
+              <el-descriptions-item v-if="detail.runtime.latestLog.source_key" label="来源">
+                <el-tag size="small" :type="detail.runtime.latestLog.source_key === 'default' ? 'info' : 'primary'">
+                  {{ detail.runtime.latestLog.source_key }}
+                </el-tag>
+                <span v-if="detail.runtime.latestLog.source_id" class="mono" style="margin-left: 6px">
+                  {{ detail.runtime.latestLog.source_id }}
+                </span>
+              </el-descriptions-item>
             </el-descriptions>
             <el-empty v-else description="暂无执行" :image-size="60" />
             <el-divider content-position="left">trace_id</el-divider>

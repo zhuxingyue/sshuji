@@ -42,13 +42,22 @@ public class ResultRepository {
 
     public long insertExecLog(String jobId, String demandId, String traceId, String batchNo,
                               LocalDateTime startTime, String execType, String triggerType) {
+        return insertExecLog(jobId, demandId, traceId, batchNo, startTime, execType, triggerType,
+                null, null, null);
+    }
+
+    /** 迭代五 M4.5：执行日志登记数据源来源标识（demand_source_id / source_key / source_id）。 */
+    public long insertExecLog(String jobId, String demandId, String traceId, String batchNo,
+                              LocalDateTime startTime, String execType, String triggerType,
+                              String demandSourceId, String sourceKey, String sourceId) {
         // 列类型为 DATETIME(3)，纳秒部分会被 MySQL 四舍五入，先截到毫秒保证回写比对一致
         LocalDateTime st = startTime.truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO job_exec_log(job_id,demand_id,trace_id,batch_no,start_time,exec_status,exec_type,trigger_type) "
-                            + "VALUES(?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+                    "INSERT INTO job_exec_log(job_id,demand_id,trace_id,batch_no,start_time,exec_status,exec_type,trigger_type,"
+                            + "demand_source_id,source_key,source_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, jobId);
             ps.setString(2, demandId);
             ps.setString(3, traceId);
@@ -57,6 +66,9 @@ public class ResultRepository {
             ps.setString(6, "运行中");
             ps.setString(7, execType);
             ps.setString(8, triggerType);
+            ps.setString(9, demandSourceId);
+            ps.setString(10, sourceKey);
+            ps.setString(11, sourceId);
             return ps;
         }, kh);
         Number key = kh.getKey();
@@ -65,12 +77,21 @@ public class ResultRepository {
 
     public long insertSkippedLog(String jobId, String demandId, String traceId, String batchNo,
                                  LocalDateTime startTime, String execType, String triggerType, String reason) {
+        return insertSkippedLog(jobId, demandId, traceId, batchNo, startTime, execType, triggerType, reason,
+                null, null, null);
+    }
+
+    /** 跳过日志同样登记数据源来源标识。 */
+    public long insertSkippedLog(String jobId, String demandId, String traceId, String batchNo,
+                                 LocalDateTime startTime, String execType, String triggerType, String reason,
+                                 String demandSourceId, String sourceKey, String sourceId) {
         LocalDateTime st = startTime.truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO job_exec_log(job_id,demand_id,trace_id,batch_no,start_time,end_time,duration,row_count,"
-                            + "exec_status,exec_type,trigger_type,error_msg) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            + "exec_status,exec_type,trigger_type,error_msg,demand_source_id,source_key,source_id) "
+                            + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, jobId);
             ps.setString(2, demandId);
@@ -84,6 +105,9 @@ public class ResultRepository {
             ps.setString(10, execType == null ? "manual" : execType);
             ps.setString(11, triggerType == null ? "MANUAL" : triggerType);
             ps.setString(12, truncate(reason, 4000));
+            ps.setString(13, demandSourceId);
+            ps.setString(14, sourceKey);
+            ps.setString(15, sourceId);
             return ps;
         }, kh);
         Number key = kh.getKey();
@@ -122,7 +146,8 @@ public class ResultRepository {
 
     public List<Map<String, Object>> pageLogs(String jobId, String demandId, long page, long pageSize) {
         StringBuilder sql = new StringBuilder("SELECT log_id, job_id, demand_id, trace_id, batch_no, start_time, end_time, "
-                + "duration, row_count, exec_status, exec_type, trigger_type, error_msg FROM job_exec_log WHERE 1=1");
+                + "duration, row_count, exec_status, exec_type, trigger_type, error_msg, "
+                + "demand_source_id, source_key, source_id FROM job_exec_log WHERE 1=1");
         MapSqlParameterSource params = new MapSqlParameterSource();
         if (StringUtils.hasText(jobId)) {
             sql.append(" AND job_id=:jobId");
@@ -155,7 +180,8 @@ public class ResultRepository {
 
     public Map<String, Object> latestLog(String jobId) {
         List<Map<String, Object>> list = jdbc.queryForList(
-                "SELECT log_id, job_id, demand_id, trace_id, batch_no, start_time, exec_status, row_count, error_msg, exec_type "
+                "SELECT log_id, job_id, demand_id, trace_id, batch_no, start_time, exec_status, row_count, error_msg, exec_type, "
+                        + "demand_source_id, source_key, source_id "
                         + "FROM job_exec_log WHERE job_id=? ORDER BY start_time DESC LIMIT 1", jobId);
         return list.isEmpty() ? null : list.get(0);
     }
@@ -406,7 +432,8 @@ public class ResultRepository {
                 + "trace_id AS traceId, batch_no AS batchNo, start_time AS startTime, end_time AS endTime, "
                 + "duration, row_count AS rowCount, exec_status AS execStatus, exec_type AS execType, "
                 + "trigger_type AS triggerType, error_msg AS errorMsg, fetch_ms AS fetchMs, transform_ms AS transformMs, "
-                + "write_ms AS writeMs, quality_ms AS qualityMs FROM job_exec_log" + where
+                + "write_ms AS writeMs, quality_ms AS qualityMs, demand_source_id AS demandSourceId, "
+                + "source_key AS sourceKey, source_id AS sourceId FROM job_exec_log" + where
                 + " ORDER BY start_time DESC, log_id DESC LIMIT ? OFFSET ?", qargs.toArray());
         return PageResult.of(list, total == null ? 0 : total, page, pageSize);
     }
@@ -416,7 +443,8 @@ public class ResultRepository {
                 + "trace_id AS traceId, batch_no AS batchNo, start_time AS startTime, end_time AS endTime, "
                 + "duration, row_count AS rowCount, exec_status AS execStatus, exec_type AS execType, "
                 + "trigger_type AS triggerType, error_msg AS errorMsg, fetch_ms AS fetchMs, transform_ms AS transformMs, "
-                + "write_ms AS writeMs, quality_ms AS qualityMs FROM job_exec_log "
+                + "write_ms AS writeMs, quality_ms AS qualityMs, demand_source_id AS demandSourceId, "
+                + "source_key AS sourceKey, source_id AS sourceId FROM job_exec_log "
                 + "WHERE trace_id=? ORDER BY start_time DESC LIMIT 1", traceId);
         return list.isEmpty() ? null : list.get(0);
     }

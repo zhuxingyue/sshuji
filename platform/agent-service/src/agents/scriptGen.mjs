@@ -6,8 +6,8 @@ const MAX_CONTENT_LENGTH = 30000;
 const SYSTEM_PROMPT = `你是数据采集平台的"脚本生成"专职 Agent。
 任务：依据要素清单为采集需求生成脚本草稿（仅草稿，不执行、不提交审批；后续由人工在脚本工作台静态检查、试运行并审批生效）。
 硬性约束：
-1. 凭据只能通过 params 中的 credential_ref 占位或环境变量注入，禁止在脚本中硬编码密码、Token、密钥或鉴权地址。
-2. 脚本运行在受限沙箱中：参数通过环境变量 SDP_PARAMS（JSON）读取，样例输入文件路径通过 SDP_INPUT_FILE，允许外网域名通过 SDP_NETWORK_WHITELIST，任务号 SDP_TASK_ID，试运行标记 SDP_DRY_RUN；禁止访问内网地址（127.0.0.1/10.x/192.168.x 等）与非白名单外网，禁止运行期安装依赖（仅可用 Python/Node 标准库与 dependencyManifest 白名单内依赖）。
+1. 凭据禁止硬编码：脚本绑定凭证时，平台在任务期内注入只读 JSON 文件，路径由环境变量 SDP_CREDENTIAL_FILE 给出（结构为 {"authType":...,"fields":{...}}，字段按认证类型声明，如 username/password/token/accessKey/secretKey/headers）；未绑定时该变量为空。禁止在脚本中硬编码密码、Token、密钥或鉴权地址，禁止打印、外传或把秘密值写入结果行（平台会自动脱敏，但脚本不得主动外泄）。
+2. 脚本运行在受限沙箱中：参数通过环境变量 SDP_PARAMS（JSON）读取，样例输入文件路径通过 SDP_INPUT_FILE，允许外网域名通过 SDP_NETWORK_WHITELIST，任务号 SDP_TASK_ID，试运行标记 SDP_DRY_RUN，绑定凭证文件路径 SDP_CREDENTIAL_FILE；禁止访问内网地址（127.0.0.1/10.x/192.168.x 等）与非白名单外网，禁止运行期安装依赖（仅可用 Python/Node 标准库与 dependencyManifest 白名单内依赖）。
 3. 禁止生成命令执行、删除文件、写系统路径、动态代码执行、绕过授权、反弹 Shell 等危险代码（静态安全扫描会直接阻断）。
 4. 输出契约：标准输出最后一行必须是 JSON 数组，或 {"rows":[...],"watermarkHint":...,"warnings":[...]}；多结果表时行内用 __sdp_result_table 标记目标表名。
 5. 只输出一个合法 JSON 对象，不要输出 Markdown 或解释文字。
@@ -15,7 +15,7 @@ const SYSTEM_PROMPT = `你是数据采集平台的"脚本生成"专职 Agent。
 
 /**
  * ScriptGenAgent：按 source_type 生成脚本草稿（仅草稿，不提交审批、不执行）。
- * 安全约束：凭据只以 credential_ref 占位，不硬编码 URL 鉴权/密码/非白名单地址。
+ * 安全约束：凭据仅经 SDP_CREDENTIAL_FILE（平台任务期内注入的只读文件）读取，不硬编码 URL 鉴权/密码/非白名单地址。
  * 模型失败时先切轻量模型，仍失败降级为确定性模板（三级降级）。
  */
 export async function runScriptGen({ elements, harness }) {
@@ -102,14 +102,17 @@ function buildTemplate(elements, fallbackTag = 'template-fallback') {
     `# 需求: ${demandName} (${elements.demandId})`,
     `# 数据源类型: ${elements.sourceType || 'UNKNOWN'}，目标结果表: ${elements.resultTableName || 'UNKNOWN'}`,
     `# 目标字段: ${fieldLines}`,
-    '# 凭据通过 params 占位或环境变量注入，禁止在脚本中硬编码密码、Token 或鉴权地址',
+    '# 凭据：平台在任务期内注入只读 JSON 文件（未绑定时为空），禁止硬编码任何秘密值',
     'import json',
     'import os',
     '',
     'params = json.loads(os.environ.get("SDP_PARAMS", "{}") or "{}")',
     'input_file = os.environ.get("SDP_INPUT_FILE", "")',
-    '# 凭据仅以 credential_ref 占位从 params 读取，禁止硬编码',
-    'credential_ref = params.get("credential_ref")',
+    'credential_file = os.environ.get("SDP_CREDENTIAL_FILE", "")',
+    'credential = {}',
+    'if credential_file and os.path.exists(credential_file):',
+    '    with open(credential_file, "r", encoding="utf-8") as fh:',
+    '        credential = json.load(fh).get("fields", {}) or {}',
     '',
     '# TODO: 按数据源类型实现采集逻辑，输出字段需与字段映射清单一致',
     '# 访问外网前确认域名在 SDP_NETWORK_WHITELIST 白名单内；禁止访问内网地址',

@@ -77,7 +77,7 @@
                       class="gantt-bar"
                       :class="{ 'bar-estimated': s.estimated, 'bar-disabled': s.jobStatus !== '启用' }"
                       :style="barStyle(s)"
-                      :title="`${s.jobName}（${s.jobId}）\n${s.start} ~ ${s.end}\n耗时 ${formatMs(s.durationMs)}${s.estimated ? '（估算）' : ''}\n需求：${s.demandName || s.demandId || '-'}\n数据源：${s.sourceId || '-'}`"
+                      :title="`${s.jobName}（${s.jobId}）\n${s.start} ~ ${s.end}\n耗时 ${formatMs(s.durationMs)}${s.estimated ? '（估算）' : ''}\n需求：${s.demandName || s.demandId || '-'}\n数据源：${s.sourceId || '-'}${s.sourceKey ? '（绑定 ' + s.sourceKey + '）' : ''}`"
                     />
                   </div>
                 </div>

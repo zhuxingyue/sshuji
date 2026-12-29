@@ -1,13 +1,13 @@
 # 数据采集平台 — 迭代五 数据源通用化与多源任务实施方案（Phase 2.6）
 
 > 定位：迭代五（数据源模型升级，对应未来蓝图 **M4.5**）的规划实施方案；细化《Phase2.5-迭代三Agent独立服务实施方案》§13.4「数据源模块配套改造与 AI 联动」。
-> 状态：**批次一已落地（Phase2.14）**，批次二（参数变量、需求多源绑定、多源任务）规划中尚未实施；本文只定义目标模型、迁移路径、接口/前端改动与验收口径。
+> 状态：**全部已落地（批次一 Phase2.14、批次二 Phase2.15）**；本文定义目标模型、迁移路径、接口/前端改动与验收口径，落地细节与验证结果见 Phase2.14 / Phase2.15。
 > 方案基线：数据源改造采用「凭证 / 连接 / 采集参数 / 参数变量」四层拆分；需求多源与任务执行采用 **A 方案**（需求 1:N 绑定数据源，**1 个任务 = 1 个数据源绑定 = 1 次执行**）。
 > 关联蓝图能力 key：`source-type-registry`、`credential-vault`、`source-config-layers`、`param-variables`、`demand-multi-source`、`job-multi-source`；衔接 `sandbox-credential-vault`、`ai-external-connectors`。
-> 关联迁移：批次一 `biz/V33__iteration5_credential_vault.sql` 已创建（`credential` 表 + `data_source.default_config`/`config_version`/`idx_credential_ref` + `credential:view`/`credential:manage`）；批次二 `demand_source` / `collect_job.demand_source_id` 等迁移在 V33 后按 Phase2.11 §6 顺延分配（原规划 `biz/V30` 已被迭代三对话治理占用）。
+> 关联迁移：批次一 `biz/V33__iteration5_credential_vault.sql` 已创建（`credential` 表 + `data_source.default_config`/`config_version`/`idx_credential_ref` + `credential:view`/`credential:manage`）；批次二 `biz/V34__iteration5_demand_multi_source.sql`（`demand_source` + `collect_job.demand_source_id`/`source_key` + 存量默认绑定回填）与 `result/V3__iteration5_exec_log_source.sql`（`job_exec_log` 源标识）已创建（原规划 `biz/V30` 已被迭代三对话治理占用；占位顺延见 Phase2.11 §6）。
 > 后续演进：迭代六~迭代十（蓝图 M6~M10）见《Phase2.7-未来演进规划-迭代六至迭代十.md》；本方案的类型注册表、凭证中心与每源一任务是 M6 消费/对账、M8 KMS 轮换与 M9 连接器插件/边缘探针的前置基座。迭代十一~迭代十三（容量与高性能，蓝图 M11~M13）见《Phase2.8-容量与高性能演进规划.md》，其中 M11 容量底座与 M12 湖仓/统一查询网关关联本方案的按源分表与水位。迭代三遗留项 L-04（FILE/API 样例 schema 稳定性与凭据安全表单）归入本迭代，见《Phase2.10-迭代三遗留AI规划项整理与后续迭代归集.md》。
 > 承诺层级与重基线（Phase2.11）：按《Phase2.11-迭代承诺与重基线方案.md》三层承诺制，本迭代 6 项能力（`source-type-registry` / `credential-vault` / `source-config-layers` / `param-variables` / `demand-multi-source` / `job-multi-source`）全部为已承诺 P0，无候选池项；L-04（FILE/API 样例 schema 稳定性与凭据安全表单）随本迭代 P0 一并交付，不额外占名额；凭证中心/四层拆分/多源任务为 M6 消费对账、M8 密钥轮换、M9 连接器插件与 M11 容量底座的先决基座，不得裁剪。
-> 落地进展：**批次一已落地（Phase2.14）**——`credential-vault` / `source-type-registry` / `source-config-layers`（`biz/V33`、`m2credential` + `/api/v1/credentials`、`/api/v1/source-types`、`/api/v1/sources/{id}/schema`、四层运行时合并与 `AuthInjector` 认证注入、前端凭证中心页 `/credentials` 与数据源表单凭证选择/默认采集参数），验证 49/49 端到端通过，详见《Phase2.14-迭代五M4.5批次一实施方案.md》；**批次二待办**——`param-variables`、`demand-multi-source`、`job-multi-source`（`demand_source` 1:N 绑定、参数变量模板解析、A 方案每源一任务与按源分表、连接级限流）。
+> 落地进展：**批次一已落地（Phase2.14）**——`credential-vault` / `source-type-registry` / `source-config-layers`（`biz/V33`、`m2credential` + `/api/v1/credentials`、`/api/v1/source-types`、`/api/v1/sources/{id}/schema`、四层运行时合并与 `AuthInjector` 认证注入、前端凭证中心页 `/credentials` 与数据源表单凭证选择/默认采集参数），验证 49/49 端到端通过，详见《Phase2.14-迭代五M4.5批次一实施方案.md》；**批次二已落地（Phase2.15）**——`param-variables` / `demand-multi-source` / `job-multi-source`（`biz/V34` `demand_source` 与 `collect_job` 绑定、`result/V3` 执行日志源标识、`ParamTemplateResolver` 模板解析与注入防护、`source-bindings` CRUD 与按绑定试运行、按绑定建任务与四层合并+变量解析、按源分表 `tableKey=sourceKey[__tableKey]`、`SourceRateLimiter` 同源限流、timeline/DAG/执行日志带源标识、AI 工具按绑定带参采样与试运行），验证 72/72 端到端通过与 20 项单测通过，详见《Phase2.15-迭代五M4.5批次二实施方案.md》。
 
 ---
 
@@ -240,7 +240,7 @@ connection（conn_config，无凭证）
 - `AgentToolService` 的 `get_source_schema / test_source / loadSourceSchema` 从「需求唯一源」改为按 `sourceKey` 或绑定列表查询；只返回凭证类型与脱敏摘要，绝不返回凭证字段；支持带绑定参数与变量试运行。
 - `AI_SCRIPT` 作为某个源绑定的适配器；沙箱结果包（Result Envelope）经 `IngestService` 入库时按 `demand_source` 对应结果表 `tableKey` 落表，`traceId + artifact.sha256` 幂等。
 
-## 7. 数据模型与迁移（批次一 `biz/V33` 已落地，批次二迁移待分配）
+## 7. 数据模型与迁移（批次一 `biz/V33`、批次二 `biz/V34` + `result/V3` 均已落地）
 
 | 变更 | 内容 |
 | --- | --- |
@@ -264,12 +264,12 @@ connection（conn_config，无凭证）
 | `SourceApiImpl` / `SourceApi` | 新增 `resolveRuntimeConfig(sourceId, bindingId?)`（四层合并 + 凭证展开 + 变量解析 + 白名单）；`loadConnConfig` 内部改为合并解析保持调用方兼容 |
 | `ParamTemplateResolver`（新增） | 系统变量注入、业务变量解析、SQL 参数化/标识符白名单、HTTP 编码、失败即报错 |
 | `AuthInjector`（新增） | 按 authType 将凭证展开为适配器/HTTP 请求需要的字段（Basic/Bearer/API_KEY/自定义头/Service Token） |
-| `DemandAppService` / `DemandController` | `bindSource`/`change` 接收 `{sourceId, sourceConfig}` 或绑定列表；新增 `PUT /demands/{id}/source-bindings/{bindingId}` 更新参数变量；按绑定校验映射完整与状态派生；拒绝连接/凭证键与必填变量缺失 |
-| `JobAppService` / `JobDTO` / `CollectJob` | 建任务/更新要求指定 `demandSourceId`（单源）；`assertJobCreatable` 按绑定校验；`timeline` 冲突检测按绑定源；`unlinkJob` 支持多任务 |
-| `CollectExecutor` / `JobRunService` | 执行上下文改读任务绑定 + 四层合并；多轮排空/水位/去重/质量/告警按源绑定执行；新增连接级分布式限流 |
-| `CollectExecutor.buildFetchConfig` | 改为调用 `SourceApi.resolveRuntimeConfig`；`SKIP_TRIGGER`/`applyWatermarks` 按绑定任务传递（单源任务天然隔离） |
-| 适配器 | `ApiSourceAdapter` / `DataServiceSourceAdapter` 经 `AuthInjector` 注入认证；`DbSourceAdapter` 字段归属调整保持 `username/password` 展开兼容；`FileSourceAdapter` rootPath 规范化与防路径穿越；`AiScriptSourceAdapter` 占位按 Phase2.5 §13.6 接沙箱 |
-| 迁移 | 批次一 `V33__iteration5_credential_vault.sql` 已落地（`credential` 表、`data_source.default_config`/`config_version`/`idx_credential_ref`、权限点 `credential:view`/`credential:manage`）；批次二 `demand_source` / `collect_job.demand_source_id` 等迁移按 Phase2.11 §6 在 V33 后顺延分配；旧 `conn_config` 抽取与 `demand_source` 回填由启动迁移辅助或管理脚本完成 |
+| `DemandAppService` / `DemandController` | `bindSource`/`change` 接收 `{sourceId, sourceConfig}` 或绑定列表；新增 `GET/POST /demands/{id}/source-bindings`、`PUT/DELETE /demands/{id}/source-bindings/{bindingId}` 更新参数变量；按绑定校验映射完整与状态派生；拒绝连接/凭证键与必填变量缺失（已落地 Phase2.15） |
+| `JobAppService` / `JobDTO` / `CollectJob` | 建任务/更新要求指定 `demandSourceId`（单源）；按绑定校验；`timeline` 冲突检测按绑定源；`unlinkJob` 支持多任务（已落地 Phase2.15） |
+| `CollectExecutor` / `JobRunService` | 执行上下文改读任务绑定 + 四层合并 + 变量解析；多轮排空/水位/去重/质量/告警按源绑定执行；执行日志带源标识；新增 `SourceRateLimiter` 同源限流（进程内，已落地 Phase2.15） |
+| `CollectExecutor.buildFetchConfig` | 改为按绑定调用 `SourceApi.resolveRuntimeConfig`/变量解析；`SKIP_TRIGGER`/`applyWatermarks` 按绑定任务传递（单源任务自然隔离）（已落地 Phase2.15） |
+| 适配器 | `ApiSourceAdapter` / `DataServiceSourceAdapter` 经 `AuthInjector` 注入认证；`DbSourceAdapter` 字段归属调整保持 `username/password` 展开兼容；`FileSourceAdapter` rootPath 规范化与防路径穿越；`AiScriptSourceAdapter` 占位按 Phase2.5 §13.6 接沙箱（前四项已落地 Phase2.14/2.15，AI_SCRIPT 沙箱执行见 Phase2.12） |
+| 迁移 | 批次一 `V33__iteration5_credential_vault.sql` 已落地（`credential` 表、`data_source.default_config`/`config_version`/`idx_credential_ref`、权限点 `credential:view`/`credential:manage`）；批次二 `V34__iteration5_demand_multi_source.sql`（`demand_source`、`collect_job.demand_source_id`/`source_key`、存量默认绑定与任务回填）与 `result/V3__iteration5_exec_log_source.sql`（`job_exec_log` 源标识）已落地（Phase2.15）；旧 `conn_config` 抽取由凭证中心绑定与双读兼容承接 |
 
 **前端**
 
@@ -283,9 +283,9 @@ connection（conn_config，无凭证）
 
 | 阶段 | 蓝图能力 key | 交付内容 | 验收要点 |
 | --- | --- | --- | --- |
-| P0 凭证与分层底座 | `source-type-registry`、`credential-vault`、`source-config-layers` | `credential` 表与模块、`credential_ref` 启用、四层合并解析、注册表 schema、旧数据迁移与双读兼容、凭证管理页、数据源表单凭证选择；修复 API 嵌套 `headers` 明文与数据服务无认证；承接迭代三遗留 L-04（FILE/API 样例 schema 稳定性与凭据安全表单） | 同一凭证可被多个数据源引用；删除被引用凭证被拦截；更新凭证后无需改数据源即可生效；旧数据无需停机迁移即可运行；`headers` 敏感键落库为 `ENC(...)`；明文凭据不出现在接口/日志/审计；FILE/API 样例 schema 稳定可推断，凭据仅由安全表单录入且不经对话/模型 |
-| P1 参数变量与多源绑定 | `param-variables`、`demand-multi-source` | 参数变量定义与模板解析（SQL 参数化/HTTP 编码）、数据源默认参数、需求绑定多源与参数/变量编辑、按绑定试运行、状态派生与变更语义 | 同一 DB/API/SERVICE/FILE 连接可在不同需求填不同 sql/path/url/endpoint/params 正常采集；绑定参数不能覆盖连接/凭证键；必填变量缺失被拦截；注入字符不生效 |
-| P2 多源任务执行与治理 | `job-multi-source` | `collect_job` 绑定 `demand_source`、执行上下文改读绑定、结果表按源 `table_key`、`timeline` 冲突按源、告警/Webhook/审计带源标识、同源并发分布式限流、AI 工具按绑定查询 | 同一需求绑定 2+ 数据源后各自任务独立成功/失败/重试/水位/告警；结果按源分表且映射不串；同需求不同源任务不被误报冲突；同源并发受限流约束；单源失败不影响其他源；存量单源需求行为不回退 |
+| P0 凭证与分层底座（已落地 Phase2.14） | `source-type-registry`、`credential-vault`、`source-config-layers` | `credential` 表与模块、`credential_ref` 启用、四层合并解析、注册表 schema、旧数据迁移与双读兼容、凭证管理页、数据源表单凭证选择；修复 API 嵌套 `headers` 明文与数据服务无认证；承接迭代三遗留 L-04（FILE/API 样例 schema 稳定性与凭据安全表单） | 同一凭证可被多个数据源引用；删除被引用凭证被拦截；更新凭证后无需改数据源即可生效；旧数据无需停机迁移即可运行；`headers` 敏感键落库为 `ENC(...)`；明文凭据不出现在接口/日志/审计；FILE/API 样例 schema 稳定可推断，凭据仅由安全表单录入且不经对话/模型 |
+| P1 参数变量与多源绑定（已落地 Phase2.15） | `param-variables`、`demand-multi-source` | 参数变量定义与模板解析（SQL 参数化/HTTP 编码）、数据源默认参数、需求绑定多源与参数/变量编辑、按绑定试运行、状态派生与变更语义 | 同一 DB/API/SERVICE/FILE 连接可在不同需求填不同 sql/path/url/endpoint/params 正常采集；绑定参数不能覆盖连接/凭证键；必填变量缺失被拦截；注入字符不生效 |
+| P2 多源任务执行与治理（已落地 Phase2.15） | `job-multi-source` | `collect_job` 绑定 `demand_source`、执行上下文改读绑定、结果表按源 `table_key`、`timeline` 冲突按源、告警/Webhook/审计带源标识、同源并发分布式限流、AI 工具按绑定查询 | 同一需求绑定 2+ 数据源后各自任务独立成功/失败/重试/水位/告警；结果按源分表且映射不串；同需求不同源任务不被误报冲突；同源并发受限流约束；单源失败不影响其他源；存量单源需求行为不回退 |
 
 **回归范围**：`CollectExecutorDrainTest`、`CollectExecutorWatermarkTest`、多结果表（`V11`）、`SERVICE` 采集目录与触发、`Robots` 校验、`AgentToolService` 的 source schema/test、`MaskingService` 机密字段链路、前端 `vue-tsc` 类型检查。
 

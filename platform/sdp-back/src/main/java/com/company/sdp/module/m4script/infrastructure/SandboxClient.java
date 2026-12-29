@@ -33,7 +33,8 @@ public class SandboxClient {
 
     public record TaskRequest(String runtime, String mode, String script, Map<String, Object> params,
                               List<Map<String, Object>> inputRows, List<String> dependencyManifest,
-                              List<String> networkWhitelist, Integer timeoutMs) {
+                              List<String> networkWhitelist, Integer timeoutMs,
+                              Map<String, Object> credential) {
     }
 
     public record SandboxFinding(String severity, String code, String message, Integer line, Integer col) {
@@ -114,6 +115,10 @@ public class SandboxClient {
         }
         if (req.timeoutMs() != null && req.timeoutMs() > 0) {
             payload.put("timeoutMs", req.timeoutMs());
+        }
+        if (req.credential() != null && !req.credential().isEmpty()) {
+            // 任务级短期凭据租约（sandbox-credential-vault）：仅经请求体传输，不记录日志
+            payload.put("credential", req.credential());
         }
         RawResp resp = raw("POST", "/api/v1/sandbox/tasks", payload, true);
         if (resp.status == 202) {

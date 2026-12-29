@@ -36,7 +36,8 @@ public class SandboxExecutionService {
     public record SubmitSpec(String runtime, String mode, String script, Map<String, Object> params,
                              List<Map<String, Object>> inputRows, List<String> dependencyManifest,
                              List<String> networkWhitelist, Integer timeoutMs, String bizType, String bizId,
-                             String scriptId, String traceId, int maxRows, long maxWaitMs) {
+                             String scriptId, String traceId, int maxRows, long maxWaitMs,
+                             Map<String, Object> credential) {
     }
 
     public record Outcome(String taskId, String status, String errorCode, String error,
@@ -106,7 +107,7 @@ public class SandboxExecutionService {
         long started = System.currentTimeMillis();
         Map<String, Object> submitted = client.submit(new SandboxClient.TaskRequest(
                 spec.runtime(), spec.mode(), spec.script(), spec.params(), spec.inputRows(),
-                spec.dependencyManifest(), spec.networkWhitelist(), spec.timeoutMs()));
+                spec.dependencyManifest(), spec.networkWhitelist(), spec.timeoutMs(), spec.credential()));
         taskId = submitted.get("taskId") == null ? null : String.valueOf(submitted.get("taskId"));
         if (!StringUtils.hasText(taskId)) {
             throw new BizException(com.company.sdp.common.ErrorCode.UNAVAILABLE, "沙箱服务未返回任务ID");

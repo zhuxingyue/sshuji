@@ -114,13 +114,16 @@ export const TOOLS = [
     }),
 
   fn('get_source_schema',
-    '读取数据源信息（连接配置凭据脱敏）并拉取样例字段：DB 限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样结果表（不触发采集，按 resultTable/resultTables 解析）；样例值强制脱敏。用于设计字段映射。',
+    '读取数据源信息（连接配置凭据脱敏）并拉取样例字段：DB 限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样结果表（不触发采集，按 resultTable/resultTables 解析）；样例值强制脱敏。支持直接传 sourceId，或按需求数据源绑定（bindingId 或 demandId+sourceKey）带绑定参数/变量解析后采样。用于设计字段映射。',
     {
       type: 'object',
       properties: {
-        sourceId: { type: 'string', description: '数据源ID（DS 开头）' },
+        sourceId: { type: 'string', description: '数据源ID（DS 开头）；传 bindingId 或 demandId+sourceKey 时可省' },
+        bindingId: { type: 'string', description: '需求数据源绑定ID（选填，按绑定参数与变量采样）' },
+        demandId: { type: 'string', description: '需求ID（选填，配合 sourceKey 定位绑定）' },
+        sourceKey: { type: 'string', description: '需求内数据源标识，如 default/s2（选填）' },
+        bindingParams: { type: 'object', description: '绑定参数覆盖（含 variables 变量值），选填', additionalProperties: true },
       },
-      required: ['sourceId'],
     }),
 
   fn('list_sources',
@@ -150,22 +153,31 @@ export const TOOLS = [
     }),
 
   fn('test_source',
-    '测试数据源连通性并记录探活结果（仅本人创建的数据源或管理员可测试）。',
+    '测试数据源连通性并记录探活结果（仅本人创建的数据源或管理员可测试）。可传 bindingParams/variables/sourceConfig 或 bindingId，按绑定参数+变量模板解析后带参试运行（校验参数白名单与必填变量）。',
     {
       type: 'object',
       properties: {
-        sourceId: { type: 'string', description: '数据源ID' },
+        sourceId: { type: 'string', description: '数据源ID；传 bindingId 或 demandId+sourceKey 时可省' },
+        bindingId: { type: 'string', description: '需求数据源绑定ID（选填）' },
+        demandId: { type: 'string', description: '需求ID（选填，配合 sourceKey 定位绑定）' },
+        sourceKey: { type: 'string', description: '需求内数据源标识（选填）' },
+        bindingParams: { type: 'object', description: '绑定采集参数/变量（选填）', additionalProperties: true },
+        sourceConfig: { type: 'object', description: '绑定采集参数覆盖（选填）', additionalProperties: true },
+        variables: { type: 'object', description: '业务变量值（变量名 -> 值，选填）', additionalProperties: true },
       },
-      required: ['sourceId'],
     }),
 
   fn('bind_demand_source',
-    '【高危·需用户确认】将「开发中」且未绑定数据源的需求关联到指定数据源，关联后需求状态进入「采集中」。',
+    '【高危·需用户确认】为需求新增数据源绑定（1:N 多源）：首个绑定不传 sourceKey 时默认为 default；可指定 sourceKey（字母开头≤12位）、sourceConfig 采集参数与 variables 变量值。多源后续可用 create_job 传 demandSourceId 分别为每个数据源创建任务。',
     {
       type: 'object',
       properties: {
         demandId: { type: 'string', description: '需求ID' },
         sourceId: { type: 'string', description: '数据源ID' },
+        sourceKey: { type: 'string', description: '数据源标识（选填，字母开头，仅字母/数字/下划线，≤12位；不传时首个为 default，后续自动 s2/s3）' },
+        sourceConfig: { type: 'object', description: '绑定层采集参数（按数据源类型白名单，如 sql/where/path/url/table 等，选填）', additionalProperties: true },
+        variables: { type: 'object', description: '业务变量值（变量名 -> 值，选填）', additionalProperties: true },
+        sortNo: { type: 'integer', description: '排序号（选填）' },
       },
       required: ['demandId', 'sourceId'],
     }),
@@ -200,11 +212,12 @@ export const TOOLS = [
     }),
 
   fn('create_job',
-    '【高危·需用户确认】为已关联数据源且技术映射完整的需求创建采集任务（创建后需求进入「已完成」）。Cron 为 Quartz 6/7 位表达式；新建任务默认停用，手动触发不受停用影响。',
+    '【高危·需用户确认】为已关联数据源且技术映射完整的需求创建采集任务（创建后需求进入「已完成」，多源时全部绑定均建任务才完成）。需求有多条启用数据源绑定时必须传 demandSourceId（每条绑定至多一个任务）。Cron 为 Quartz 6/7 位表达式；新建任务默认停用，手动触发不受停用影响。',
     {
       type: 'object',
       properties: {
         demandId: { type: 'string', description: '需求ID' },
+        demandSourceId: { type: 'string', description: '需求数据源绑定ID（多源必填，单源可空）' },
         jobName: { type: 'string', description: '任务名称' },
         cronExpr: { type: 'string', description: 'Quartz Cron 表达式，如 0 0/5 * * * ?' },
         dependsOn: { type: 'array', items: { type: 'string' }, description: '前置任务ID列表（选填）' },

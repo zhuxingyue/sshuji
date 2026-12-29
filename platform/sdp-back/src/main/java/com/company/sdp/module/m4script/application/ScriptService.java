@@ -5,6 +5,7 @@ import com.company.sdp.common.ErrorCode;
 import com.company.sdp.common.Ids;
 import com.company.sdp.module.agent.application.AgentProxyService;
 import com.company.sdp.module.audit.application.AuditService;
+import com.company.sdp.module.m2credential.application.SandboxCredentialVault;
 import com.company.sdp.module.m4script.domain.ScriptPolicy;
 import com.company.sdp.module.m4script.domain.ScriptStaticChecker;
 import com.company.sdp.module.m4script.dto.ScriptDtos;
@@ -50,6 +51,10 @@ public class ScriptService {
     private static final int MIN_TIMEOUT_MS = 1000;
     private static final int MAX_TIMEOUT_MS = 120000;
     private static final int DRY_RUN_LOAD_ROWS = 200;
+    /** 凭据绑定键：仅保存凭证ID（不含明文），变更计入 materialChange。 */
+    private static final String CREDENTIAL_REF_KEY = "credential_ref";
+    /** 凭据租约有效期 = 任务超时 + 余量（沙箱侧另有上限夹紧）。 */
+    private static final long CREDENTIAL_TTL_MARGIN_MS = 30000L;
 
     private static final String SELECT_SCRIPT = "SELECT s.script_id AS scriptId, s.demand_id AS demandId, "
             + "d.demand_name AS demandName, s.name, s.description, s.language, s.source_type AS sourceType, "
@@ -77,16 +82,18 @@ public class ScriptService {
     private final SandboxExecutionService sandbox;
     private final AuditService auditService;
     private final AgentProxyService agentProxyService;
+    private final SandboxCredentialVault credentialVault;
 
     public ScriptService(@Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc, ObjectMapper objectMapper,
                          ScriptStaticChecker checker, SandboxExecutionService sandbox, AuditService auditService,
-                         AgentProxyService agentProxyService) {
+                         AgentProxyService agentProxyService, SandboxCredentialVault credentialVault) {
         this.bizJdbc = bizJdbc;
         this.objectMapper = objectMapper;
         this.checker = checker;
         this.sandbox = sandbox;
         this.auditService = auditService;
         this.agentProxyService = agentProxyService;
+        this.credentialVault = credentialVault;
     }
 
     // ------------------------------------------------------------------ 查询
@@ -130,7 +137,13 @@ public class ScriptService {
         Map<String, Object> out = toView(row, true);
         out.put("recentRuns", runs(scriptId, 5));
         out.put("latestCheck", latestCheckReport(scriptId));
+        out.put("credentialSummary", credentialVault.trySummary(strOrNull(out.get("credentialRef"))));
         return out;
+    }
+
+    /** 脚本工作台「绑定凭证」选择器（仅摘要，不含明文；需 script:view）。 */
+    public List<Map<String, Object>> bindableCredentials(int limit) {
+        return credentialVault.bindableSummaries(limit);
     }
 
     public Map<String, Object> runtimeInfo() {
@@ -159,6 +172,7 @@ public class ScriptService {
         limits.put("maxTimeoutMs", MAX_TIMEOUT_MS);
         limits.put("inlineRowLimit", DRY_RUN_LOAD_ROWS);
         out.put("limits", limits);
+        out.put("credentialVault", credentialVault.meta());
         return out;
     }
 
@@ -237,7 +251,7 @@ public class ScriptService {
         String content = req.getContent() == null ? "" : req.getContent();
         List<String> deps = normalizeDependencies(req.getDependencyManifest());
         List<String> network = normalizeHosts(req.getNetworkWhitelist());
-        Map<String, Object> params = req.getParams();
+        Map<String, Object> params = applyCredentialRef(req.getParams(), req.getCredentialRef(), null);
         int timeoutMs = normalizeTimeout(req.getTimeoutMs());
         validateContent(content);
         String demandId = trimToNull(req.getDemandId());
@@ -304,8 +318,9 @@ public class ScriptService {
         List<String> network = req.getNetworkWhitelist() != null
                 ? normalizeHosts(req.getNetworkWhitelist())
                 : parseStrList(existing.get("networkWhitelist"));
-        Map<String, Object> params = req.getParams() != null
-                ? req.getParams() : parseJsonObject(existing.get("params"));
+        Map<String, Object> existingParams = parseJsonObject(existing.get("params"));
+        Map<String, Object> params = applyCredentialRef(req.getParams() != null
+                ? req.getParams() : existingParams, req.getCredentialRef(), existingParams);
         int timeoutMs = req.getTimeoutMs() != null
                 ? normalizeTimeout(req.getTimeoutMs())
                 : asInt(existing.get("timeoutMs"), DEFAULT_TIMEOUT_MS);
@@ -557,41 +572,108 @@ public class ScriptService {
         int timeoutMs = asInt(row.get("timeoutMs"), DEFAULT_TIMEOUT_MS);
         String operatorId = currentUserIdOrNull();
         String runId = Ids.id("ST");
-        bizJdbc.update("INSERT INTO script_test_run (run_id, script_id, content_hash, runtime, mode, params_json, "
-                        + "input_rows_json, input_row_count, status, operator_id, create_time, update_time) "
-                        + "VALUES (?, ?, ?, ?, 'dry_run', ?, ?, ?, 'QUEUED', ?, NOW(3), NOW(3))",
-                runId, scriptId, hash, runtime, toJson(params), truncate(toJson(inputRows), 200000),
-                inputRows.size(), operatorId);
-
-        SandboxExecutionService.SubmitSpec spec = new SandboxExecutionService.SubmitSpec(
-                runtime, "dry_run", content, params, inputRows, deps, network, timeoutMs,
-                "SCRIPT_TEST", runId, scriptId, Ids.traceId(), DRY_RUN_LOAD_ROWS, timeoutMs + 15000L);
-        SandboxExecutionService.Outcome outcome;
+        // 凭据短期注入：签发任务级租约（凭证不可用直接 400，不落试运行记录），任务结束 finally 回收
+        String credentialRef = resolveDryRunCredentialRef(req, params, parseJsonObject(row.get("params")));
+        SandboxCredentialVault.Lease lease = credentialRef == null ? null
+                : credentialVault.issue(credentialRef, "SCRIPT_TEST", runId, timeoutMs + CREDENTIAL_TTL_MARGIN_MS);
         try {
-            outcome = sandbox.submitAndWait(spec);
-        } catch (SandboxClient.SandboxRejectedException e) {
-            updateRunFailure(runId, null, "STATIC_REJECTED", truncate(e.getMessage(), 1024));
-            auditService.record("script", "dry_run", scriptId, "runId=" + runId + " status=STATIC_REJECTED");
-            Map<String, Object> out = runDetail(runId);
-            out.put("findings", findingsToMaps(e.getFindings().stream()
-                    .map(f -> new ScriptStaticChecker.Finding(f.severity(), f.code(), f.message(),
-                            f.line() == null ? 0 : f.line(), f.col() == null ? 0 : f.col()))
-                    .toList()));
-            return out;
-        } catch (BizException e) {
-            String errorCode = e.getCode() == ErrorCode.UNAVAILABLE.getCode()
-                    ? "SANDBOX_UNAVAILABLE" : "SUBMIT_FAILED";
-            updateRunFailure(runId, null, errorCode, truncate(e.getMessage(), 1024));
-            auditService.record("script", "dry_run", scriptId, "runId=" + runId + " status=FAILED error=" + e.getMessage());
-            return runDetail(runId);
-        }
+            bizJdbc.update("INSERT INTO script_test_run (run_id, script_id, content_hash, runtime, mode, params_json, "
+                            + "input_rows_json, input_row_count, status, operator_id, create_time, update_time) "
+                            + "VALUES (?, ?, ?, ?, 'dry_run', ?, ?, ?, 'QUEUED', ?, NOW(3), NOW(3))",
+                    runId, scriptId, hash, runtime, toJson(params), truncate(toJson(inputRows), 200000),
+                    inputRows.size(), operatorId);
 
-        updateRunOutcome(runId, outcome);
-        auditService.record("script", "dry_run", scriptId, "runId=" + runId + " taskId=" + outcome.taskId()
-                + " status=" + outcome.status() + " rows=" + outcome.rowCount());
-        Map<String, Object> out = runDetail(runId);
-        out.put("rows", outcome.rows());
-        return out;
+            SandboxExecutionService.SubmitSpec spec = new SandboxExecutionService.SubmitSpec(
+                    runtime, "dry_run", content, params, inputRows, deps, network, timeoutMs,
+                    "SCRIPT_TEST", runId, scriptId, Ids.traceId(), DRY_RUN_LOAD_ROWS, timeoutMs + 15000L,
+                    lease == null ? null : lease.payload());
+            SandboxExecutionService.Outcome outcome;
+            try {
+                outcome = sandbox.submitAndWait(spec);
+            } catch (SandboxClient.SandboxRejectedException e) {
+                updateRunFailure(runId, null, "STATIC_REJECTED", truncate(e.getMessage(), 1024));
+                auditService.record("script", "dry_run", scriptId, "runId=" + runId + " status=STATIC_REJECTED");
+                Map<String, Object> out = runDetail(runId);
+                out.put("findings", findingsToMaps(e.getFindings().stream()
+                        .map(f -> new ScriptStaticChecker.Finding(f.severity(), f.code(), f.message(),
+                                f.line() == null ? 0 : f.line(), f.col() == null ? 0 : f.col()))
+                        .toList()));
+                return out;
+            } catch (BizException e) {
+                String errorCode = e.getCode() == ErrorCode.UNAVAILABLE.getCode()
+                        ? "SANDBOX_UNAVAILABLE" : "SUBMIT_FAILED";
+                updateRunFailure(runId, null, errorCode, truncate(e.getMessage(), 1024));
+                auditService.record("script", "dry_run", scriptId, "runId=" + runId + " status=FAILED error=" + e.getMessage());
+                return runDetail(runId);
+            }
+
+            updateRunOutcome(runId, outcome);
+            auditService.record("script", "dry_run", scriptId, "runId=" + runId + " taskId=" + outcome.taskId()
+                    + " status=" + outcome.status() + " rows=" + outcome.rowCount()
+                    + (lease == null ? "" : " credential=" + lease.credentialId()));
+            Map<String, Object> out = runDetail(runId);
+            out.put("rows", outcome.rows());
+            return out;
+        } finally {
+            if (lease != null) {
+                credentialVault.revoke(lease.leaseId(), "dry_run_end");
+            }
+        }
+    }
+
+    /**
+     * 应用凭据绑定：
+     * - 显式 credentialRef：空串=解除、非空=绑定（保存前校验可绑定性）；
+     * - 未显式指定（null=保持）：params 自带 credential_ref 时按其校验；params 未携带时继承脚本原绑定，
+     *   避免「只改参数/内容」的保存把绑定静默丢掉。
+     * 仅保存凭证ID（不含明文）；绑定变更计入 materialChange（升版本 + 重新检查/审批）。
+     */
+    private Map<String, Object> applyCredentialRef(Map<String, Object> raw, String explicitRef,
+                                                   Map<String, Object> existingParams) {
+        Map<String, Object> params = raw == null ? new LinkedHashMap<>() : new LinkedHashMap<>(raw);
+        if (explicitRef != null) {
+            String ref = explicitRef.trim();
+            if (ref.isEmpty()) {
+                params.remove(CREDENTIAL_REF_KEY);
+            } else {
+                credentialVault.validateBindable(ref);
+                params.put(CREDENTIAL_REF_KEY, ref);
+            }
+        } else if (!params.containsKey(CREDENTIAL_REF_KEY)) {
+            String inherited = firstCredentialRef(existingParams);
+            if (inherited != null) {
+                params.put(CREDENTIAL_REF_KEY, inherited);
+            }
+        }
+        Object existing = params.get(CREDENTIAL_REF_KEY);
+        if (existing != null && StringUtils.hasText(String.valueOf(existing))) {
+            String ref = String.valueOf(existing).trim();
+            credentialVault.validateBindable(ref);
+            params.put(CREDENTIAL_REF_KEY, ref);
+        } else if (existing != null) {
+            params.remove(CREDENTIAL_REF_KEY);
+        }
+        return params;
+    }
+
+    /**
+     * 试运行凭据解析：显式 credentialRef 优先（空串=本次不注入）；
+     * 未显式指定时取运行参数中的 credential_ref，仍无则回落到脚本自身绑定
+     * （运行参数会整份替换脚本默认参数，不能因此丢失绑定）。
+     */
+    private String resolveDryRunCredentialRef(ScriptDtos.DryRunRequest req, Map<String, Object> params,
+                                              Map<String, Object> scriptParams) {
+        if (req != null && req.getCredentialRef() != null) {
+            String ref = req.getCredentialRef().trim();
+            return ref.isEmpty() ? null : ref;
+        }
+        String fromParams = firstCredentialRef(params);
+        return fromParams != null ? fromParams : firstCredentialRef(scriptParams);
+    }
+
+    private String firstCredentialRef(Map<String, Object> params) {
+        Object ref = params == null ? null : params.get(CREDENTIAL_REF_KEY);
+        return ref != null && StringUtils.hasText(String.valueOf(ref)) ? String.valueOf(ref).trim() : null;
     }
 
     public List<Map<String, Object>> runs(String scriptId, int limit) {
@@ -907,7 +989,9 @@ public class ScriptService {
         }
         out.put("dependencyManifest", parseStrList(out.get("dependencyManifest")));
         out.put("networkWhitelist", parseStrList(out.get("networkWhitelist")));
-        out.put("params", parseJsonObject(out.get("params")));
+        Map<String, Object> viewParams = parseJsonObject(out.get("params"));
+        out.put("params", viewParams);
+        out.put("credentialRef", viewParams == null ? null : strOrNull(viewParams.get(CREDENTIAL_REF_KEY)));
         out.put("runtime", ScriptPolicy.runtimeOfLanguage(str(out.get("language"))));
         Object checkHash = out.remove("lastCheckHash");
         Object approvedHash = out.remove("approvedHash");

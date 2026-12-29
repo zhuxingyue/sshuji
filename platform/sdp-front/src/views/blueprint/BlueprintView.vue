@@ -236,105 +236,21 @@
       <el-empty v-if="!moduleRows.length" description="当前筛选条件下没有匹配能力" />
     </div>
 
-    <!-- ===== 能力详情 ===== -->
-    <el-drawer v-model="drawerVisible" size="480px" :with-header="false" append-to-body class="cap-drawer">
-      <div v-if="selectedCap" class="detail">
-        <div class="detail-head">
-          <div class="detail-titles">
-            <div class="detail-name">
-              {{ selectedCap.name }}
-              <el-tag size="small" :type="tagTypeOf(selectedCap.status)" effect="light">
-                {{ statusText(selectedCap.status) }}
-              </el-tag>
-            </div>
-            <div class="detail-meta">
-              <span class="chip">{{ moduleOf(selectedCap.moduleKey).name }}</span>
-              <span class="chip">{{ stageOf(selectedCap.stageKey).name }}</span>
-              <span class="chip mono">{{ selectedCap.fr }}</span>
-              <span v-if="selectedCap.commitment" class="cm-chip" :class="selectedCap.commitment">
-                {{ cmText(selectedCap.commitment) }}
-              </span>
-            </div>
-          </div>
-          <el-icon class="close" @click="drawerVisible = false"><Close /></el-icon>
-        </div>
-
-        <div class="detail-progress">
-          <div class="mini-bar"><i :style="{ width: (mounted ? selectedCap.progress : 0) + '%' }" /></div>
-          <span class="pct">{{ selectedCap.status === 'planned' ? '待排期' : selectedCap.progress + '%' }}</span>
-        </div>
-
-        <div class="detail-section">
-          <div class="sec-title">能力说明</div>
-          <p class="sec-text">{{ selectedCap.desc }}</p>
-        </div>
-
-        <div v-if="selectedCap.commitment" class="detail-section">
-          <div class="sec-title">承诺层级</div>
-          <div class="crit-box">{{ COMMITMENT_META[selectedCap.commitment].hint }}</div>
-          <div v-if="selectedCap.trigger" class="trigger-box">
-            <span class="trigger-label">触发条件</span>{{ selectedCap.trigger }}
-          </div>
-        </div>
-
-        <div class="detail-section">
-          <div class="sec-title">能力点</div>
-          <ul class="points">
-            <li v-for="p in selectedCap.points" :key="p">
-              <el-icon class="pt" :class="{ planned: selectedCap.status === 'planned' }">
-                <CircleCheckFilled v-if="selectedCap.status === 'done'" />
-                <Clock v-else-if="selectedCap.status === 'planned'" />
-                <MoreFilled v-else />
-              </el-icon>
-              <span>{{ p }}</span>
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="selectedCap.deps?.length" class="detail-section">
-          <div class="sec-title">前置依赖</div>
-          <div class="dep-list">
-            <span
-              v-for="d in selectedCap.deps"
-              :key="d"
-              class="dep-chip"
-              :class="`st-${capByKey(d)?.status}`"
-              @click="openCap(d)"
-            >
-              {{ capByKey(d)?.name || d }}
-            </span>
-          </div>
-        </div>
-
-        <div v-if="selectedCap.api" class="detail-section">
-          <div class="sec-title">接口入口</div>
-          <div class="api mono">{{ selectedCap.api }}</div>
-        </div>
-
-        <div v-if="selectedCap.acceptance" class="detail-section">
-          <div class="sec-title">验收判据</div>
-          <div class="crit-box">{{ selectedCap.acceptance }}</div>
-        </div>
-
-        <div class="detail-foot">
-          <el-button v-if="selectedCap.route" type="primary" :icon="Promotion" @click="gotoRoute(selectedCap.route)">
-            进入已落地功能
-          </el-button>
-          <span v-else-if="selectedCap.status === 'done'" class="muted">
-            该能力由平台底座提供，已通过接口与运行监控验证，无独立业务页面
-          </span>
-          <span v-else class="muted">该能力尚未开放入口，按里程碑推进后开放</span>
-        </div>
-      </div>
-    </el-drawer>
+    <!-- ===== 能力详情（Phase2.11 §7.2 拆分为独立组件） ===== -->
+    <BlueprintCapabilityDrawer
+      v-model:visible="drawerVisible"
+      :capability-key="selectedKey"
+      :animated="mounted"
+      @select="openCap"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Promotion, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
+import BlueprintCapabilityDrawer from './BlueprintCapabilityDrawer.vue'
 import { http } from '@/utils/request'
 import { useUserStore } from '@/stores/user'
 import {
@@ -349,7 +265,6 @@ import {
   type StageStatus
 } from './blueprintData'
 
-const router = useRouter()
 const user = useUserStore()
 
 const allCaps = CAPABILITIES
@@ -456,21 +371,12 @@ const relatedKeys = computed(() => {
   return set
 })
 
-/** ===== 详情抽屉 ===== */
+/** ===== 详情抽屉（组件化后仅保留选中态与打开动作） ===== */
 const drawerVisible = ref(false)
 const selectedKey = ref('')
-const selectedCap = computed<Capability | undefined>(() => capIndex.get(selectedKey.value))
 function openCap(key: string) {
   selectedKey.value = key
   drawerVisible.value = true
-}
-const capByKey = (key: string) => capIndex.get(key)
-const moduleOf = (key: string) => MODULES.find((m) => m.key === key) || MODULES[0]
-const stageOf = (key: string) => STAGES.find((s) => s.key === key) || STAGES[0]
-function gotoRoute(route?: string) {
-  if (!route) return
-  drawerVisible.value = false
-  router.push(route)
 }
 
 /** ===== 状态映射 ===== */
@@ -735,20 +641,6 @@ onUnmounted(stopPlay)
 }
 .cap-foot .pct.cm-frozen {
   color: #b45309;
-}
-.trigger-box {
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 1.7;
-  padding: 10px 12px;
-  border-radius: var(--sdp-radius-sm);
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px dashed rgba(245, 158, 11, 0.35);
-}
-.trigger-label {
-  font-weight: 600;
-  margin-right: 6px;
 }
 @keyframes pulse {
   0%,
@@ -1277,155 +1169,4 @@ onUnmounted(stopPlay)
   font-weight: 400;
 }
 
-/* ===== 详情抽屉 ===== */
-.detail {
-  flex: 1;
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 4px 2px 8px;
-}
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--sdp-border);
-}
-.detail-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 17px;
-  font-weight: 600;
-}
-.detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-.close {
-  cursor: pointer;
-  font-size: 16px;
-  color: var(--sdp-muted);
-  padding: 6px;
-  border-radius: 8px;
-}
-.close:hover {
-  background: var(--sdp-primary-soft);
-  color: var(--sdp-primary);
-}
-.detail-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.detail-progress .pct {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--sdp-primary);
-  min-width: 40px;
-  text-align: right;
-}
-.sec-title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--sdp-muted);
-  margin-bottom: 8px;
-}
-.sec-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--sdp-text-sub);
-}
-.points {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.points li {
-  display: flex;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--sdp-text-sub);
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(248, 250, 252, 0.85);
-  border: 1px solid var(--sdp-border);
-}
-.pt {
-  margin-top: 2px;
-  color: #10b981;
-  font-size: 14px;
-  flex: 0 0 14px;
-}
-.pt.planned {
-  color: #94a3b8;
-}
-.dep-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.dep-chip {
-  font-size: 12px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  cursor: pointer;
-  border: 1px solid var(--sdp-border-strong);
-  background: #fff;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-.dep-chip:hover {
-  border-color: rgba(37, 99, 235, 0.42);
-  box-shadow: var(--sdp-shadow-glow);
-}
-.dep-chip.st-done {
-  color: #047857;
-  border-color: rgba(16, 185, 129, 0.35);
-}
-.dep-chip.st-doing {
-  color: #1d4ed8;
-  border-color: rgba(37, 99, 235, 0.35);
-}
-.dep-chip.st-planned {
-  color: var(--sdp-muted);
-  border-style: dashed;
-}
-.api {
-  font-size: 12px;
-  padding: 10px 12px;
-  border-radius: var(--sdp-radius-sm);
-  background: linear-gradient(160deg, #0b1220, #111c33);
-  color: #cbd5e1;
-  border: 1px solid rgba(96, 165, 250, 0.18);
-  word-break: break-all;
-}
-.crit-box {
-  font-size: 12px;
-  line-height: 1.7;
-  padding: 10px 12px;
-  border-radius: var(--sdp-radius-sm);
-  color: #1d4ed8;
-  background: rgba(37, 99, 235, 0.07);
-  border: 1px dashed rgba(37, 99, 235, 0.25);
-}
-.detail-foot {
-  margin-top: auto;
-  padding-top: 14px;
-  border-top: 1px solid var(--sdp-border);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
 </style>

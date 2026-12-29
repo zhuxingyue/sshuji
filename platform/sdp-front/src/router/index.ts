@@ -84,12 +84,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '数据源详情', perm: 'source:view' }
       },
       {
-        path: 'credentials',
-        name: 'credential-list',
-        component: () => import('@/views/credential/CredentialListView.vue'),
-        meta: { title: '凭证中心', perm: 'credential:view', menu: true, group: '业务主线', icon: 'Key' }
-      },
-      {
         path: 'jobs',
         name: 'job-list',
         component: () => import('@/views/job/JobListView.vue'),
@@ -138,18 +132,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '采集结果详情', perm: 'result:view' }
       },
       {
-        path: 'scripts',
-        name: 'script-list',
-        component: () => import('@/views/script/ScriptListView.vue'),
-        meta: { title: '脚本工作台', perm: 'script:view', menu: true, group: '业务主线', icon: 'Cpu' }
-      },
-      {
-        path: 'scripts/:id',
-        name: 'script-workbench',
-        component: () => import('@/views/script/ScriptWorkbenchView.vue'),
-        meta: { title: '脚本工作台', perm: 'script:view' }
-      },
-      {
         path: 'approvals',
         name: 'approval',
         component: () => import('@/views/approval/ApprovalView.vue'),
@@ -196,6 +178,24 @@ export const routes: RouteRecordRaw[] = [
         name: 'compliance-audit',
         component: () => import('@/views/compliance/AuditLogView.vue'),
         meta: { title: '审计日志', perm: 'audit:view', menu: true, group: '治理与合规', icon: 'Tickets' }
+      },
+      {
+        path: 'credentials',
+        name: 'credential-list',
+        component: () => import('@/views/credential/CredentialListView.vue'),
+        meta: { title: '凭证中心', perm: 'credential:view', menu: true, group: '工具与资源', icon: 'Key' }
+      },
+      {
+        path: 'scripts',
+        name: 'script-list',
+        component: () => import('@/views/script/ScriptListView.vue'),
+        meta: { title: '脚本工作台', perm: 'script:view', menu: true, group: '工具与资源', icon: 'Cpu' }
+      },
+      {
+        path: 'scripts/:id',
+        name: 'script-workbench',
+        component: () => import('@/views/script/ScriptWorkbenchView.vue'),
+        meta: { title: '脚本工作台', perm: 'script:view' }
       },
       {
         path: 'system/users',

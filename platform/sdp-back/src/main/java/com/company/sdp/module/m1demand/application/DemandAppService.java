@@ -13,13 +13,16 @@ import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m1demand.domain.DemandStateMachine;
 import com.company.sdp.module.m1demand.dto.DemandChangeDTO;
 import com.company.sdp.module.m1demand.dto.DemandDTO;
+import com.company.sdp.module.m1demand.dto.DemandSourceDTO;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
 import com.company.sdp.module.m1demand.entity.DemandFieldAdd;
 import com.company.sdp.module.m1demand.entity.DemandHistory;
+import com.company.sdp.module.m1demand.entity.DemandSource;
 import com.company.sdp.module.m1demand.entity.FieldMapping;
 import com.company.sdp.module.m1demand.mapper.DemandFieldAddMapper;
 import com.company.sdp.module.m1demand.mapper.DemandHistoryMapper;
 import com.company.sdp.module.m1demand.mapper.DemandMapper;
+import com.company.sdp.module.m1demand.mapper.DemandSourceMapper;
 import com.company.sdp.module.m1demand.mapper.FieldMappingMapper;
 import com.company.sdp.module.m2source.api.SourceApi;
 import com.company.sdp.module.m3auth.application.AuthAppService;
@@ -64,6 +67,7 @@ public class DemandAppService {
 
     private final DemandMapper demandMapper;
     private final FieldMappingMapper mappingMapper;
+    private final DemandSourceMapper demandSourceMapper;
     private final DemandFieldAddMapper fieldAddMapper;
     private final DemandHistoryMapper historyMapper;
     private final SourceApi sourceApi;
@@ -150,14 +154,28 @@ public class DemandAppService {
                 .last("limit 200"));
     }
 
-    /** 建任务候选：仅「采集中」（已关联数据源、未关联任务）的需求。 */
+    /** 建任务候选：已审核通过且仍有未建任务的启用数据源绑定（含多源剩余绑定）。 */
     public List<CollectDemand> jobCandidates() {
         List<CollectDemand> list = demandMapper.selectList(new LambdaQueryWrapper<CollectDemand>()
-                .eq(CollectDemand::getStatus, DemandStateMachine.COLLECTING)
+                .in(CollectDemand::getStatus, List.of(DemandStateMachine.COLLECTING, DemandStateMachine.DONE))
                 .orderByDesc(CollectDemand::getCreateTime)
                 .last("limit 200"));
-        fillMappingStatus(list);
-        return list;
+        List<CollectDemand> candidates = new ArrayList<>();
+        for (CollectDemand d : list) {
+            List<DemandSource> bindings = bindings(d.getDemandId());
+            boolean hasOpen;
+            if (bindings.isEmpty()) {
+                hasOpen = StringUtils.hasText(d.getSourceId()) && !hasJob(d);
+            } else {
+                hasOpen = bindings.stream().anyMatch(b -> "启用".equals(b.getStatus())
+                        && bindingJobCount(b.getDemandSourceId()) == 0);
+            }
+            if (hasOpen) {
+                candidates.add(d);
+            }
+        }
+        fillMappingStatus(candidates);
+        return candidates;
     }
 
     public CollectDemand require(String id) {
@@ -214,6 +232,10 @@ public class DemandAppService {
         DemandFieldAdd pendingAdd = pendingFieldAdd(id);
         vo.put("pendingFieldAdd", pendingAdd == null ? null : fieldAddVo(pendingAdd));
         vo.put("fieldAdditions", listFieldAdds(id));
+        List<Map<String, Object>> sourceBindings = sourceBindings(id);
+        vo.put("sourceBindings", sourceBindings);
+        vo.put("bindingCount", sourceBindings.size());
+        vo.put("jobs", demandJobs(id));
         return vo;
     }
 
@@ -373,9 +395,227 @@ public class DemandAppService {
         String fromStatus = demand.getStatus();
         demand.setStatus(DemandStateMachine.progressStatus(true, hasJob(demand)));
         demandMapper.updateById(demand);
+        // 兼容旧单源入口：同步创建 source_key=default 默认绑定，使多源绑定层与存量一致
+        List<DemandSource> existing = bindings(id);
+        if (existing.isEmpty()) {
+            Map<String, Object> config = parseConfigMap(demand.getSourceConfig());
+            config.keySet().removeIf(k -> k == null || k.startsWith("__"));
+            LocalDateTime now = LocalDateTime.now();
+            DemandSource ds = new DemandSource();
+            ds.setDemandSourceId(Ids.id("DS"));
+            ds.setTenantId("default");
+            ds.setDemandId(id);
+            ds.setSourceId(normalized);
+            ds.setSourceKey("default");
+            ds.setSourceConfig(writeJson(config));
+            ds.setSortNo(1);
+            ds.setStatus("启用");
+            ds.setCreateTime(now);
+            ds.setUpdateTime(now);
+            demandSourceMapper.insert(ds);
+        }
         saveHistory(demand, "关联数据源", fromStatus, "关联数据源：" + normalized);
         auditService.record("demand", "bind_source", id, "关联数据源：" + normalized);
         return demand;
+    }
+
+    /**
+     * 新增数据源绑定（多源）：允许已审核通过的需求新增 1..N 个数据源，校验启用/白名单/必填变量，
+     * 首个绑定默认使用 source_key=default，后续未指定时自动生成 s2/s3...
+     */
+    @Transactional
+    public Map<String, Object> addBinding(String id, DemandSourceDTO dto) {
+        CollectDemand demand = require(id);
+        if (!List.of(DemandStateMachine.DEVELOPING, DemandStateMachine.COLLECTING, DemandStateMachine.DONE)
+                .contains(demand.getStatus())) {
+            throw BizException.conflict("当前状态不允许关联数据源，当前：" + demand.getStatus());
+        }
+        String sourceId = normalizeSourceId(dto == null ? null : dto.getSourceId());
+        if (sourceId == null) {
+            throw BizException.badRequest("请选择要关联的数据源");
+        }
+        SourceApi.AuthCheck check = checkSource(sourceId);
+        List<DemandSource> existing = bindings(id);
+        String sourceKey = dto == null ? null : normalizeSourceKey(dto.getSourceKey());
+        if (sourceKey == null) {
+            if (existing.isEmpty()) {
+                sourceKey = "default";
+            } else {
+                Set<String> used = existing.stream().map(DemandSource::getSourceKey).collect(Collectors.toSet());
+                int seq = existing.size() + 1;
+                while (used.contains("s" + seq)) {
+                    seq++;
+                }
+                sourceKey = "s" + seq;
+            }
+        } else {
+            validateSourceKey(sourceKey);
+            String candidate = sourceKey;
+            if (existing.stream().anyMatch(b -> candidate.equals(b.getSourceKey()))) {
+                throw BizException.conflict("数据源标识已存在：" + sourceKey);
+            }
+        }
+        Map<String, Object> config = new LinkedHashMap<>();
+        if (dto != null && dto.getSourceConfig() != null) {
+            config.putAll(dto.getSourceConfig());
+        }
+        if (dto != null && dto.getVariables() != null) {
+            config.put("variables", new LinkedHashMap<>(dto.getVariables()));
+        }
+        config.keySet().removeIf(k -> k == null || k.startsWith("__"));
+        sourceApi.validateBindingConfig(sourceId, config);
+        int sortNo = dto != null && dto.getSortNo() != null ? dto.getSortNo()
+                : existing.stream().mapToInt(b -> b.getSortNo() == null ? 0 : b.getSortNo()).max().orElse(0) + 1;
+        LocalDateTime now = LocalDateTime.now();
+        DemandSource ds = new DemandSource();
+        ds.setDemandSourceId(Ids.id("DS"));
+        ds.setTenantId("default");
+        ds.setDemandId(id);
+        ds.setSourceId(sourceId);
+        ds.setSourceKey(sourceKey);
+        ds.setSourceConfig(writeJson(config));
+        ds.setSortNo(sortNo);
+        ds.setStatus("启用");
+        ds.setCreateTime(now);
+        ds.setUpdateTime(now);
+        demandSourceMapper.insert(ds);
+        String fromStatus = demand.getStatus();
+        syncLegacyBinding(demand);
+        String remark = "绑定数据源：" + sourceKey + "（" + sourceId + "，类型 " + check.sourceType() + "）";
+        saveHistory(demand, "关联数据源", fromStatus, remark);
+        auditService.record("demand", "bind_source", id, remark);
+        return bindingVo(ds);
+    }
+
+    /** 更新数据源绑定参数/变量（不换源；无关联任务时允许更换 sourceId，sourceKey 不可变）。 */
+    @Transactional
+    public Map<String, Object> updateBinding(String id, String bindingId, DemandSourceDTO dto) {
+        CollectDemand demand = require(id);
+        DemandSource ds = requireBinding(id, bindingId);
+        if (!List.of(DemandStateMachine.DEVELOPING, DemandStateMachine.COLLECTING, DemandStateMachine.DONE)
+                .contains(demand.getStatus())) {
+            throw BizException.conflict("当前状态不允许调整数据源绑定，当前：" + demand.getStatus());
+        }
+        String oldSourceId = ds.getSourceId();
+        String newSourceId = oldSourceId;
+        if (dto != null && StringUtils.hasText(dto.getSourceId())
+                && !dto.getSourceId().trim().equals(oldSourceId)) {
+            if (bindingJobCount(bindingId) > 0) {
+                throw BizException.conflict("该数据源绑定已关联任务，请先解绑后再更换数据源");
+            }
+            newSourceId = dto.getSourceId().trim();
+            checkSource(newSourceId);
+        }
+        if (dto != null && StringUtils.hasText(dto.getSourceKey())
+                && !dto.getSourceKey().trim().equals(ds.getSourceKey())) {
+            throw BizException.badRequest("不支持修改数据源标识（sourceKey）；如需调整请解绑后重新绑定");
+        }
+        Map<String, Object> config = dto != null && dto.getSourceConfig() != null
+                ? new LinkedHashMap<>(dto.getSourceConfig()) : parseConfigMap(ds.getSourceConfig());
+        if (dto != null && dto.getVariables() != null) {
+            config.put("variables", new LinkedHashMap<>(dto.getVariables()));
+        }
+        config.keySet().removeIf(k -> k == null || k.startsWith("__"));
+        sourceApi.validateBindingConfig(newSourceId, config);
+        ds.setSourceId(newSourceId);
+        ds.setSourceConfig(writeJson(config));
+        if (dto != null && dto.getSortNo() != null) {
+            ds.setSortNo(dto.getSortNo());
+        }
+        if (dto != null && StringUtils.hasText(dto.getStatus())) {
+            String status = dto.getStatus().trim();
+            if (!List.of("启用", "停用").contains(status)) {
+                throw BizException.badRequest("数据源绑定状态不合法：" + dto.getStatus());
+            }
+            ds.setStatus(status);
+        }
+        ds.setUpdateTime(LocalDateTime.now());
+        demandSourceMapper.updateById(ds);
+        if (!newSourceId.equals(oldSourceId)) {
+            jobMapper.update(null, new LambdaUpdateWrapper<CollectJob>()
+                    .eq(CollectJob::getDemandSourceId, bindingId)
+                    .set(CollectJob::getSourceId, newSourceId));
+        }
+        String fromStatus = demand.getStatus();
+        syncLegacyBinding(demand);
+        String remark = "更新数据源绑定：" + ds.getSourceKey() + "（" + newSourceId + "）"
+                + (newSourceId.equals(oldSourceId) ? "" : "，原数据源 " + oldSourceId);
+        saveHistory(demand, "更新数据源绑定", fromStatus, remark);
+        auditService.record("demand", "source_binding_update", id, remark);
+        return bindingVo(ds);
+    }
+
+    /** 解绑数据源：已关联采集任务的绑定禁止解绑；解绑后按剩余绑定重新派生需求状态。 */
+    @Transactional
+    public void deleteBinding(String id, String bindingId) {
+        CollectDemand demand = require(id);
+        DemandSource ds = requireBinding(id, bindingId);
+        if (DemandStateMachine.ARCHIVED.equals(demand.getStatus())) {
+            throw BizException.conflict("已归档需求不可解绑数据源");
+        }
+        if (bindingJobCount(bindingId) > 0) {
+            throw BizException.conflict("该数据源绑定已关联采集任务，请先删除关联任务后再解绑");
+        }
+        demandSourceMapper.deleteById(bindingId);
+        String fromStatus = demand.getStatus();
+        syncLegacyBinding(demand);
+        String remark = "解绑数据源：" + ds.getSourceKey() + "（" + ds.getSourceId() + "）";
+        saveHistory(demand, "解绑数据源", fromStatus, remark);
+        auditService.record("demand", "unbind_source", id, remark);
+    }
+
+    /** 需求数据源绑定列表（脱敏摘要，供详情/任务页展示）。 */
+    public List<Map<String, Object>> sourceBindings(String demandId) {
+        return bindings(demandId).stream().map(this::bindingVo).toList();
+    }
+
+    /** 需求关联任务列表（多源 A 方案：一条绑定一个任务，详情页展示全部任务与来源）。 */
+    public List<Map<String, Object>> demandJobs(String demandId) {
+        List<CollectJob> jobs = jobMapper.selectList(new LambdaQueryWrapper<CollectJob>()
+                .eq(CollectJob::getDemandId, demandId)
+                .orderByAsc(CollectJob::getCreateTime)
+                .orderByAsc(CollectJob::getJobId));
+        if (jobs.isEmpty()) {
+            return List.of();
+        }
+        Map<String, DemandSource> bindingById = new LinkedHashMap<>();
+        for (DemandSource b : bindings(demandId)) {
+            bindingById.put(b.getDemandSourceId(), b);
+        }
+        Set<String> ownerIds = jobs.stream().map(CollectJob::getOwnerId)
+                .filter(StringUtils::hasText).collect(Collectors.toSet());
+        Map<String, String> ownerNames = new LinkedHashMap<>();
+        if (!ownerIds.isEmpty()) {
+            for (SysUser u : userMapper.selectBatchIds(ownerIds)) {
+                ownerNames.put(u.getUserId(), StringUtils.hasText(u.getRealName()) ? u.getRealName() : u.getUsername());
+            }
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (CollectJob j : jobs) {
+            DemandSource binding = j.getDemandSourceId() == null ? null : bindingById.get(j.getDemandSourceId());
+            String sourceKey = StringUtils.hasText(j.getSourceKey()) ? j.getSourceKey()
+                    : (binding == null ? null : binding.getSourceKey());
+            String sourceId = StringUtils.hasText(j.getSourceId()) ? j.getSourceId()
+                    : (binding == null ? null : binding.getSourceId());
+            Map<String, Object> vo = new LinkedHashMap<>();
+            vo.put("jobId", j.getJobId());
+            vo.put("jobName", j.getJobName());
+            vo.put("demandId", j.getDemandId());
+            vo.put("demandSourceId", j.getDemandSourceId());
+            vo.put("sourceKey", sourceKey);
+            vo.put("sourceId", sourceId);
+            SourceApi.SourceBrief brief = sourceId == null ? null : sourceApi.sourceBrief(sourceId);
+            vo.put("sourceName", brief == null ? null : brief.sourceName());
+            vo.put("jobStatus", j.getJobStatus());
+            vo.put("lastExecStatus", j.getLastExecStatus());
+            vo.put("lastExecTime", j.getLastExecTime());
+            vo.put("cronExpr", j.getCronExpr());
+            vo.put("ownerId", j.getOwnerId());
+            vo.put("ownerName", ownerNames.getOrDefault(j.getOwnerId(), j.getOwnerId()));
+            vo.put("createTime", j.getCreateTime());
+            list.add(vo);
+        }
+        return list;
     }
 
     /**
@@ -399,6 +639,30 @@ public class DemandAppService {
         SourceApi.AuthCheck check = checkSource(sourceId);
         demand.setSourceId(sourceId);
         demand.setSourceType(check.sourceType());
+        // 多源兼容：更换默认绑定（或首条绑定）的 sourceId，并同步任务冗余 source_id；无绑定时补建默认绑定
+        DemandSource targetBinding = defaultOrFirstBinding(id);
+        LocalDateTime changeNow = LocalDateTime.now();
+        if (targetBinding != null) {
+            targetBinding.setSourceId(sourceId);
+            targetBinding.setUpdateTime(changeNow);
+            demandSourceMapper.updateById(targetBinding);
+            jobMapper.update(null, new LambdaUpdateWrapper<CollectJob>()
+                    .eq(CollectJob::getDemandSourceId, targetBinding.getDemandSourceId())
+                    .set(CollectJob::getSourceId, sourceId));
+        } else {
+            DemandSource ds = new DemandSource();
+            ds.setDemandSourceId(Ids.id("DS"));
+            ds.setTenantId("default");
+            ds.setDemandId(id);
+            ds.setSourceId(sourceId);
+            ds.setSourceKey("default");
+            ds.setSourceConfig(demand.getSourceConfig());
+            ds.setSortNo(1);
+            ds.setStatus("启用");
+            ds.setCreateTime(changeNow);
+            ds.setUpdateTime(changeNow);
+            demandSourceMapper.insert(ds);
+        }
         if (StringUtils.hasText(dto.getJobId())) {
             CollectJob job = jobMapper.selectById(dto.getJobId());
             if (job == null || !id.equals(job.getDemandId())) {
@@ -419,8 +683,7 @@ public class DemandAppService {
         copyMappingsToVersion(id, fromVersion, newVersion);
         demand.setVersion(newVersion);
         String fromStatus = demand.getStatus();
-        demand.setStatus(DemandStateMachine.progressStatus(true,
-                StringUtils.hasText(demand.getJobId()) || hasJob));
+        demand.setStatus(deriveProgressStatus(demand));
         demandMapper.updateById(demand);
         saveHistory(demand, "需求变更", fromStatus,
                 "变更关联：数据源 " + sourceId + (StringUtils.hasText(demand.getJobId())
@@ -594,8 +857,7 @@ public class DemandAppService {
         String fromStatus = demand.getStatus();
         demand.setStatus(DemandStateMachine.next(demand.getStatus(), DemandStateMachine.APPROVE));
         // 审核通过：无数据源 → 开发中；已有关联（历史数据）则按关联关系直接进入采集中/已完成
-        demand.setStatus(DemandStateMachine.progressStatus(
-                StringUtils.hasText(demand.getSourceId()), hasJob(demand)));
+        demand.setStatus(deriveProgressStatus(demand));
         demandMapper.updateById(demand);
         saveHistory(demand, "审核通过", fromStatus, "审批通过：" + safe(opinion));
         auditService.record("demand", "approve", id, "审批通过：" + safe(opinion));
@@ -841,8 +1103,7 @@ public class DemandAppService {
 
     /** 审核结束回到原状态：按关联关系派生（采集中/已完成），异常时回退提交前状态。 */
     private String restoreStatus(DemandFieldAdd req, CollectDemand demand) {
-        String derived = DemandStateMachine.progressStatus(
-                StringUtils.hasText(demand.getSourceId()), hasJob(demand));
+        String derived = deriveProgressStatus(demand);
         if (List.of(DemandStateMachine.COLLECTING, DemandStateMachine.DONE).contains(derived)) {
             return derived;
         }
@@ -955,48 +1216,98 @@ public class DemandAppService {
         }
     }
 
-    /** 供 M8 建任务时校验：需求必须为「采集中」，已关联数据源且未关联任务。 */
+    /** 供 M8 建任务时校验（单源兼容）：已审核通过、已关联数据源且未关联任务。 */
     public void assertJobCreatable(String demandId) {
         CollectDemand demand = require(demandId);
-        if (!DemandStateMachine.COLLECTING.equals(demand.getStatus())) {
+        List<DemandSource> list = bindings(demandId);
+        if (list.size() > 1) {
+            throw BizException.badRequest("需求绑定了多个数据源，请指定要采集的数据源绑定（demandSourceId）");
+        }
+        requireJobBinding(demandId, list.isEmpty() ? null : list.get(0).getDemandSourceId());
+    }
+
+    /**
+     * 多源建任务绑定校验：解析并校验目标绑定（需求+绑定关系、启用、未关联任务），
+     * 未指定时单绑定自动选取；需求状态允许「采集中」或「已完成」（多源剩余绑定仍可建任务）。
+     */
+    public DemandApi.Binding requireJobBinding(String demandId, String demandSourceId) {
+        CollectDemand demand = require(demandId);
+        if (!List.of(DemandStateMachine.COLLECTING, DemandStateMachine.DONE).contains(demand.getStatus())) {
             throw BizException.conflict("仅「采集中」需求可创建任务。当前状态：" + demand.getStatus());
         }
-        if (!StringUtils.hasText(demand.getSourceId())) {
-            throw BizException.conflict("需求未关联数据源，请先创建并关联数据源后再创建采集任务");
+        List<DemandSource> list = bindings(demandId);
+        if (list.isEmpty()) {
+            if (!StringUtils.hasText(demand.getSourceId())) {
+                throw BizException.conflict("需求未关联数据源，请先创建并关联数据源后再创建采集任务");
+            }
+            if (hasJob(demand)) {
+                throw BizException.conflict("需求已关联任务，如需更换请在需求列表使用「变更」");
+            }
+            // 兼容未回填历史数据：返回隐式默认绑定
+            return new DemandApi.Binding(null, demandId, demand.getSourceId(), "default",
+                    demand.getSourceConfig(), 1, "启用");
         }
-        if (hasJob(demand)) {
-            throw BizException.conflict("需求已关联任务，如需更换请在需求列表使用「变更」");
+        DemandSource chosen;
+        if (StringUtils.hasText(demandSourceId)) {
+            chosen = list.stream().filter(b -> demandSourceId.equals(b.getDemandSourceId())).findFirst()
+                    .orElseThrow(() -> BizException.badRequest("数据源绑定不属于该需求：" + demandSourceId));
+        } else if (list.size() == 1) {
+            chosen = list.get(0);
+        } else {
+            List<DemandSource> enabled = list.stream().filter(b -> "启用".equals(b.getStatus())).toList();
+            if (enabled.size() == 1) {
+                chosen = enabled.get(0);
+            } else {
+                throw BizException.badRequest("需求绑定了多个数据源，请指定要采集的数据源绑定（demandSourceId）");
+            }
         }
+        if (!"启用".equals(chosen.getStatus())) {
+            throw BizException.conflict("数据源绑定已停用：" + chosen.getSourceKey());
+        }
+        if (bindingJobCount(chosen.getDemandSourceId()) > 0) {
+            throw BizException.conflict("需求已关联任务（数据源 " + chosen.getSourceKey()
+                    + "），如需更换请在需求列表使用「变更」");
+        }
+        return new DemandApi.Binding(chosen.getDemandSourceId(), demandId, chosen.getSourceId(), chosen.getSourceKey(),
+                chosen.getSourceConfig(), chosen.getSortNo(), chosen.getStatus());
     }
-    
-    /** 建任务成功：回写需求关联任务，状态进入「已完成」。 */
+
+    /** 建任务成功：回写需求关联任务，按绑定任务完成情况派生状态。 */
     @Transactional
     public void linkJob(String demandId, String jobId) {
+        linkJob(demandId, jobId, null);
+    }
+
+    @Transactional
+    public void linkJob(String demandId, String jobId, String demandSourceId) {
         CollectDemand demand = require(demandId);
         demand.setJobId(jobId);
-        demand.setStatus(DemandStateMachine.progressStatus(
-                StringUtils.hasText(demand.getSourceId()), true));
+        demand.setStatus(deriveProgressStatus(demand));
         demandMapper.updateById(demand);
-        auditService.record("demand", "bind_job", demandId, "需求关联任务：" + jobId);
+        String extra = "";
+        DemandSource binding = StringUtils.hasText(demandSourceId) ? requireBindingOrNull(demandId, demandSourceId) : null;
+        if (binding != null) {
+            extra = "（数据源 " + binding.getSourceKey() + "）";
+        }
+        auditService.record("demand", "bind_job", demandId, "需求关联任务：" + jobId + extra);
     }
-    
-    /** 任务删除：解除需求关联，状态回退到「采集中」（无其他任务时）。 */
+
+    /** 任务删除：解除需求关联，按剩余绑定/任务重新派生状态（回退到采集中/开发中）。 */
     @Transactional
     public void unlinkJob(String jobId) {
         List<CollectDemand> linked = demandMapper.selectList(new LambdaQueryWrapper<CollectDemand>()
                 .eq(CollectDemand::getJobId, jobId));
         for (CollectDemand demand : linked) {
-            CollectJob latest = latestJob(demand.getDemandId());
+            CollectJob latest = latestJobExcept(demand.getDemandId(), jobId);
             demand.setJobId(latest == null ? null : latest.getJobId());
             // 已归档需求不参与状态派生，仅解除任务指针
             if (!DemandStateMachine.ARCHIVED.equals(demand.getStatus())) {
-                demand.setStatus(DemandStateMachine.progressStatus(
-                        StringUtils.hasText(demand.getSourceId()), latest != null));
+                demand.setStatus(deriveProgressStatus(demand));
             }
             demandMapper.updateById(demand);
         }
     }
-    
+
     private boolean hasJob(CollectDemand demand) {
         if (StringUtils.hasText(demand.getJobId())) {
             return true;
@@ -1004,13 +1315,162 @@ public class DemandAppService {
         return jobMapper.selectCount(new LambdaQueryWrapper<CollectJob>()
                 .eq(CollectJob::getDemandId, demand.getDemandId())) > 0;
     }
-    
+
     private CollectJob latestJob(String demandId) {
         List<CollectJob> jobs = jobMapper.selectList(new LambdaQueryWrapper<CollectJob>()
                 .eq(CollectJob::getDemandId, demandId)
                 .orderByDesc(CollectJob::getCreateTime)
                 .last("limit 1"));
         return jobs.isEmpty() ? null : jobs.get(0);
+    }
+
+    private CollectJob latestJobExcept(String demandId, String excludeJobId) {
+        List<CollectJob> jobs = jobMapper.selectList(new LambdaQueryWrapper<CollectJob>()
+                .eq(CollectJob::getDemandId, demandId)
+                .ne(StringUtils.hasText(excludeJobId), CollectJob::getJobId, excludeJobId)
+                .orderByDesc(CollectJob::getCreateTime)
+                .last("limit 1"));
+        return jobs.isEmpty() ? null : jobs.get(0);
+    }
+
+    // ---------------- 多源绑定内部辅助 ----------------
+
+    public List<DemandSource> bindings(String demandId) {
+        return demandSourceMapper.selectList(new LambdaQueryWrapper<DemandSource>()
+                .eq(DemandSource::getDemandId, demandId)
+                .orderByAsc(DemandSource::getSortNo)
+                .orderByAsc(DemandSource::getCreateTime)
+                .orderByAsc(DemandSource::getDemandSourceId));
+    }
+
+    private DemandSource defaultOrFirstBinding(String demandId) {
+        List<DemandSource> list = bindings(demandId);
+        if (list.isEmpty()) {
+            return null;
+        }
+        return list.stream().filter(b -> "default".equals(b.getSourceKey())).findFirst().orElse(list.get(0));
+    }
+
+    private DemandSource requireBinding(String demandId, String bindingId) {
+        DemandSource ds = requireBindingOrNull(demandId, bindingId);
+        if (ds == null) {
+            throw BizException.notFound("数据源绑定不存在：" + bindingId);
+        }
+        return ds;
+    }
+
+    private DemandSource requireBindingOrNull(String demandId, String bindingId) {
+        DemandSource ds = StringUtils.hasText(bindingId) ? demandSourceMapper.selectById(bindingId) : null;
+        if (ds == null || !demandId.equals(ds.getDemandId())) {
+            return null;
+        }
+        return ds;
+    }
+
+    /** 绑定已关联的任务数（逻辑删除由 @TableLogic 自动过滤）。 */
+    public long bindingJobCount(String demandSourceId) {
+        if (!StringUtils.hasText(demandSourceId)) {
+            return 0;
+        }
+        return jobMapper.selectCount(new LambdaQueryWrapper<CollectJob>()
+                .eq(CollectJob::getDemandSourceId, demandSourceId));
+    }
+
+    /** 同步需求兼容字段（collect_demand.source_id/source_type/source_config）与派生状态。 */
+    private void syncLegacyBinding(CollectDemand demand) {
+        List<DemandSource> list = bindings(demand.getDemandId());
+        DemandSource primary = list.stream().filter(b -> "default".equals(b.getSourceKey())).findFirst()
+                .orElse(list.isEmpty() ? null : list.get(0));
+        String newStatus = demand.getStatus();
+        if (!List.of(DemandStateMachine.ARCHIVED, DemandStateMachine.PENDING, DemandStateMachine.REJECTED)
+                .contains(demand.getStatus())) {
+            newStatus = deriveProgressStatus(demand);
+        }
+        if (primary == null) {
+            demand.setSourceId(null);
+            demand.setSourceType(null);
+            demand.setSourceConfig(writeJson(Map.of()));
+            demand.setStatus(newStatus);
+            demandMapper.update(null, new LambdaUpdateWrapper<CollectDemand>()
+                    .eq(CollectDemand::getDemandId, demand.getDemandId())
+                    .set(CollectDemand::getSourceId, null)
+                    .set(CollectDemand::getSourceType, null)
+                    .set(CollectDemand::getSourceConfig, demand.getSourceConfig())
+                    .set(CollectDemand::getStatus, newStatus));
+            return;
+        }
+        SourceApi.AuthCheck check = sourceApi.checkAuthorization(primary.getSourceId());
+        demand.setSourceId(primary.getSourceId());
+        demand.setSourceType(check == null ? null : check.sourceType());
+        demand.setSourceConfig(StringUtils.hasText(primary.getSourceConfig())
+                ? primary.getSourceConfig() : writeJson(Map.of()));
+        demand.setStatus(newStatus);
+        demandMapper.updateById(demand);
+    }
+
+    /** 需求状态派生：无绑定回退旧单源逻辑；有绑定时所有目标绑定均已建任务→已完成，否则采集中。 */
+    private String deriveProgressStatus(CollectDemand demand) {
+        List<DemandSource> list = bindings(demand.getDemandId());
+        if (list.isEmpty()) {
+            return DemandStateMachine.progressStatus(StringUtils.hasText(demand.getSourceId()), hasJob(demand));
+        }
+        boolean allHaveJobs = true;
+        for (DemandSource b : list) {
+            if (bindingJobCount(b.getDemandSourceId()) == 0) {
+                allHaveJobs = false;
+                break;
+            }
+        }
+        return DemandStateMachine.progressStatus(true, allHaveJobs);
+    }
+
+    private Map<String, Object> bindingVo(DemandSource ds) {
+        Map<String, Object> vo = new LinkedHashMap<>();
+        vo.put("demandSourceId", ds.getDemandSourceId());
+        vo.put("demandId", ds.getDemandId());
+        vo.put("sourceId", ds.getSourceId());
+        vo.put("sourceKey", ds.getSourceKey());
+        vo.put("sourceConfig", parseConfigMap(ds.getSourceConfig()));
+        vo.put("sortNo", ds.getSortNo());
+        vo.put("status", ds.getStatus());
+        vo.put("createTime", ds.getCreateTime());
+        vo.put("updateTime", ds.getUpdateTime());
+        SourceApi.SourceBrief brief = sourceApi.sourceBrief(ds.getSourceId());
+        vo.put("sourceName", brief == null ? null : brief.sourceName());
+        vo.put("sourceType", brief == null ? null : brief.sourceType());
+        vo.put("sourceEnabled", brief != null && brief.enabled());
+        vo.put("variableDefs", sourceApi.variableDefs(ds.getSourceId()));
+        List<CollectJob> jobs = jobMapper.selectList(new LambdaQueryWrapper<CollectJob>()
+                .eq(CollectJob::getDemandSourceId, ds.getDemandSourceId()));
+        vo.put("jobCount", jobs.size());
+        vo.put("jobIds", jobs.stream().map(CollectJob::getJobId).toList());
+        return vo;
+    }
+
+    private Map<String, Object> parseConfigMap(String json) {
+        if (!StringUtils.hasText(json)) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> m = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+            return m == null ? new LinkedHashMap<>() : new LinkedHashMap<>(m);
+        } catch (Exception e) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String normalizeSourceKey(String sourceKey) {
+        return StringUtils.hasText(sourceKey) ? sourceKey.trim() : null;
+    }
+
+    private void validateSourceKey(String sourceKey) {
+        if (!sourceKey.matches("[A-Za-z][A-Za-z0-9_]{0,11}")) {
+            throw BizException.badRequest("数据源标识不合法（字母开头，仅字母/数字/下划线，长度≤12）：" + sourceKey);
+        }
+        if ("__".equals(sourceKey)) {
+            throw BizException.badRequest("数据源标识不合法：" + sourceKey);
+        }
     }
 
     /** 需求合规声明：允许用途 / 共享范围上限 / 是否涉及出境（出境评估状态由合规角色维护）。 */

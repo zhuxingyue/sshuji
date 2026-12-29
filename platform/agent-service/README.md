@@ -20,7 +20,7 @@
 | `src/config.mjs` | 环境变量配置（平台地址、服务令牌、模型/超时/重试、配额、对话超时与轮次，禁止写死密钥） |
 | `src/orchestrator.mjs` | P1 编排者状态机：RECEIVE →（配额检查）→ PARSE → SCRIPT → MAPPING → APPROVAL（等待人工确认）；逐阶段写 `agent_trace` |
 | `src/agents/demandParser.mjs` | 需求解析：JSON 校验 + 字段白名单；缺要素输出 `requiredMissing` 并停止，不臆造 |
-| `src/agents/scriptGen.mjs` | 脚本草稿生成：凭据用 `credential_ref` 占位；语言限 python/javascript、长度 ≤30000 |
+| `src/agents/scriptGen.mjs` | 脚本草稿生成：凭据仅经 `SDP_CREDENTIAL_FILE`（平台任务期内注入的只读文件）读取，禁止硬编码；语言限 python/javascript、长度 ≤30000 |
 | `src/agents/mappingGen.mjs` | 字段映射草稿生成：resultField 白名单、dataType 枚举；未知源字段标 `lowConfidence`；缺失 `sourceField` 时继承需求已有映射 |
 | `src/agents/modelUtil.mjs` | 结构化模型调用封装：主模型→轻量模型、JSON 校验失败带纠错提示重试 1 次、累计 tokens 落 trace |
 | `src/chatOrchestrator.mjs` | P2 对话编排：SSE 事件流、OpenAI tools 循环（默认最多 6 轮）、高危工具只发 `confirm` 不执行、**模型/网关不支持 tools（4xx）时自动切 JSON 计划模式兜底**、长会话摘要注入、版本灰度随 meta 返回、取消/超时与上下文裁剪 |

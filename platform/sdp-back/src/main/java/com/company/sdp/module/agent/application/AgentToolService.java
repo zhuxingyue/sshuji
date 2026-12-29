@@ -3,6 +3,7 @@ package com.company.sdp.module.agent.application;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.sdp.common.BizException;
 import com.company.sdp.common.Ids;
+import com.company.sdp.integration.datasource.ParamTemplateResolver;
 import com.company.sdp.integration.datasource.SourceAdapter;
 import com.company.sdp.integration.datasource.SourceAdapterFactory;
 import com.company.sdp.integration.datasource.impl.DataServiceSourceAdapter;
@@ -17,6 +18,7 @@ import com.company.sdp.module.m1demand.api.DemandApi;
 import com.company.sdp.module.m1demand.application.DemandAppService;
 import com.company.sdp.module.m1demand.domain.DemandStateMachine;
 import com.company.sdp.module.m1demand.dto.DemandDTO;
+import com.company.sdp.module.m1demand.dto.DemandSourceDTO;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
 import com.company.sdp.module.m2source.application.SourceAppService;
 import com.company.sdp.module.m2source.application.SourceConfigResolver;
@@ -31,6 +33,7 @@ import com.company.sdp.module.quality.entity.QualityRule;
 import com.company.sdp.security.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -102,6 +105,10 @@ public class AgentToolService {
     /** Redis 不可用时的本地配额降级计数（单实例生效） */
     private final Map<String, Long> localQuota = new ConcurrentHashMap<>();
 
+    /** 迭代五 M4.5：参数变量/模板解析（纯组件，无状态） */
+    @Autowired
+    private ParamTemplateResolver templateResolver = new ParamTemplateResolver();
+
     public AgentToolService(DemandApi demandApi, DemandAppService demandAppService,
                            SourceAppService sourceAppService, SourceConfigResolver sourceConfigResolver,
                            JobAppService jobAppService,
@@ -164,6 +171,7 @@ public class AgentToolService {
         result.put("mappingsComplete", !mappings.isEmpty() && missingMappingFields.isEmpty());
         result.put("missingMappingFields", missingMappingFields);
         result.put("source", sourceSummary(snap.sourceId(), snap.sourceType()));
+        result.put("sourceBindings", bindingsOfDemand(snap.demandId()));
         result.put("jobs", jobsOfDemand(snap.demandId()));
         result.put("resultTables", resultTablesOfDemand(snap.demandId()));
         result.put("latestExecution", latestExecutionOf(snap.demandId(), null));
@@ -198,9 +206,19 @@ public class AgentToolService {
     private List<Map<String, Object>> jobsOfDemand(String demandId) {
         try {
             return bizJdbc.queryForList("SELECT job_id AS jobId, job_name AS jobName, cron_expr AS cronExpr, "
+                    + "demand_source_id AS demandSourceId, source_key AS sourceKey, "
                     + "job_status AS jobStatus, last_exec_status AS lastExecStatus, last_exec_time AS lastExecTime, "
                     + "exec_type_default AS execTypeDefault FROM collect_job WHERE demand_id = ? AND is_deleted = 0 "
                     + "ORDER BY create_time DESC LIMIT 20", demandId);
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** 需求数据源绑定摘要（含绑定ID/sourceKey/变量定义与任务数，不返回凭据）。 */
+    private List<Map<String, Object>> bindingsOfDemand(String demandId) {
+        try {
+            return demandAppService.sourceBindings(demandId);
         } catch (Exception e) {
             return List.of();
         }
@@ -222,12 +240,14 @@ public class AgentToolService {
             List<Map<String, Object>> rows;
             if (StringUtils.hasText(jobId)) {
                 rows = resultJdbc.queryForList("SELECT log_id AS logId, job_id AS jobId, demand_id AS demandId, "
+                        + "demand_source_id AS demandSourceId, source_key AS sourceKey, "
                         + "trace_id AS traceId, batch_no AS batchNo, start_time AS startTime, end_time AS endTime, "
                         + "duration, row_count AS rowCount, exec_status AS execStatus, exec_type AS execType, "
                         + "trigger_type AS triggerType, error_msg AS errorMsg FROM job_exec_log "
                         + "WHERE job_id = ? ORDER BY start_time DESC LIMIT 1", jobId);
             } else {
                 rows = resultJdbc.queryForList("SELECT log_id AS logId, job_id AS jobId, demand_id AS demandId, "
+                        + "demand_source_id AS demandSourceId, source_key AS sourceKey, "
                         + "trace_id AS traceId, batch_no AS batchNo, start_time AS startTime, end_time AS endTime, "
                         + "duration, row_count AS rowCount, exec_status AS execStatus, exec_type AS execType, "
                         + "trigger_type AS triggerType, error_msg AS errorMsg FROM job_exec_log "
@@ -257,6 +277,14 @@ public class AgentToolService {
      * 样例值经 MaskingService.maskForAgent 强制脱敏（不看角色豁免）。
      */
     public Map<String, Object> loadSourceSchema(String sourceId) {
+        return loadSourceSchema(sourceId, null);
+    }
+
+    /**
+     * 读取数据源（或某条需求绑定）的脱敏配置与样例字段：
+     * bindingParams 非空时按绑定参数 + 变量模板解析后采样，校验参数白名单与变量定义。
+     */
+    public Map<String, Object> loadSourceSchema(String sourceId, Map<String, Object> bindingParams) {
         DataSourceEntity raw = sourceAppService.require(sourceId);
         DataSourceEntity view = sourceAppService.get(sourceId);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -267,6 +295,8 @@ public class AgentToolService {
         result.put("credentialRef", view.getCredentialRef());
         result.put("credentialSummary", view.getCredentialSummary());
         result.put("defaultConfig", parseJson(view.getDefaultConfig()));
+        result.put("variableDefs", sourceAppService.variableDefsOf(raw));
+        result.put("bindingConfig", bindingParams == null ? null : bindingParams);
         result.put("authBasis", view.getAuthBasis());
         result.put("rateLimit", view.getRateLimit());
         result.put("minInterval", view.getMinInterval());
@@ -280,7 +310,7 @@ public class AgentToolService {
         if ("DB".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceConfigResolver.resolve(raw);
+                cfg = resolveRuntimeForAgent(raw, bindingParams);
                 List<Map<String, Object>> rows = dbSourceAdapter.sample(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
                 fields = buildFieldProfiles(rows);
@@ -299,7 +329,7 @@ public class AgentToolService {
         } else if ("FILE".equalsIgnoreCase(raw.getSourceType()) || "API".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceConfigResolver.resolve(raw);
+                cfg = resolveRuntimeForAgent(raw, bindingParams);
                 SourceAdapter adapter = adapterFactory.get(raw.getSourceType().toUpperCase(Locale.ROOT));
                 List<Map<String, Object>> rows = adapter.fetch(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
@@ -319,7 +349,7 @@ public class AgentToolService {
         } else if ("SERVICE".equalsIgnoreCase(raw.getSourceType())) {
             Map<String, Object> cfg = null;
             try {
-                cfg = sourceConfigResolver.resolve(raw);
+                cfg = resolveRuntimeForAgent(raw, bindingParams);
                 List<Map<String, Object>> rows = dataServiceSourceAdapter.sampleResult(cfg, SAMPLE_ROW_LIMIT);
                 sampleRows = rows.size();
                 fields = buildFieldProfiles(rows);
@@ -346,6 +376,18 @@ public class AgentToolService {
         auditService.record("agent", "source_schema.sample", sourceId,
                 "sourceType=" + raw.getSourceType() + " status=" + fieldsStatus + " fields=" + fields.size());
         return result;
+    }
+
+    /** Agent 采样配置解析：无绑定参数走旧路径；带绑定参数时合并四层配置并做变量/模板解析。 */
+    private Map<String, Object> resolveRuntimeForAgent(DataSourceEntity raw, Map<String, Object> bindingParams) {
+        if (bindingParams == null || bindingParams.isEmpty()) {
+            return sourceConfigResolver.resolve(raw);
+        }
+        Map<String, Object> merged = sourceConfigResolver.resolve(raw, bindingParams);
+        List<ParamTemplateResolver.VariableDef> defs = sourceAppService.variableDefsOf(raw);
+        Map<String, String> businessVars = templateResolver.resolveVariableValues(defs, bindingParams.get("variables"));
+        Map<String, String> systemVars = templateResolver.systemVars(null, null, null, SAMPLE_ROW_LIMIT, 1, null);
+        return templateResolver.resolveConfig(raw.getSourceType(), merged, businessVars, systemVars);
     }
 
     /** 写入 Agent 执行轨迹：按 trace_id + seq 幂等，append-only。 */
@@ -740,7 +782,7 @@ public class AgentToolService {
             }
             case "get_source_schema" -> {
                 requirePermission("source:view");
-                result = loadSourceSchema(requireArg(args, "sourceId"));
+                result = loadSourceSchemaTool(args);
             }
             case "list_sources" -> {
                 requirePermission("source:view");
@@ -1190,29 +1232,192 @@ public class AgentToolService {
         return out;
     }
 
+    /** get_source_schema：支持 sourceId 直接查询，或按 bindingId / demandId+sourceKey 按绑定带参采样。 */
+    private Map<String, Object> loadSourceSchemaTool(Map<String, Object> args) {
+        String sourceId = argStr(args, "sourceId");
+        String bindingId = argStr(args, "bindingId");
+        String demandId = argStr(args, "demandId");
+        String sourceKey = argStr(args, "sourceKey");
+        Map<String, Object> bindingParams = null;
+        if (StringUtils.hasText(bindingId) || (StringUtils.hasText(demandId) && StringUtils.hasText(sourceKey))) {
+            Map<String, Object> binding = resolveBindingRef(demandId, bindingId, sourceKey);
+            if (!StringUtils.hasText(sourceId)) {
+                sourceId = String.valueOf(binding.get("sourceId"));
+            }
+            // 按 demandId + sourceKey 解析时回填绑定的真实标识与缺省字段，便于调用方关联后续操作
+            if (!StringUtils.hasText(bindingId) && binding.get("demandSourceId") != null) {
+                bindingId = String.valueOf(binding.get("demandSourceId"));
+            }
+            if (!StringUtils.hasText(demandId) && binding.get("demandId") != null) {
+                demandId = String.valueOf(binding.get("demandId"));
+            }
+            if (!StringUtils.hasText(sourceKey) && binding.get("sourceKey") != null) {
+                sourceKey = String.valueOf(binding.get("sourceKey"));
+            }
+            Object cfg = binding.get("sourceConfig");
+            bindingParams = cfg instanceof Map<?, ?> m ? castMap(m) : new LinkedHashMap<>();
+            if (args.get("bindingParams") instanceof Map<?, ?> bp) {
+                Map<String, Object> merged = new LinkedHashMap<>(bindingParams);
+                merged.putAll(castMap(bp));
+                bindingParams = merged;
+            }
+        } else if (args.get("bindingParams") instanceof Map<?, ?> bp) {
+            bindingParams = castMap(bp);
+        }
+        if (!StringUtils.hasText(sourceId)) {
+            throw BizException.badRequest("缺少 sourceId，或提供 bindingId / demandId + sourceKey");
+        }
+        Map<String, Object> out = loadSourceSchema(sourceId, bindingParams);
+        if (StringUtils.hasText(bindingId)) {
+            out.put("bindingId", bindingId);
+        }
+        if (StringUtils.hasText(demandId)) {
+            out.put("demandId", demandId);
+        }
+        if (StringUtils.hasText(sourceKey)) {
+            out.put("sourceKey", sourceKey);
+        }
+        return out;
+    }
+
+    /** 解析需求绑定引用：bindingId 直接查，或 demandId + sourceKey 匹配（无 sourceKey 取 default/首条）。 */
+    private Map<String, Object> resolveBindingRef(String demandId, String bindingId, String sourceKey) {
+        if (StringUtils.hasText(bindingId)) {
+            DemandApi.Binding b = demandApi.binding(bindingId);
+            if (b == null) {
+                throw BizException.notFound("数据源绑定不存在：" + bindingId);
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("demandSourceId", b.demandSourceId());
+            m.put("demandId", b.demandId());
+            m.put("sourceId", b.sourceId());
+            m.put("sourceKey", b.sourceKey());
+            m.put("sourceConfig", parseJson(b.sourceConfig()));
+            return m;
+        }
+        if (!StringUtils.hasText(demandId)) {
+            throw BizException.badRequest("缺少 demandId");
+        }
+        List<Map<String, Object>> list = demandAppService.sourceBindings(demandId);
+        if (list.isEmpty()) {
+            throw BizException.notFound("需求尚未绑定数据源：" + demandId);
+        }
+        for (Map<String, Object> b : list) {
+            if (StringUtils.hasText(sourceKey) && sourceKey.equals(b.get("sourceKey"))) {
+                return b;
+            }
+        }
+        if (!StringUtils.hasText(sourceKey)) {
+            for (Map<String, Object> b : list) {
+                if ("default".equals(b.get("sourceKey"))) {
+                    return b;
+                }
+            }
+            return list.get(0);
+        }
+        throw BizException.notFound("需求未找到数据源绑定：" + sourceKey);
+    }
+
     private Map<String, Object> testSource(Map<String, Object> args) {
-        String sourceId = requireArg(args, "sourceId");
-        Map<String, Object> tested = sourceAppService.test(sourceId);
+        String sourceId = argStr(args, "sourceId");
+        String bindingId = argStr(args, "bindingId");
+        String demandId = argStr(args, "demandId");
+        String sourceKey = argStr(args, "sourceKey");
+        Map<String, Object> bindingParams = new LinkedHashMap<>();
+        if (StringUtils.hasText(bindingId) || (StringUtils.hasText(demandId) && StringUtils.hasText(sourceKey))) {
+            Map<String, Object> binding = resolveBindingRef(demandId, bindingId, sourceKey);
+            if (!StringUtils.hasText(sourceId)) {
+                sourceId = String.valueOf(binding.get("sourceId"));
+            }
+            if (!StringUtils.hasText(bindingId) && binding.get("demandSourceId") != null) {
+                bindingId = String.valueOf(binding.get("demandSourceId"));
+            }
+            if (!StringUtils.hasText(demandId) && binding.get("demandId") != null) {
+                demandId = String.valueOf(binding.get("demandId"));
+            }
+            if (!StringUtils.hasText(sourceKey) && binding.get("sourceKey") != null) {
+                sourceKey = String.valueOf(binding.get("sourceKey"));
+            }
+            if (binding.get("sourceConfig") instanceof Map<?, ?> cfg) {
+                bindingParams.putAll(castMap(cfg));
+            }
+        }
+        if (!StringUtils.hasText(sourceId)) {
+            throw BizException.badRequest("缺少 sourceId，或提供 bindingId / demandId + sourceKey");
+        }
+        // 试运行参数：支持 bindingParams 嵌套或顶层 variables/sourceConfig，以及绑定白名单采集键
+        if (args.get("bindingParams") instanceof Map<?, ?> bp) {
+            bindingParams.putAll(castMap(bp));
+        }
+        if (args.get("sourceConfig") instanceof Map<?, ?> sc) {
+            bindingParams.putAll(castMap(sc));
+        }
+        if (args.get("variables") instanceof Map<?, ?> vars) {
+            Map<String, Object> mergedVars = new LinkedHashMap<>();
+            if (bindingParams.get("variables") instanceof Map<?, ?> old) {
+                mergedVars.putAll(castMap(old));
+            }
+            mergedVars.putAll(castMap(vars));
+            bindingParams.put("variables", mergedVars);
+        }
+        // 顶层直传的绑定采集键（如 sql/where/path/url/table/pageSize 等），排除控制参数
+        Set<String> metaKeys = Set.of("sourceId", "bindingId", "demandId", "sourceKey", "bindingParams",
+                "sourceConfig", "variables", "traceId", "confirmedByUser", "confirmed");
+        for (Map.Entry<String, Object> e : args.entrySet()) {
+            if (!metaKeys.contains(e.getKey()) && e.getValue() != null) {
+                bindingParams.put(e.getKey(), e.getValue());
+            }
+        }
+        Map<String, Object> tested = bindingParams.isEmpty()
+                ? sourceAppService.test(sourceId)
+                : sourceAppService.test(sourceId, bindingParams);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourceId", sourceId);
+        if (StringUtils.hasText(bindingId)) {
+            out.put("bindingId", bindingId);
+        }
+        if (StringUtils.hasText(demandId)) {
+            out.put("demandId", demandId);
+        }
+        if (StringUtils.hasText(sourceKey)) {
+            out.put("sourceKey", sourceKey);
+        }
         out.putAll(tested);
         return out;
     }
 
-    /** 高危：关联需求与数据源（仅「开发中」且未绑定）。 */
+    /** 高危：关联需求与数据源（支持多源绑定：sourceKey/sourceConfig/variables）。 */
     private Map<String, Object> bindDemandSource(Map<String, Object> args) {
         String demandId = requireArg(args, "demandId");
         String sourceId = requireArg(args, "sourceId");
-        demandAppService.bindSource(demandId, sourceId);
+        DemandSourceDTO dto = new DemandSourceDTO();
+        dto.setSourceId(sourceId);
+        String sourceKey = argStr(args, "sourceKey");
+        if (StringUtils.hasText(sourceKey)) {
+            dto.setSourceKey(sourceKey);
+        }
+        if (args.get("sourceConfig") instanceof Map<?, ?> sc) {
+            dto.setSourceConfig(castMap(sc));
+        }
+        if (args.get("variables") instanceof Map<?, ?> vars) {
+            dto.setVariables(castMap(vars));
+        }
+        Integer sortNo = argIntOrNull(args, "sortNo");
+        if (sortNo != null) {
+            dto.setSortNo(sortNo);
+        }
+        Map<String, Object> binding = demandAppService.addBinding(demandId, dto);
         DemandApi.Snapshot snap = demandApi.load(demandId);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("demandId", demandId);
         out.put("sourceId", sourceId);
+        out.put("demandSourceId", binding.get("demandSourceId"));
+        out.put("sourceKey", binding.get("sourceKey"));
         if (snap != null) {
             out.put("sourceType", snap.sourceType());
             out.put("status", snap.status());
         }
-        out.put("note", "需求已关联数据源；下一步可用 update_technical_mappings 补全字段映射");
+        out.put("note", "需求已关联数据源绑定；多源绑定后可调用 create_job（传 demandSourceId）为每个数据源分别创建任务");
         return out;
     }
 
@@ -1295,10 +1500,14 @@ public class AgentToolService {
         return out;
     }
 
-    /** 高危：创建采集任务（需求须已关联数据源且映射完整，Cron 合法）。 */
+    /** 高危：创建采集任务（需求须已关联数据源且映射完整，Cron 合法；多源需指定 demandSourceId）。 */
     private Map<String, Object> createJob(Map<String, Object> args) {
         JobDTO dto = new JobDTO();
         dto.setDemandId(requireArg(args, "demandId"));
+        String demandSourceId = argStr(args, "demandSourceId");
+        if (StringUtils.hasText(demandSourceId)) {
+            dto.setDemandSourceId(demandSourceId);
+        }
         dto.setJobName(requireArg(args, "jobName"));
         dto.setCronExpr(requireArg(args, "cronExpr"));
         Object deps = args.get("dependsOn");
@@ -1344,6 +1553,8 @@ public class AgentToolService {
         out.put("jobName", job.getJobName());
         out.put("demandId", job.getDemandId());
         out.put("sourceId", job.getSourceId());
+        out.put("demandSourceId", job.getDemandSourceId());
+        out.put("sourceKey", job.getSourceKey());
         out.put("cronExpr", job.getCronExpr());
         out.put("jobStatus", job.getJobStatus());
         out.put("note", "采集任务已创建并关联需求；下一步可用 run_job 手动触发执行");
@@ -1372,7 +1583,8 @@ public class AgentToolService {
         String keyword = argStr(args, "keyword");
         int limit = clamp(argInt(args, "limit", 10), 1, 50);
         StringBuilder sql = new StringBuilder("SELECT job_id AS jobId, job_name AS jobName, demand_id AS demandId, "
-                + "source_id AS sourceId, cron_expr AS cronExpr, job_status AS jobStatus, "
+                + "source_id AS sourceId, demand_source_id AS demandSourceId, source_key AS sourceKey, "
+                + "cron_expr AS cronExpr, job_status AS jobStatus, "
                 + "last_exec_status AS lastExecStatus, last_exec_time AS lastExecTime, "
                 + "exec_type_default AS execTypeDefault, owner_id AS ownerId FROM collect_job WHERE is_deleted = 0");
         List<Object> params = new ArrayList<>();
@@ -1408,6 +1620,7 @@ public class AgentToolService {
     private List<Map<String, Object>> listExecutions(String demandId, String jobId, int limit) {
         try {
             StringBuilder sql = new StringBuilder("SELECT log_id AS logId, job_id AS jobId, demand_id AS demandId, "
+                    + "demand_source_id AS demandSourceId, source_key AS sourceKey, "
                     + "trace_id AS traceId, batch_no AS batchNo, start_time AS startTime, end_time AS endTime, "
                     + "duration, row_count AS rowCount, exec_status AS execStatus, exec_type AS execType, "
                     + "trigger_type AS triggerType, error_msg AS errorMsg FROM job_exec_log WHERE 1=1");
@@ -3761,23 +3974,32 @@ public class AgentToolService {
     private static final List<String[]> PLATFORM_KNOWLEDGE = List.of(
             new String[]{"采集主流程", "主流程,流程,步骤,业务线和角色",
                     "标准流程：1) 需求提交者在需求登记创建采集需求（字段清单+授权依据）并提交审核，也可在 AI 工作台由需求提交助手经确认卡片确认后创建（初始「待审核」，字段上限 150，对话中不支持上传附件）；2) 审核者在审批中心通过需求后状态变为「开发中」；"
-                            + "3) 采集执行者关联已有数据源（仅开发中且未绑定时，绑定后状态「采集中」）；4) 补全技术映射（每个字段需 sourceField 或 defaultValue，需提交全量字段）；"
-                            + "5) 创建采集任务（需映射完整且 Cron 合法，创建后需求进入「已完成」）；6) 手动触发任务执行，查看结果表、质量与告警。"},
+                            + "3) 采集执行者关联已有数据源（可绑定多个数据源，每个绑定有 sourceKey、sourceConfig 覆盖与 variables 取值；绑定后需求状态「采集中」）；4) 补全技术映射（每个字段需 sourceField 或 defaultValue，需提交全量字段）；"
+                            + "5) 创建采集任务（每个数据源绑定单独建一条任务，创建后需求进入「已完成」）；6) 手动触发任务执行，查看结果表、质量与告警。"},
             new String[]{"角色与权限", "角色,权限,提交者,执行者,治理者,审核者,管理员,RBAC",
                     "角色：需求提交者（注册/编辑/查重需求，查看审批与结果）、采集执行者（管理数据源/关联需求/补全技术映射/建任务/触发执行/查看结果、质量、告警）、"
                             + "数据治理者（质量规则与批次治理、血缘、脱敏、审计）、审核者（需求与脚本/映射草案审批、审计与质量只读）、管理者（全部权限）。AI 工具按当前登录用户的真实权限校验，越权会被拒绝。"},
             new String[]{"数据源类型与配置", "数据源,DB,API,FILE,SERVICE,连接配置,connConfig",
                     "支持 DB/API/FILE/SERVICE。DB 连接配置常用 url、username、password、sql；API 常用 url 或 baseUrl+listPath；"
-                            + "FILE 常用 path（本地目录）、delimiter、encoding、hasHeader；SERVICE 需 baseUrl、endpoint、resultTable 或 resultTables、incrementalColumn。密码类凭据加密存储，AI 只看到脱敏值，创建数据源后建议先做 test_source 连通性测试。"},
+                            + "FILE 常用 path（本地目录，支持 rootPath 限定根目录）、delimiter、encoding、hasHeader；SERVICE 需 baseUrl、endpoint、resultTable 或 resultTables、incrementalColumn。"
+                            + "连接配置或绑定参数中可使用模板变量：${var:默认值} 引用绑定 variables，${watermark}、${lastSuccessTime}、${batchNo}、${maxRows}、${page}、${round} 等系统变量；DB 的 SQL 参数以 __sdp_sql_params 绑定防注入。"
+                            + "密码类凭据加密存储，AI 只看到脱敏值，创建数据源后建议先做 test_source 连通性测试。"},
             new String[]{"技术映射补全", "技术映射,映射,sourceField,defaultValue,resultField,tableKey",
                     "技术映射在需求审核通过后由执行者补全：每个字段必须填 sourceField 或 defaultValue；结果表已有数据时不允许调整 tableKey；"
                             + "修改源字段或 tableKey 会同步重建结果表并重置关联任务水位。update_technical_mappings 支持只提交要修改的字段，工具层会与现有映射合并后全量提交。"},
             new String[]{"采集任务与调度", "任务,Cron,调度,触发,dependsOn,DAG",
-                    "采集任务使用 Quartz Cron（6/7 位，如 0 0/10 * * * ?）；创建前置：需求已关联数据源、技术映射完整、依赖任务存在且无环；新建任务默认「停用」（不参与定时调度）；"
-                            + "手动触发不受启停限制，需 job:run 权限；同数据源或同需求的并发调度可能产生冲突，可在调度时间轴查看。"},
+                    "采集任务使用 Quartz Cron（6/7 位，如 0 0/10 * * * ?）；创建前置：需求已关联数据源绑定（多源时需指定 demandSourceId）、技术映射完整、依赖任务存在且无环；新建任务默认「停用」（不参与定时调度）；"
+                            + "手动触发不受启停限制，需 job:run 权限；同数据源并发调度可能产生冲突（需求关联多个数据源时按绑定区分，不同绑定互不冲突），可在调度时间轴查看；"
+                            + "执行时按数据源配置的 rateLimit/minInterval 进程内同源串行限流。"},
             new String[]{"采集结果与质量", "结果,结果表,质量,质量分,批次,quality_result,result_table_meta",
-                    "采集结果物理表按需求分表（默认表 r_<demandId 小写>，数据服务多结果表按 tableKey 分子表）；result_table_meta 记录累计行数、最近批次和最近采集时间；"
-                            + "quality_result 按批次记录 total_count/pass_count/fail_count/score/batch_passed，可用 quality_overview 查看通过率与失败批次。"},
+                    "采集结果物理表按需求分表（默认表 r_<demandId 小写>，数据服务多结果表按 tableKey 分子表）；多数据源绑定按来源分表，非默认绑定（sourceKey≠default）的有效 tableKey 为 sourceKey__tableKey 或纯 sourceKey，单源默认绑定保持原表名兼容；result_table_meta 记录累计行数、最近批次和最近采集时间；"
+                            + "job_exec_log 记录每次执行的 demandSourceId/sourceKey/source_id 来源标识；quality_result 按批次记录 total_count/pass_count/fail_count/score/batch_passed，可用 quality_overview 查看通过率与失败批次。"},
+            new String[]{"参数变量与多源绑定", "参数变量,variables,sourceKey,绑定,多源,模板,demandSourceId,source-bindings,分表",
+                    "需求可绑定多个数据源（demand_source：demand_id、source_id、source_key、source_config、variables、sort_no、status），单源或存量绑定 source_key 为 default；"
+                            + "sourceKey 规则 [A-Za-z][A-Za-z0-9_]{0,11}，同一需求内唯一；绑定弹窗按数据源类型的 bindingSchema（可覆盖键）与 variableDefs（变量定义：key/type/required/default/options/secret）填写并做带参试运行；"
+                            + "接口：GET/POST /api/v1/demands/{id}/source-bindings、PUT/DELETE /api/v1/demands/{id}/source-bindings/{bindingId}；"
+                            + "变量可在 sourceConfig/connConfig 中以 ${变量名} 或 ${变量名:默认值} 模板引用，也可在测试（POST /api/v1/sources/{id}/test 带 bindingParams/variables）和 AI 工具 test_source/get_source_schema（传 bindingId 或 demandId+sourceKey 及 bindingParams）中带参试运行；"
+                            + "多源时每个绑定单独创建任务（collect_job.demand_source_id/source_key），执行与结果按来源隔离，非默认绑定有效 tableKey 不可超过 40 字符且仅含字母数字下划线。"},
             new String[]{"告警与监控", "告警,监控,alert_record,认领,关闭",
                     "告警记录存于 alert_record，level 为 P0/P1/P2 等级，handle_status 表示处理状态（待处理/处理中/已关闭等）；"
                             + "执行者可查看、认领和关闭本人任务的告警；告警规则由管理者或治理者维护。"},
@@ -3796,13 +4018,14 @@ public class AgentToolService {
                             + "结果导出需 result:export 权限。AI 执行的每个工具调用同样写入审计（module=agent, action=tool.<name>）。"},
             new String[]{"AI 助手能力与安全", "AI,助手,工作台,抽屉,工具,确认,高危",
                     "AI 助手提供独立工作台（/ai）和全局右侧抽屉，按角色提供技能。可查询需求/数据源/任务/执行/结果/质量/告警/审批/审计/平台知识；"
-                            + "高危写操作共 7 个：create_demand（创建需求）、create_source（创建数据源）、bind_demand_source（关联数据源）、update_technical_mappings（补全映射）、create_job（创建任务）、run_job（触发任务）、update_quality_rule（更新质量规则），必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文。"
+                            + "高危写操作共 7 个：create_demand（创建需求）、create_source（创建数据源）、bind_demand_source（关联数据源，支持 sourceKey/sourceConfig/variables 多源绑定）、update_technical_mappings（补全映射）、create_job（创建任务，多源时传 demandSourceId）、run_job（触发任务）、update_quality_rule（更新质量规则），必须经用户在界面二次确认后执行，并记录审计；AI 只按当前用户权限操作，不会泄露凭据明文；"
+                            + "get_source_schema 与 test_source 支持按绑定（bindingId 或 demandId+sourceKey）带 bindingParams/variables 试运行，绑定参数与变量定义随 schema 返回。"
                             + "需求提交助手支持 assess_demand_feasibility（需求可行性评估与语义查重：要素完整性/字段规范/合规门禁/相似需求候选/规范草稿，只读）与 create_demand（高危需确认）；"
                             + "审核助手支持 get_approval_detail（待审 DEMAND/SCRIPT/MAPPING 上下文、风险点与 opinionDraft 审核意见草稿，可在审批中心弹窗一键回填）与 get_demand_version_diff（需求历史版本字段/合规属性差异与风险提示）；"
                             + "数据治理助手支持 quality_root_cause（失败批次根因分析与 fieldClues 字段级线索）、quality_rule_advice（基于历史批次与现有规则的阈值/规则建议）、get_lineage_impact（按资产/需求分析上下游血缘影响，只读）、update_quality_rule（高危需确认，修改质量规则表达式/动作/权重/状态）与 governance_compliance_check（出境评估/对外共享/授权依据/停用规则/未关闭高等级告警/高危 AI 操作合规检查）；"
                             + "平台知识检索 search_knowledge 支持按 category 分类与 sourceType 过滤、关键词/标签命中优先与 Redis 热点缓存。审核与治理写入请先看确认卡片与审计记录。"},
             new String[]{"数据源样例字段", "样例,字段,schema,脱敏,get_source_schema,SERVICE,结果表",
-                    "get_source_schema 会读取数据源配置并拉取样例字段：DB 执行限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样采集服务结果表（不触发采集，按 resultTable/resultTables 解析表名），"
+                    "get_source_schema 会读取数据源配置并拉取样例字段（可选传 bindingId/demandId+sourceKey 按绑定带 bindingParams/variables 采样，并返回 variableDefs 与 bindingConfig）：DB 执行限时查询少量样例行，FILE/API 拉取少量样例行，SERVICE 只读采样采集服务结果表（不触发采集，按 resultTable/resultTables 解析表名），"
                             + "推断字段名与数据类型，样例值经 MaskingService 强制脱敏（敏感字段按规则打码），用于设计字段映射。SERVICE 状态类接口无结果表时返回 EMPTY，凭据已脱敏。"},
             new String[]{"Webhook 结果订阅", "webhook,订阅,回调地址,签名密钥,HMAC,X-SDP-Signature,result.ready,webhook.test,投递,投递记录,重试,补偿,待人工处理,推送",
                     "Webhook 结果订阅位于「系统 → Webhook 推送」（/system/webhooks，权限 webhook:manage，默认管理员与采集执行者拥有；管理员可管理全部订阅，其他用户只能维护本人创建的订阅并查看其投递记录），页面含订阅管理、投递记录、使用说明三个标签页。"

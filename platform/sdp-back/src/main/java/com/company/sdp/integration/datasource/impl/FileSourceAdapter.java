@@ -102,17 +102,32 @@ public class FileSourceAdapter implements SourceAdapter {
     }
 
     /**
-     * 解析采集目标：rootPath（根目录）优先；同时配置相对 path 时拼接为其子路径；
+     * 解析采集目标：rootPath（根目录）优先；同时配置相对 path 时拼接为其子路径（禁止绝对路径、.. 与越界）；
      * 仅配置 path（旧配置）时直接使用 path。
      */
     private Path resolveTarget(Map<String, Object> config) {
         String rootPath = str(config.get("rootPath"));
         String path = str(config.get("path"));
         if (StringUtils.hasText(rootPath) && !"null".equals(rootPath.trim())) {
-            Path base = Paths.get(rootPath.trim());
+            Path base = Paths.get(rootPath.trim()).toAbsolutePath().normalize();
             if (StringUtils.hasText(path) && !"null".equals(path.trim())) {
-                Path rel = Paths.get(path.trim());
-                return rel.isAbsolute() ? rel : base.resolve(rel);
+                String rawRel = path.trim();
+                if (rawRel.contains("..") || rawRel.chars().anyMatch(c -> c < 0x20)) {
+                    throw new IllegalArgumentException("文件子路径禁止包含 .. 或控制字符：" + rawRel);
+                }
+                Path rel = Paths.get(rawRel);
+                if (rel.isAbsolute()) {
+                    throw new IllegalArgumentException("文件子路径必须为相对路径，禁止绝对路径：" + rawRel);
+                }
+                boolean allowSubdir = !"false".equalsIgnoreCase(str(config.get("allowSubdir")));
+                if (!allowSubdir && (rawRel.contains("/") || rawRel.contains("\\"))) {
+                    throw new IllegalArgumentException("当前数据源不允许访问子目录：" + rawRel);
+                }
+                Path target = base.resolve(rel).normalize();
+                if (!target.startsWith(base)) {
+                    throw new IllegalArgumentException("文件路径越界（超出根目录）：" + rawRel);
+                }
+                return target;
             }
             return base;
         }

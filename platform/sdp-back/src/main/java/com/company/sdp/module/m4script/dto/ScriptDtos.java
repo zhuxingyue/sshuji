@@ -29,6 +29,11 @@ public final class ScriptDtos {
         /** manual / ai_generated / imported */
         private String sourceType;
         private String changeNote;
+        /**
+         * 绑定凭证（sandbox-credential-vault）：null=保持不变；空串=解除绑定；
+         * 非空=绑定并写入 params.credential_ref（仅保存凭证ID，不含明文）。
+         */
+        private String credentialRef;
     }
 
     /** 未保存草稿的内联检查。 */
@@ -48,6 +53,8 @@ public final class ScriptDtos {
     public static class DryRunRequest {
         private Map<String, Object> params;
         private List<Map<String, Object>> inputRows;
+        /** 本次试运行使用的凭证：null=按脚本绑定（params.credential_ref）；空串=不注入；非空=临时指定。 */
+        private String credentialRef;
     }
 
     @Data

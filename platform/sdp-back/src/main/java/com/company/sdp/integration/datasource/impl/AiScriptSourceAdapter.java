@@ -1,6 +1,7 @@
 package com.company.sdp.integration.datasource.impl;
 
 import com.company.sdp.integration.datasource.SourceAdapter;
+import com.company.sdp.module.m2credential.application.SandboxCredentialVault;
 import com.company.sdp.module.m4script.application.SandboxExecutionService;
 import com.company.sdp.module.m4script.application.ScriptService;
 import com.company.sdp.module.m4script.domain.ScriptPolicy;
@@ -26,6 +27,11 @@ public class AiScriptSourceAdapter implements SourceAdapter {
 
     public static final String TYPE = "AI_SCRIPT";
 
+    /** 凭据绑定键（与脚本工作台一致：仅保存凭证ID，不含明文）。 */
+    private static final String CREDENTIAL_REF_KEY = "credential_ref";
+    /** 凭据租约有效期 = 任务超时 + 余量（平台与沙箱两侧均夹紧上限）。 */
+    private static final long CREDENTIAL_TTL_MARGIN_MS = 30000L;
+
     private static final String SELECT_SCRIPT = "SELECT script_id AS scriptId, demand_id AS demandId, name, language, "
             + "content, content_hash AS contentHash, status, approved_hash AS approvedHash, "
             + "approved_version AS approvedVersion, last_check_status AS lastCheckStatus, "
@@ -36,13 +42,16 @@ public class AiScriptSourceAdapter implements SourceAdapter {
     private final ObjectMapper objectMapper;
     private final JdbcTemplate bizJdbc;
     private final SandboxExecutionService sandbox;
+    private final SandboxCredentialVault credentialVault;
 
     public AiScriptSourceAdapter(ObjectMapper objectMapper,
                                  @Qualifier("bizJdbcTemplate") JdbcTemplate bizJdbc,
-                                 SandboxExecutionService sandbox) {
+                                 SandboxExecutionService sandbox,
+                                 SandboxCredentialVault credentialVault) {
         this.objectMapper = objectMapper;
         this.bizJdbc = bizJdbc;
         this.sandbox = sandbox;
+        this.credentialVault = credentialVault;
     }
 
     @Override
@@ -80,17 +89,33 @@ public class AiScriptSourceAdapter implements SourceAdapter {
         String batchNo = trimToNull(strOrNull(config.get("__sdp_batchNo")));
         String traceId = trimToNull(strOrNull(config.get("__sdp_traceId")));
 
+        // 凭据短期注入：按脚本绑定的 credential_ref 签发任务级租约，任务结束 finally 回收
+        String credentialRef = resolveCredentialRef(script);
+        SandboxCredentialVault.Lease lease = null;
+        if (credentialRef != null) {
+            try {
+                lease = credentialVault.issue(credentialRef, "SCRIPT_EXEC",
+                        batchNo == null ? scriptId : batchNo, timeoutMs + CREDENTIAL_TTL_MARGIN_MS);
+            } catch (Exception e) {
+                throw new IllegalStateException("脚本绑定凭证不可用：" + e.getMessage(), e);
+            }
+        }
+
         SandboxExecutionService.SubmitSpec spec = new SandboxExecutionService.SubmitSpec(
                 runtime, "execute", content, params, List.of(),
                 parseStrList(script.get("dependencyManifest")), parseStrList(script.get("networkWhitelist")),
                 timeoutMs, "SCRIPT_EXEC", batchNo == null ? "manual" : batchNo, scriptId, traceId,
-                limitRows, timeoutMs + 20000L);
+                limitRows, timeoutMs + 20000L, lease == null ? null : lease.payload());
         SandboxExecutionService.Outcome outcome;
         try {
             outcome = sandbox.submitAndWait(spec);
         } catch (Exception e) {
             // 沙箱不可用/提交被拒/超时：抛出由 JobRunService 统一重试与告警
             throw new IllegalStateException("脚本沙箱提交失败：" + e.getMessage(), e);
+        } finally {
+            if (lease != null) {
+                credentialVault.revoke(lease.leaseId(), "script_exec_end");
+            }
         }
         if (!outcome.succeeded()) {
             String code = StringUtils.hasText(outcome.errorCode()) ? outcome.errorCode() : "EXEC_FAILED";
@@ -164,6 +189,29 @@ public class AiScriptSourceAdapter implements SourceAdapter {
             throw new IllegalStateException("脚本《" + name + "》缺少与当前内容一致的静态安全检查记录，禁止执行；请重新检查并提交审批");
         }
         return script;
+    }
+
+    /** 读取脚本绑定的凭证ID（仅取脚本自身 params，不接受任务配置覆盖）。 */
+    private String resolveCredentialRef(Map<String, Object> script) {
+        Object raw = script.get("params");
+        Map<String, Object> params = null;
+        if (raw instanceof String text && text.trim().startsWith("{")) {
+            try {
+                params = objectMapper.readValue(text, new TypeReference<LinkedHashMap<String, Object>>() {
+                });
+            } catch (Exception ignored) {
+                // 历史脏数据按未绑定处理
+            }
+        } else if (raw instanceof Map<?, ?> map) {
+            Map<String, Object> copied = new LinkedHashMap<>();
+            map.forEach((k, v) -> copied.put(String.valueOf(k), v));
+            params = copied;
+        }
+        if (params == null) {
+            return null;
+        }
+        Object ref = params.get(CREDENTIAL_REF_KEY);
+        return ref != null && StringUtils.hasText(String.valueOf(ref)) ? String.valueOf(ref).trim() : null;
     }
 
     /** 运行参数 = 脚本默认 params ← 需求配置 params ← 水位线/上下文（平台注入，防伪造）。 */

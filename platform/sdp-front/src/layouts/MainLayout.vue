@@ -143,6 +143,7 @@ const GROUP_ICONS: Record<string, string> = {
   蓝图: 'Compass',
   业务主线: 'Files',
   治理与合规: 'CircleCheck',
+  工具与资源: 'Tools',
   系统: 'Setting'
 }
 

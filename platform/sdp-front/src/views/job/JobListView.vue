@@ -31,6 +31,15 @@
               <el-link class="mono" @click="$router.push(`/demands/${row.demandId}`)">{{ row.demandId }}</el-link>
             </template>
           </el-table-column>
+          <el-table-column label="数据源" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag v-if="row.sourceKey" size="small" :type="row.sourceKey === 'default' ? 'info' : 'primary'">
+                {{ row.sourceKey }}
+              </el-tag>
+              <span v-if="row.sourceId" class="mono muted" style="margin-left: 6px">{{ row.sourceId }}</span>
+              <span v-if="!row.sourceKey && !row.sourceId" class="muted">-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="创建人" width="110" show-overflow-tooltip>
             <template #default="{ row }">{{ row.ownerName || row.ownerId || '-' }}</template>
           </el-table-column>

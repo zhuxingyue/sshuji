@@ -1,6 +1,6 @@
 # Phase2.11 · 迭代承诺与重基线方案（M3 收口后正式实施）
 
-> 状态：**已落地到蓝图数据与前端展示**（`blueprintData.ts` 三层承诺制字段 + 未来蓝图页承诺层级展示与筛选）；**流程规则自迭代四（M4）起生效**；本文不新增数据库迁移、不新增业务接口、不改变既有红线。
+> 状态：**已落地到蓝图数据与前端展示**（`blueprintData.ts` 三层承诺制字段 + 未来蓝图页承诺层级展示与筛选）；**流程规则自迭代四（M4）起生效**；本文不新增数据库迁移、不新增业务接口、不改变既有红线。M2 / M3 / M4 / M4.5 已按本文 §1.4 规则完成阶段收口（M4 收口见《Phase2.16-迭代四M4.1批次三实施方案.md》）。
 > 定位：M3 收口窗口对后续路线（M4~M13 与 FUTURE）做一次「重基线」——把蓝图从「全量必达承诺的路线图」调整为「能力地图 + 三层承诺制」，并拆短关键路径、提前埋好底座接缝。
 > 关联：蓝图 `platform/sdp-front/src/views/blueprint/blueprintData.ts`（`Commitment` / `COMMITMENT_META` / 文件末尾 `COMMITTED_BY_STAGE`、`FROZEN_BY_STAGE`、`CLOSURE_RESIDUAL_KEYS`）；`Phase2.10`（迭代三遗留 L-01~L-13 归集）；`Phase2.7`（M6~M10）；`Phase2.8`（M11~M13）；`Phase2.9`（M5.5）；`Phase2.6`（M4.5）。
 > 红线：不影响既有主链路与合规门禁；不降低沙箱隔离 / 凭据不落明文 / 审计 / 高危人工确认 / 唯一受控入库入口 / AI 不可用不影响主链路等红线；私有化交付硬指标（国密信创、KMS、审计防篡改、合规删除）不降级。
@@ -53,7 +53,7 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 
 - 单个迭代 **commit ≤ 12 项**（M4.1 现为 11 项，留 1 项余量）。
 - 同一时间只允许 **1 个「承诺进行中」迭代 + 1 个「准备中」迭代**；其余工作只能以候选池 / 触发式存在。
-- M4 现有候选池 14 项（其中 2 项 L-01/L-02 与遗留相关，1 项 Harness 接缝 L-11 为工程任务）在 M4.1 结束前不排期。
+- M4 现有候选池 14 项（其中 2 项 L-01/L-02 与遗留相关，1 项 Harness 接缝 L-11 为工程任务）在 M4.1 结束前不排期。M4.1 已于 Phase2.16 准出，候选池可按容量启动，并已补登 §3.1 所列余项。
 
 ### 1.4 准出分层
 
@@ -68,8 +68,10 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 | --- | --- | --- | --- | --- |
 | M2 可观测与质量 | doing | **done** | `base-observe`、`sso`、`openapi-doc` 三项 doing 残余 → 承诺层 `candidate`（候选池） | SAML 适配、外部指标/日志聚合、开放 API 多语言 SDK 不再阻塞 M2 收口 |
 | M3 AI 与沙箱底座 | doing | **done** | 13 项遗留 L-01~L-13 已在 Phase2.10 登记承载能力；按本文承诺分层落位 | M3 收口条件：`golden set` 门禁通过、采集闭环与高危确认可用、对话可控可审计、AI 不可用不影响主链路、遗留已登记 |
+| M4 自动化采集（迭代四） | doing | **done**（Phase2.16） | M4.1 承诺 11 项 P0 全部落地（交付率 11/11、溢出 0）；`sandbox-service` doing 残余降为 `candidate`；Phase3 验收项 AU-02 容器级隔离 / AU-04 双视图 / AU-05 轻量需求未完成，回登记 M4.2 候选池 | 按 §1.4「M4.1 P0 全过 + 候选池遗留已登记」收口；M4.2 候选池在 M4.1 准出后按容量启动 |
+| M4.5 数据源通用化与多源任务（迭代五） | doing | **done**（Phase2.15） | 6 项承诺全部落地；L-04 的 FILE/API 样例 schema 稳定性为 P1 候选 | 批次一（Phase2.14）+ 批次二（Phase2.15） |
 
-> 收口后阶段状态：`M0/M1/M2/M3 = done`；`M4 / M4.5 / M5 / M5.5 / M6 / M7 / M8 / M9 / M10 / M11 / M12 / M13 / FUTURE = planned`。
+> 收口后阶段状态：`M0/M1/M2/M3/M4/M4.5 = done`；`M5 / M5.5 / M6 / M7 / M8 / M9 / M10 / M11 / M12 / M13 / FUTURE = planned`。
 
 ---
 
@@ -98,6 +100,8 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 `sandbox-service`（独立服务接入/多实例）、`sandbox-cluster`（集群化与多实例弹性）、`sandbox-scheduler`（分布式调度与租约恢复）、`sandbox-browser`（浏览器驱动与受控网页检索）、`automation-orchestration`（自动化执行编排）、`dual-view`（双视图配置器）、`ai-script-debug-loop`（沙箱试运行与自修复）、`ai-automation-copilot`（AI 自动化编排助手）、`automation-self-healing`（自动化执行自愈建议）、`ai-capability-hub`（能力编排入口与动态工具目录）、`ai-mcp-skill-gateway`（MCP 网关与第三方技能注册表）、`ai-external-connectors`（外部数据连接器与 AI 只读检索）、`ai-requirement-intake`（需求附件解析与草稿回填，Phase2.10 L-01）、`ai-batch-review`（批量审核视图与需求版本关系图，Phase2.10 L-02）。
 
 > 说明：多实例 Worker 池 / 分布式队列 / 浏览器 / MCP / 外部连接器属「基建先行项」，不影响「AI 脚本审批后在沙箱真跑通并受控落表」这条核心闭环，M4.1 跑通后再按容量决定是否启动；Harness 接缝工程项（Phase2.10 L-11）作为 M4 工程任务随 `ai-eval-scale` / `script-test-harness` 落地，不单独占承诺名额。
+>
+> **M4.1 收口结果（Phase2.16）**：上表 11 项 P0 承诺全部落地（承诺交付率 11/11 = 100%、溢出项 0、溢出率 0%），`sandbox-credential-vault` 随批次三落地（见《Phase2.16-迭代四M4.1批次三实施方案.md》）。M4.2 候选池在 M4.1 准出后按容量启动，并新增登记以下余项：AU-02 容器级隔离（承载 `sandbox-cluster`）、AU-04 双视图同步（承载 `dual-view`，本文 §9 建议留 M4.2）、AU-05 轻量需求自动生成（未立项，M4.2 启动前 Grooming 立项或裁剪）、NetworkPolicy/iptables 兜底与 Robots 校验、镜像依赖版本锁定与制品缓存、对象存储临时产物区、输出字段与技术映射一致性自动校验、脚本模板片段复用，以及 `AgentToolService` / `DemandDetailView` 热点文件拆分（§7.2）。
 
 ### 3.2 M4.5 迭代五（承诺 6 项）
 
@@ -194,18 +198,20 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 | `biz/V31` | **已创建** | M4.1 迭代四批次一脚本工作台与沙箱（`V31__iteration4_script_sandbox.sql`：`custom_script` 扩展、`script_check_report`、`script_test_run`、`script_version`、`sandbox_task`、`script:view`/`script:manage`） | 2026-12 落地（Phase2.12）；占用原 M6 占位 `V31`（后续 V32 亦被批次二占用，最终占位顺延为 `V33~V41`，见下行） |
 | `biz/V32` | **已创建** | M4.1 批次二结果包受控入库（`V32__iteration4_ingest_result_envelope.sql`：`result_ingest_record` 入库台账，幂等键 `trace_id + artifact_sha256 + table_key`） | 2026-12 落地（Phase2.13）；占用原 M6 占位 `V32`，M6~M13/M5.5 占位再顺延为 `V33~V41` |
 | `biz/V33` | **已创建** | M4.5 批次一凭证中心与数据源四层底座（`V33__iteration5_credential_vault.sql`：`credential` 凭证表、`data_source.default_config`/`config_version`/`idx_credential_ref`、`credential:view`/`credential:manage`） | 2026-12 落地（Phase2.14）；占用原 M6 占位 `V33`，M6~M13/M5.5 占位再顺延为 `V34~V42` |
-| `V34`（规划占位） | 未创建 | M6 数据服务 / 订阅 / Sink / 语义层 / 对账（约 11 张表） | 原占位 V33 顺延；以 M6 P0 实际范围为准，可能拆表 |
-| `V35`（规划占位） | 未创建 | M7 触发中心（含 L-08）/ 回填重放 / 值守升级 / 通知 | 原占位 V34 顺延；实际编号落地时顺延 |
-| `V36`（规划占位） | 未创建 | M8 敏感发现 / 质量 DSL（L-05）/ 生命周期 / 审计防篡改 / KMS | 原占位 V35 顺延；实际编号落地时顺延 |
-| `V37`（规划占位） | 未创建 | M9 插件 SDK / 配置即代码 / 审批流 / 计量配额（触发式） | 原占位 V36 顺延；触发后才分配 |
-| `V38`（规划占位） | 未创建 | M10 AI 治理控制台 / 知识库 `kb_document`/`kb_chunk`/`kb_version` 等 | 原占位 V37 顺延；实际编号落地时顺延 |
-| `V39`（规划占位） | 未创建 | M11 容量底座（触发式） | 原占位 V38 顺延；触发后才分配 |
-| `V40`（规划占位） | 未创建 | M12 湖仓与极速访问（触发式） | 原占位 V39 顺延；触发后才分配 |
-| `V41`（规划占位） | 未创建 | M13 云上与单元化（触发式） | 原占位 V40 顺延；触发后才分配 |
-| `V42`（规划占位） | 未创建 | M5.5 非结构化采集（P0 最小集） | 原占位 V41 顺延；与 M6 并行，编号按落地先后分配，不锁定 V42 |
-| M4.2 / M4.5 批次二 / 后续迁移 | 未分配 | 沙箱凭据托管（`sandbox-credential-vault`，依赖已解除）/ 参数变量 / 需求多源绑定 / 多源任务 / 非结构化 | 落地时在已有占用编号（V33）之后、与占位按实际先后顺延分配并回填本表 |
+| `biz/V34` | **已创建** | M4.5 批次二参数变量与需求多源绑定（`V34__iteration5_demand_multi_source.sql`：`demand_source` 需求-数据源绑定表、`collect_job.demand_source_id`/`source_key`、存量单源需求回填为默认绑定） | 2026-12 落地（Phase2.15）；占用原 M6 占位 `V34`，M6~M13/M5.5 占位再顺延为 `V35~V43` |
+| `result/V3` | **已创建** | M4.5 批次二多源任务执行日志源标识（`V3__iteration5_exec_log_source.sql`：`job_exec_log` 增 `demand_source_id`/`source_key`/`source_id`） | 2026-12 落地（Phase2.15）；与 `biz/V34` 同批次 |
+| `V35`（规划占位） | 未创建 | M6 数据服务 / 订阅 / Sink / 语义层 / 对账（约 11 张表） | 原占位 V34 顺延；以 M6 P0 实际范围为准，可能拆表 |
+| `V36`（规划占位） | 未创建 | M7 触发中心（含 L-08）/ 回填重放 / 值守升级 / 通知 | 原占位 V35 顺延；实际编号落地时顺延 |
+| `V37`（规划占位） | 未创建 | M8 敏感发现 / 质量 DSL（L-05）/ 生命周期 / 审计防篡改 / KMS | 原占位 V36 顺延；实际编号落地时顺延 |
+| `V38`（规划占位） | 未创建 | M9 插件 SDK / 配置即代码 / 审批流 / 计量配额（触发式） | 原占位 V37 顺延；触发后才分配 |
+| `V39`（规划占位） | 未创建 | M10 AI 治理控制台 / 知识库 `kb_document`/`kb_chunk`/`kb_version` 等 | 原占位 V38 顺延；实际编号落地时顺延 |
+| `V40`（规划占位） | 未创建 | M11 容量底座（触发式） | 原占位 V39 顺延；触发后才分配 |
+| `V41`（规划占位） | 未创建 | M12 湖仓与极速访问（触发式） | 原占位 V40 顺延；触发后才分配 |
+| `V42`（规划占位） | 未创建 | M13 云上与单元化（触发式） | 原占位 V41 顺延；触发后才分配 |
+| `V43`（规划占位） | 未创建 | M5.5 非结构化采集（P0 最小集） | 原占位 V42 顺延；与 M6 并行，编号按落地先后分配，不锁定 V43 |
+| M4.2 / 后续迁移 | 未分配 | 沙箱凭据托管已于 Phase2.16 落地且**未新增迁移**（绑定载体为 `custom_script.params.credential_ref`，租约仅内存存活不入库）；非结构化（M5.5）仍待分配 | 落地时在已有占用编号（V34）之后、与占位按实际先后顺延分配并回填本表 |
 
-> 已发生过的编号冲突：① 原 Phase2.6 规划的 `biz/V30` 被迭代三对话治理占用；② 原本表 `V31`（M6 占位）被 M4.1 批次一实际迁移占用（`V31__iteration4_script_sandbox.sql`），M6~M13/M5.5 占位统一顺延为 `V32~V40`；③ `biz/V32` 被 M4.1 批次二实际迁移占用（`V32__iteration4_ingest_result_envelope.sql`），M6~M13/M5.5 占位再顺延为 `V33~V41`；④ `biz/V33` 被迭代五 M4.5 批次一实际迁移占用（`V33__iteration5_credential_vault.sql`），M6~M13/M5.5 占位再顺延为 `V34~V42`，Phase2.7/2.8/2.9 文档中的旧占位编号以本表为准。本表生效后，新迁移先在本表登记再创建，避免再次冲突。
+> 已发生过的编号冲突：① 原 Phase2.6 规划的 `biz/V30` 被迭代三对话治理占用；② 原本表 `V31`（M6 占位）被 M4.1 批次一实际迁移占用（`V31__iteration4_script_sandbox.sql`），M6~M13/M5.5 占位统一顺延为 `V32~V40`；③ `biz/V32` 被 M4.1 批次二实际迁移占用（`V32__iteration4_ingest_result_envelope.sql`），M6~M13/M5.5 占位再顺延为 `V33~V41`；④ `biz/V33` 被迭代五 M4.5 批次一实际迁移占用（`V33__iteration5_credential_vault.sql`），M6~M13/M5.5 占位再顺延为 `V34~V42`，Phase2.7/2.8/2.9 文档中的旧占位编号以本表为准；⑤ `biz/V34` 被迭代五 M4.5 批次二实际迁移占用（`V34__iteration5_demand_multi_source.sql`）并新增 `result/V3` 执行日志源标识，M6~M13/M5.5 占位再顺延为 `V35~V43`。本表生效后，新迁移先在本表登记再创建，避免再次冲突。
 
 ---
 
@@ -222,8 +228,8 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 
 ### 7.2 门禁与工程纪律
 
-- **主链路冒烟门禁**：在 M4.1 落地时补一份主链路接口冒烟（需求 → 数据源 → 映射 → 任务 → 执行 → 结果 + 越权用例），之后每迭代必跑；AI 侧沿用 `npm run test:gate`（P1 golden 10 + 对话 10 + AI 改稿 14 + ai-eval-scale 80 = 114 用例 + 通过率 ≥95%，并校验脚本语法正确率 ≥95%、映射准确率 ≥90%、每类样本 ≥20）。
-- **热点文件拆分**：`AgentToolService`（约 3953 行）按领域拆工具组、`DemandDetailView` / `BlueprintView` 按区块拆组件——放入 M4.1 / M4.2 各做一次，不单独立项。
+- **主链路冒烟门禁**：在 M4.1 落地时补一份主链路接口冒烟（需求 → 数据源 → 映射 → 任务 → 执行 → 结果 + 越权用例），之后每迭代必跑；AI 侧沿用 `npm run test:gate`（P1 golden 10 + 对话 10 + AI 改稿 14 + ai-eval-scale 80 = 114 用例 + 通过率 ≥95%，并校验脚本语法正确率 ≥95%、映射准确率 ≥90%、每类样本 ≥20）。**M4.1 已落地**：`platform/scripts/smoke-main-link.py`（23 项全通过：主链路 6 步 + 越权 3 项 + AU-05 调试不入库 + AU-08 exec_type 记录）。
+- **热点文件拆分**：`AgentToolService`（约 3953 行）按领域拆工具组、`DemandDetailView` / `BlueprintView` 按区块拆组件——放入 M4.1 / M4.2 各做一次，不单独立项。**M4.1 已做一次**：`BlueprintView.vue` 1432 → 1172 行，能力详情抽屉拆为 `BlueprintCapabilityDrawer.vue`；`AgentToolService`（4252 行）与 `DemandDetailView`（1719 行）留 M4.2。
 - **单一事实源**：蓝图数据 + 每迭代 1 份实施文档 + 发布文档摘要；其余规划文档只保留设计与决策，不再全量双向同步。
 - **每迭代启动前 30 分钟 Grooming**：合并相邻能力、降级非阻塞项、补触发器、刷新承诺清单。
 
@@ -235,7 +241,7 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 | --- | --- |
 | 类型 | `export type Commitment = 'commit' \| 'candidate' \| 'frozen'`；`COMMITMENT_META`（label / tone / hint） |
 | `Capability` 字段 | 新增 `commitment?: Commitment`、`trigger?: string`（原字段不变） |
-| 赋值区块 | 文件末尾 `COMMITTED_BY_STAGE`（M4 11 / M4.5 6 / M5.5 4 / M6 4 / M7 4 / M8 6 / M10 3）、`FROZEN_BY_STAGE`（M9 / M11 / M12 / M13 / FUTURE）、`CLOSURE_RESIDUAL_KEYS`（M2 遗留 3）、其余 planned 默认 `candidate` |
+| 赋值区块 | 文件末尾 `COMMITTED_BY_STAGE`（M4 11 / M4.5 6 / M5.5 4 / M6 4 / M7 4 / M8 6 / M10 3）、`FROZEN_BY_STAGE`（M9 / M11 / M12 / M13 / FUTURE）、`CLOSURE_RESIDUAL_KEYS`（M2 遗留 3 + M4 遗留 `sandbox-service`，共 4）、其余 planned 默认 `candidate` |
 | 校验规则 | 所有 `planned` 必须带合法 `commitment`；`frozen` 必须带 `trigger`；不得重复 key / 越界 stageKey / 悬空 dep / 自依赖（沿用原引用完整性校验并追加承诺校验） |
 | 视图 | 总览图例计数、筛选栏承诺层级下拉、阶段头部承诺/候选/触发计数、能力卡徽标与底栏文案、抽屉承诺层级说明与触发条件 |
 
@@ -243,9 +249,13 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 
 M4.1 批次一落地后复校（Phase2.12）：`TOTAL 157 / dups 0 / badStage 0 / dangling 0 / selfDep 0`，状态 `done 47 / doing 18 / planned 92`，`commitment {commit:37, candidate:33, frozen:32}`（`ai-script-sandbox` 转 done、`sandbox-service` 转 doing 后自动脱离候选池计数），`plannedNoCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。
 
-M4.1 批次二落地后复校（Phase2.13）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 49 / doing 18 / planned 90`，`commitment {commit:35, candidate:33, frozen:32}`（`ai-result-ingest`、`ai-eval-scale` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.1 仅余 `sandbox-credential-vault` 待 M4.5 `credential-vault` 落地后收口。
+M4.1 批次二落地后复校（Phase2.13）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 49 / doing 18 / planned 90`，`commitment {commit:35, candidate:33, frozen:32}`（`ai-result-ingest`、`ai-eval-scale` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.1 仅余 `sandbox-credential-vault` 待 M4.5 `credential-vault` 落地后收口（后于批次三 Phase2.16 落地并完成 M4 收口）。
 
-M4.5 批次一落地后复校（Phase2.14）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 52 / doing 18 / planned 87`，阶段状态 `done 4 / doing 2 / planned 11`（M4.5 转 doing），`commitment {commit:32, candidate:33, frozen:32}`（`source-type-registry`、`credential-vault`、`source-config-layers` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.5 余 `param-variables` / `demand-multi-source` / `job-multi-source` 待批次二；M4.1 `sandbox-credential-vault` 依赖已解除（归 M4.2）。
+M4.5 批次一落地后复校（Phase2.14）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 52 / doing 18 / planned 87`，阶段状态 `done 4 / doing 2 / planned 11`（M4.5 转 doing），`commitment {commit:32, candidate:33, frozen:32}`（`source-type-registry`、`credential-vault`、`source-config-layers` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.5 余 `param-variables` / `demand-multi-source` / `job-multi-source` 待批次二；M4.1 `sandbox-credential-vault` 依赖已解除（后于批次三 Phase2.16 落地）。
+
+M4.5 批次二落地后复校（Phase2.15）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 55 / doing 18 / planned 84`，阶段状态 `done 5 / doing 1 / planned 11`（M4.5 6 项承诺全部转 done，阶段 M4.5 由 doing 转 done），`commitment {commit:29, candidate:33, frozen:32}`（`param-variables`、`demand-multi-source`、`job-multi-source` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.5 6 项已承诺能力全部落地（`sandbox-credential-vault` 依赖已解除，后于 M4.1 批次三 Phase2.16 落地）；本批次实际占用 `biz/V34` 与新增 `result/V3`，占位已顺延为 `biz/V35~V43`（见 §6）。
+
+M4.1 批次三落地与 M4 收口后复校（Phase2.16）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 63 / doing 11 / planned 83`，阶段状态 `done 6 / planned 11`（M4 由 doing 转 done），`commitment {commit:21, candidate:34, frozen:32}`（M4.1 承诺 11 项全部转 done 后脱离承诺计数；`sandbox-service` 由无承诺层级显式登记为 `candidate`），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。本批次**未新增迁移**；M4.1 承诺交付率 11/11、溢出 0，Phase3 验收项 AU-02 / AU-04 / AU-05 未完成并已回登记 M4.2 候选池（见 §3.1）。
 
 ---
 
@@ -254,10 +264,10 @@ M4.5 批次一落地后复校（Phase2.14）：`TOTAL 157 / dups 0 / badStage 0 
 | 事项 | 影响 | 建议 |
 | --- | --- | --- |
 | 触发阈值初值（5 亿行 / 100 万元数据 / 20 亿行 / 5 万 QPS / 3 个外部连接器） | 决定 M9/M11~M13 何时启动 | 需业务负责人确认；可按实际客户规模调整后再改 `FROZEN_BY_STAGE` |
-| M4.1 承诺集是否纳入 `dual-view` | M4.1 已 11 项（上限 12），仅剩 1 个余量 | 建议 `dual-view` 留在 M4.2，先保证沙箱闭环 + 质量门 |
+| M4.1 承诺集是否纳入 `dual-view` | M4.1 已 11 项（上限 12），仅剩 1 个余量 | 建议 `dual-view` 留在 M4.2，先保证沙箱闭环 + 质量门（**已确认**：M4.1 以 11 项收口，`dual-view` 留 M4.2 候选池，见 Phase2.16 §7.4） |
 | M2 收口遗留（SAML / 外部指标日志 / 多语言 SDK） | 客户是否有 SSO 合规硬要求 | 若合同要求，单项升回 `commit`，其余留候选池 |
 | M8 国密信创确认 | 私有化交付验收 | 保留 P0；若首个交付环境不要求，可临时降为 P1 并写明触发条件 |
-| 主链路冒烟门禁排期 | 后续回归成本 | 放进 M4.1，不单独立项 |
+| 主链路冒烟门禁排期 | 后续回归成本 | 放进 M4.1，不单独立项（**已落地**：`platform/scripts/smoke-main-link.py`，23 项全通过，见 Phase2.16 §2.4） |
 
 ---
 
@@ -267,3 +277,4 @@ M4.5 批次一落地后复校（Phase2.14）：`TOTAL 157 / dups 0 / badStage 0 
 - 蓝图页：`platform/sdp-front/src/views/blueprint/BlueprintView.vue`（承诺层级图例、筛选、阶段计数、能力徽标、抽屉说明与触发条件）
 - 规划文档：`Phase2.10`（加承诺层级说明 blockquote）、`Phase2.7`（承诺层级与 M9/M10 重基线说明）、`Phase2.8`（M11~M13 触发式说明）、`Phase2.9`（M5.5 P0 最小集并行说明）、`Phase2.5` §13（重基线指针）
 - 入口文档：`采集平台/README.md`（文档索引与配置说明新增 Phase2.11）、`发布文档.md`（头部版本说明、交付物清单、未来蓝图验收与后续演进）、`platform/agent-service/README.md`（后续演进补充承诺层级指针）
+- M4.1 批次三与 M4 收口（Phase2.16）：`交付方案/Phase2.16-迭代四M4.1批次三实施方案.md`；蓝图 `blueprintData.ts`（M4 转 done、11 项承诺转 done、`sandbox-service` 入 `CLOSURE_RESIDUAL_KEYS`）；`BlueprintCapabilityDrawer.vue`（热点拆分）；`platform/scripts/smoke-main-link.py`（主链路冒烟门禁）；`platform/sandbox-service/README.md`（凭据短期注入协议）

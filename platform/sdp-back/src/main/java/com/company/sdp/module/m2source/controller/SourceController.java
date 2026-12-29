@@ -85,10 +85,18 @@ public class SourceController {
         return R.ok();
     }
 
+    /** 连通性测试：可选 body 为绑定参数（含 variables），区分连接探测与带参试运行。 */
     @PostMapping("/{id}/test")
     @PreAuthorize("hasAuthority('source:manage')")
-    public R<Map<String, Object>> test(@PathVariable String id) {
-        return R.ok(sourceAppService.test(id));
+    public R<Map<String, Object>> test(@PathVariable String id,
+                                       @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> binding = body;
+        if (body != null && body.get("bindingParams") instanceof Map<?, ?> nested) {
+            Map<String, Object> converted = new java.util.LinkedHashMap<>();
+            nested.forEach((k, v) -> converted.put(String.valueOf(k), v));
+            binding = converted;
+        }
+        return R.ok(sourceAppService.test(id, binding));
     }
 
     /** FR-08 Robots 遵从：校验网页类数据源的 robots.txt 并留存校验结果。 */

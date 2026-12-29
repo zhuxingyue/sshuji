@@ -6,6 +6,7 @@ import com.company.sdp.module.m1demand.application.AttachmentAppService;
 import com.company.sdp.module.m1demand.application.DemandAppService;
 import com.company.sdp.module.m1demand.dto.DemandChangeDTO;
 import com.company.sdp.module.m1demand.dto.DemandDTO;
+import com.company.sdp.module.m1demand.dto.DemandSourceDTO;
 import com.company.sdp.module.m1demand.entity.CollectDemand;
 import com.company.sdp.module.m1demand.entity.FieldMapping;
 import jakarta.validation.Valid;
@@ -110,6 +111,36 @@ public class DemandController {
     @PreAuthorize("hasAuthority('source:manage')")
     public R<CollectDemand> bindSource(@PathVariable String id, @Valid @RequestBody BindSourceDTO dto) {
         return R.ok(demandAppService.bindSource(id, dto.getSourceId()));
+    }
+
+    // ---------------- 需求多数据源绑定（M4.5 批次二） ----------------
+
+    @GetMapping("/{id}/source-bindings")
+    @PreAuthorize("hasAuthority('demand:view')")
+    public R<List<Map<String, Object>>> sourceBindings(@PathVariable String id) {
+        return R.ok(demandAppService.sourceBindings(id));
+    }
+
+    @PostMapping("/{id}/source-bindings")
+    @PreAuthorize("hasAuthority('source:manage')")
+    public R<Map<String, Object>> addBinding(@PathVariable String id,
+                                             @Valid @RequestBody DemandSourceDTO dto) {
+        return R.ok(demandAppService.addBinding(id, dto));
+    }
+
+    @PutMapping("/{id}/source-bindings/{bindingId}")
+    @PreAuthorize("hasAuthority('source:manage')")
+    public R<Map<String, Object>> updateBinding(@PathVariable String id,
+                                                @PathVariable String bindingId,
+                                                @RequestBody DemandSourceDTO dto) {
+        return R.ok(demandAppService.updateBinding(id, bindingId, dto));
+    }
+
+    @DeleteMapping("/{id}/source-bindings/{bindingId}")
+    @PreAuthorize("hasAuthority('source:manage')")
+    public R<Void> deleteBinding(@PathVariable String id, @PathVariable String bindingId) {
+        demandAppService.deleteBinding(id, bindingId);
+        return R.ok();
     }
 
     /** 变更：已关联数据源/任务的需求更换数据源或任务，不重新审核。 */

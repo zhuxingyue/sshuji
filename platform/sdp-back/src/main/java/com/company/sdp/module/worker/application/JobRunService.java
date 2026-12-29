@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.sdp.common.lock.DistributedLock;
 import com.company.sdp.integration.queue.JobMessage;
 import com.company.sdp.module.m1demand.api.DemandApi;
+import com.company.sdp.module.m2source.api.SourceApi;
 import com.company.sdp.module.m8schedule.entity.CollectJob;
 import com.company.sdp.module.m8schedule.mapper.JobMapper;
 import com.company.sdp.module.monitor.application.AlertService;
@@ -43,6 +44,7 @@ public class JobRunService {
     private final DistributedLock distributedLock;
     private final ObjectMapper objectMapper;
     private final DemandApi demandApi;
+    private final SourceApi sourceApi;
 
     @Value("${sdp.worker.retry-delay-cap-seconds:30}")
     private int retryDelayCapSeconds;
@@ -83,7 +85,8 @@ public class JobRunService {
                 return;
             }
             logId = resultRepository.insertExecLog(job.getJobId(), job.getDemandId(), message.traceId(),
-                    message.batchNo(), start, execType, message.triggerType());
+                    message.batchNo(), start, execType, message.triggerType(),
+                    job.getDemandSourceId(), job.getSourceKey(), job.getSourceId());
             updateJobStatus(job, "运行中", start);
             CollectExecutor.ExecResult result = executeWithRetry(job, message, logId, execType);
             try {
@@ -104,8 +107,10 @@ public class JobRunService {
                 resultRepository.finishExecLog(logId, start, end, 0, "失败", msg);
             }
             updateJobStatus(job, "失败", end);
+            String sourceSuffix = StringUtils.hasText(job.getSourceKey()) && !"default".equals(job.getSourceKey())
+                    ? "（数据源：" + job.getSourceKey() + "）" : "";
             alertService.raiseJobFailure(job.getJobId(), job.getDemandId(),
-                    "任务《" + job.getJobName() + "》执行失败：" + msg);
+                    "任务《" + job.getJobName() + "》执行失败" + sourceSuffix + "：" + msg);
             log.error("任务执行失败 jobId={} batchNo={}", job.getJobId(), message.batchNo(), e);
         } finally {
             distributedLock.unlock(lockKey, token);
@@ -121,7 +126,8 @@ public class JobRunService {
                     StringUtils.hasText(traceId) ? traceId : com.company.sdp.common.Ids.traceId(),
                     StringUtils.hasText(batchNo) ? batchNo : com.company.sdp.common.Ids.batchNo(job.getJobId()),
                     now, StringUtils.hasText(execType) ? execType : job.getExecTypeDefault(),
-                    StringUtils.hasText(triggerType) ? triggerType : "CRON", reason);
+                    StringUtils.hasText(triggerType) ? triggerType : "CRON", reason,
+                    job.getDemandSourceId(), job.getSourceKey(), job.getSourceId());
             updateJobStatus(job, "跳过", now);
         } catch (Exception e) {
             log.warn("记录跳过日志失败 jobId={}: {}", job.getJobId(), e.getMessage());
@@ -231,7 +237,16 @@ public class JobRunService {
         }
         try {
             DemandApi.Snapshot demand = demandApi.load(job.getDemandId());
-            if (demand != null && "AI_SCRIPT".equals(demand.sourceType())) {
+            String sourceType = null;
+            String sourceId = StringUtils.hasText(job.getSourceId()) ? job.getSourceId()
+                    : (demand == null ? null : demand.sourceId());
+            if (StringUtils.hasText(sourceId)) {
+                sourceType = sourceApi.sourceType(sourceId);
+            }
+            if (!StringUtils.hasText(sourceType) && demand != null) {
+                sourceType = demand.sourceType();
+            }
+            if ("AI_SCRIPT".equals(sourceType)) {
                 return "ai_generated";
             }
         } catch (Exception e) {
