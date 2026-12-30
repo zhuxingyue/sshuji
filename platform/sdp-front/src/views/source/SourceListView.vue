@@ -153,31 +153,84 @@
 
         <!-- 数据服务：对接已开发的采集执行服务 -->
         <template v-else-if="form.sourceType === 'SERVICE'">
-          <el-form-item label="采集服务地址" required>
-            <el-input v-model="form.serviceBaseUrl" class="mono" placeholder="例如：http://127.0.0.1:5600" />
-            <div class="muted tip">已开发的采集执行服务（collection_execute_service）地址，需平台后端可直接访问。</div>
+          <el-form-item label="采集服务节点" required>
+            <el-radio-group v-model="form.serviceNodeMode" @change="onServiceNodeModeChange">
+              <el-radio-button value="AUTO">自动（节点池）</el-radio-button>
+              <el-radio-button value="FIXED">指定固定节点</el-radio-button>
+            </el-radio-group>
+            <div v-if="form.serviceNodeMode === 'AUTO'" class="muted tip">
+              <template v-if="serviceCatalog.nodes.length">
+                按节点池健康状态与权重自动选择，触发失败自动切换下一节点（共 {{ serviceCatalog.nodes.length }} 个节点，可用 {{ availableServiceNodeCount }} 个）。
+              </template>
+              <template v-else>
+                尚未配置节点池，将使用默认地址：<span class="mono">{{ serviceCatalog.defaultBaseUrl || '-' }}</span>。
+              </template>
+              <el-link type="primary" @click="$router.push('/collection-services')">前往数据服务管理维护节点</el-link>
+            </div>
+            <template v-else>
+              <el-select
+                v-model="form.serviceBaseUrl"
+                filterable
+                allow-create
+                default-first-option
+                placeholder="选择或输入采集服务节点地址"
+                style="width: 100%; margin-top: 8px"
+              >
+                <el-option
+                  v-for="n in serviceCatalog.nodes"
+                  :key="n.nodeId"
+                  :label="`${n.nodeName}（${n.baseUrl}）`"
+                  :value="n.baseUrl"
+                  :disabled="n.status === '停用'"
+                >
+                  <span>{{ n.nodeName }}</span>
+                  <span class="muted" style="float: right">{{ n.baseUrl }}<template v-if="n.status === '停用'"> · 已停用</template></span>
+                </el-option>
+              </el-select>
+              <div class="muted tip">固定节点不参与自动切换，节点异常时触发会直接失败；需要自动容灾请选择「自动（节点池）」。节点池外的旧地址也可继续固定使用。</div>
+            </template>
           </el-form-item>
-          <el-form-item label="采集平台" required>
-            <el-select v-model="form.servicePlatform" placeholder="选择采集平台" style="width: 100%" @change="onServicePlatformChange">
-              <el-option v-for="p in serviceCatalog.platforms" :key="p.platform" :label="`${p.name}（${p.platform}）`" :value="p.platform">
+          <el-form-item label="数据服务" required>
+            <el-select v-model="form.serviceId" placeholder="选择数据服务" style="width: 100%" @change="onServicePlatformChange">
+              <el-option
+                v-for="p in serviceCatalog.platforms"
+                :key="p.serviceId || p.platform"
+                :label="`${p.name}（${p.platform}）`"
+                :value="p.serviceId || p.platform"
+                :disabled="p.status === '停用'"
+              >
                 <span>{{ p.name }}</span>
-                <span class="muted" style="float: right">{{ p.platform }}</span>
+                <span class="muted" style="float: right">{{ p.platform }}<template v-if="p.status === '停用'"> · 已停用</template></span>
               </el-option>
             </el-select>
             <div v-if="currentServicePlatform?.description" class="muted tip">{{ currentServicePlatform.description }}</div>
           </el-form-item>
-          <el-form-item label="采集接口" required>
-            <el-select v-model="form.serviceEndpoint" placeholder="选择采集接口" style="width: 100%" @change="onServiceActionChange">
-              <el-option v-for="a in currentServiceActions" :key="a.endpoint" :label="`${a.name}（${a.endpoint}）`" :value="a.endpoint">
+          <el-form-item label="服务功能" required>
+            <el-select v-model="form.serviceActionId" placeholder="选择服务功能" style="width: 100%" @change="onServiceActionChange">
+              <el-option
+                v-for="a in currentServiceActions"
+                :key="a.actionId || a.endpoint"
+                :label="`${a.name}（${a.endpoint}）`"
+                :value="a.actionId || a.endpoint"
+                :disabled="a.status === '停用'"
+              >
                 <span>{{ a.name }}</span>
-                <span class="muted" style="float: right">{{ a.endpoint }}</span>
+                <span class="muted" style="float: right">{{ a.endpoint }} · {{ a.httpMethod || a.method || 'GET' }}</span>
               </el-option>
             </el-select>
             <div v-if="currentServiceAction" class="muted tip">
-              {{ currentServiceAction.description }} · 状态接口：<span class="mono">{{ currentServiceAction.statusPath }}</span>
+              {{ currentServiceAction.description }}
+              · 请求方式：<el-tag size="small" :type="serviceMethodTag">{{ currentServiceMethod }}</el-tag>
+              <template v-if="currentServiceMethod !== 'GET'">
+                · 参数位置：{{ currentServiceParamLocation === 'BODY' ? 'JSON 请求体（BODY）' : '查询参数（QUERY）' }}
+              </template>
+              · 状态接口：<span class="mono">{{ currentServiceAction.statusPath || '-' }}</span>
             </div>
           </el-form-item>
-          <el-form-item v-if="currentServiceResultTables.length" label="结果表" required>
+          <el-form-item v-if="currentServiceAction?.statusOnly" label="结果表">
+            <div class="muted tip">该接口为服务状态/存活查询接口，不产出结果表数据，无需配置结果表。</div>
+          </el-form-item>
+          <el-form-item v-else-if="currentServiceResultTables.length" label="结果表" required>
             <el-select
               v-model="form.serviceResultTables"
               placeholder="选择采集服务结果表（可多选）"
@@ -201,7 +254,7 @@
             <div class="muted tip">可勾选一张或多张结果表；触发采集后只触发一次并等待后台任务完成，再按各表增量字段分别增量读取新增行，经字段映射写入平台采集结果表。</div>
           </el-form-item>
           <el-form-item v-else label="结果表">
-            <div class="muted tip">该接口为服务状态/存活查询接口，不产出结果表数据，无需配置结果表。</div>
+            <div class="muted tip">该服务功能未配置结果表，请先在「数据服务管理」中维护，或在下方填写结果表。</div>
           </el-form-item>
           <el-form-item v-if="form.serviceResultTables.length" label="增量字段">
             <div class="service-table-grid">
@@ -215,11 +268,34 @@
           <el-form-item v-if="currentServiceActionParams.length" label="采集参数">
             <div class="param-grid">
               <div v-for="p in currentServiceActionParams" :key="p.name" class="param-item">
-                <div class="param-label">{{ p.label }}<span v-if="p.required" class="req-mark">*</span></div>
-                <el-input v-model="form.serviceParams[p.name]" :placeholder="p.placeholder" clearable />
+                <div class="param-label">{{ p.label || p.name }}<span v-if="p.required" class="req-mark">*</span></div>
+                <el-select
+                  v-if="p.options && p.options.length"
+                  v-model="form.serviceParams[p.name]"
+                  :placeholder="p.placeholder || '请选择'"
+                  clearable
+                  style="width: 100%"
+                >
+                  <el-option v-for="opt in p.options" :key="opt" :label="opt" :value="opt" />
+                </el-select>
+                <el-input
+                  v-else
+                  v-model="form.serviceParams[p.name]"
+                  :type="p.type === 'textarea' ? 'textarea' : 'text'"
+                  :placeholder="p.placeholder"
+                  clearable
+                />
               </div>
             </div>
-            <div class="muted tip">参数以查询参数（GET query）透传给采集服务，留空则不传。</div>
+            <div class="muted tip">
+              <template v-if="currentServiceMethod !== 'GET' && currentServiceParamLocation === 'BODY'">
+                参数以 JSON 请求体（BODY）提交给采集服务，留空则不传。
+              </template>
+              <template v-else>
+                参数以查询参数（query）透传给采集服务，留空则不传。
+              </template>
+              参数定义与请求方式在「数据服务管理」中维护。
+            </div>
           </el-form-item>
           <el-form-item v-if="!serviceCatalog.platforms.length" label=" ">
             <el-alert type="warning" :closable="false" title="采集服务目录加载失败，请刷新页面重试" />
@@ -302,8 +378,11 @@ import { useUserStore } from '@/stores/user'
 interface ServiceParamDef {
   name: string
   label: string
+  type?: string
   placeholder?: string
+  defaultValue?: string
   required?: boolean
+  options?: string[] | null
 }
 
 interface ServiceResultTableDef {
@@ -313,19 +392,44 @@ interface ServiceResultTableDef {
 }
 
 interface ServiceActionDef {
+  actionId: string
+  serviceId: string
   action: string
+  actionCode?: string
   name: string
+  actionName?: string
   endpoint: string
   statusPath: string
   description?: string
+  httpMethod?: string
+  method?: string
+  paramLocation?: string
+  statusOnly?: boolean
+  status?: string
   params: ServiceParamDef[]
   resultTables?: ServiceResultTableDef[]
 }
 
+interface ServiceNodeDef {
+  nodeId: string
+  nodeName: string
+  baseUrl: string
+  weight?: number
+  status: string
+  healthy?: boolean
+  lastProbeOk?: boolean | null
+  lastProbeTime?: string | null
+  lastLatencyMs?: number | null
+  lastError?: string | null
+}
+
 interface ServicePlatformDef {
   platform: string
+  serviceId: string
+  serviceCode?: string
   name: string
   description?: string
+  status?: string
   actions: ServiceActionDef[]
 }
 
@@ -342,9 +446,10 @@ const sourceTypeSchemas = ref<Record<string, any>>({})
 const query = reactive({ page: 1, pageSize: 10, keyword: '', sourceType: '' })
 const dialog = reactive({ visible: false, editing: false })
 const formRef = ref<FormInstance>()
-const serviceCatalog = reactive<{ defaultBaseUrl: string; platforms: ServicePlatformDef[] }>({
+const serviceCatalog = reactive<{ defaultBaseUrl: string; platforms: ServicePlatformDef[]; nodes: ServiceNodeDef[] }>({
   defaultBaseUrl: '',
-  platforms: []
+  platforms: [],
+  nodes: []
 })
 
 const DEFAULT_TEMPLATES: Record<string, any> = {
@@ -366,9 +471,10 @@ const form = reactive<any>({
   delimiter: '',
   encoding: 'UTF-8',
   hasHeader: true,
+  serviceNodeMode: 'AUTO',
   serviceBaseUrl: '',
-  servicePlatform: '',
-  serviceEndpoint: '',
+  serviceId: '',
+  serviceActionId: '',
   serviceResultTables: [] as string[],
   serviceTableColumns: {} as Record<string, string>,
   serviceParams: {} as Record<string, string>
@@ -401,7 +507,7 @@ const rules = {
 }
 
 const currentServicePlatform = computed(() =>
-  serviceCatalog.platforms.find((p) => p.platform === form.servicePlatform)
+  serviceCatalog.platforms.find((p) => (p.serviceId || p.platform) === form.serviceId)
 )
 const canSelectCredential = computed(() => user.hasPerm('credential:view'))
 const currentTypeSchema = computed(() => sourceTypeSchemas.value[form.sourceType])
@@ -454,18 +560,55 @@ async function loadSourceTypes() {
 }
 const currentServiceActions = computed(() => currentServicePlatform.value?.actions || [])
 const currentServiceAction = computed(() =>
-  currentServiceActions.value.find((a) => a.endpoint === form.serviceEndpoint)
+  currentServiceActions.value.find((a) => (a.actionId || a.endpoint) === form.serviceActionId)
 )
 const currentServiceActionParams = computed(() => currentServiceAction.value?.params || [])
 const currentServiceResultTables = computed(() => currentServiceAction.value?.resultTables || [])
+const currentServiceMethod = computed(() => {
+  const a = currentServiceAction.value
+  return String(a?.httpMethod || a?.method || 'GET').toUpperCase()
+})
+const currentServiceParamLocation = computed(() => {
+  if (currentServiceMethod.value === 'GET') return 'QUERY'
+  return String(currentServiceAction.value?.paramLocation || 'QUERY').toUpperCase()
+})
+const serviceMethodTag = computed(() => {
+  const m = currentServiceMethod.value
+  if (m === 'GET') return 'success'
+  if (m === 'POST') return 'primary'
+  if (m === 'DELETE') return 'danger'
+  return 'warning'
+})
+const availableServiceNodeCount = computed(
+  () => serviceCatalog.nodes.filter((n) => n.status !== '停用' && n.healthy !== false).length
+)
+
+function normalizeBaseUrlStr(raw: any): string {
+  return String(raw || '').trim().replace(/\/+$/, '')
+}
+
+function findNodeByUrl(raw: any): ServiceNodeDef | null {
+  const url = normalizeBaseUrlStr(raw)
+  if (!url) return null
+  return serviceCatalog.nodes.find((n) => normalizeBaseUrlStr(n.baseUrl) === url) || null
+}
+
+function onServiceNodeModeChange(mode: string) {
+  if (mode === 'FIXED' && !String(form.serviceBaseUrl || '').trim()) {
+    const enabled = serviceCatalog.nodes.find((n) => n.status !== '停用')
+    form.serviceBaseUrl = enabled?.baseUrl || serviceCatalog.defaultBaseUrl || ''
+  }
+}
 
 async function loadServiceCatalog() {
   try {
     const data = await http.get<any>('/sources/service-catalog')
     serviceCatalog.defaultBaseUrl = data?.defaultBaseUrl || ''
     serviceCatalog.platforms = data?.platforms || []
+    serviceCatalog.nodes = data?.nodes || []
   } catch {
     serviceCatalog.platforms = []
+    serviceCatalog.nodes = []
   }
 }
 
@@ -507,9 +650,10 @@ function resetFileFields() {
 }
 
 function resetServiceFields() {
-  form.serviceBaseUrl = serviceCatalog.defaultBaseUrl || ''
-  form.servicePlatform = ''
-  form.serviceEndpoint = ''
+  form.serviceNodeMode = 'AUTO'
+  form.serviceBaseUrl = ''
+  form.serviceId = ''
+  form.serviceActionId = ''
   form.serviceResultTables = []
   form.serviceTableColumns = {}
   form.serviceParams = {}
@@ -518,7 +662,9 @@ function resetServiceFields() {
 function syncServiceParams() {
   const next: Record<string, string> = {}
   for (const p of currentServiceActionParams.value) {
-    next[p.name] = form.serviceParams?.[p.name] || ''
+    const existing = form.serviceParams?.[p.name]
+    const text = existing === undefined || existing === null ? '' : String(existing)
+    next[p.name] = text !== '' ? text : p.defaultValue || ''
   }
   form.serviceParams = next
 }
@@ -562,24 +708,42 @@ function onServiceResultTablesChange(values: string[]) {
   }
 }
 
+function findServiceByIdOrCode(raw: string): ServicePlatformDef | null {
+  if (!raw) return null
+  return serviceCatalog.platforms.find((p) => p.serviceId === raw || p.platform === raw || p.serviceCode === raw) || null
+}
+
+function findActionById(serviceId: string, actionId: string): ServiceActionDef | null {
+  const svc = findServiceByIdOrCode(serviceId)
+  return (svc?.actions || []).find((a) => a.actionId === actionId) || null
+}
+
+function firstEnabledAction(service: ServicePlatformDef | null | undefined): ServiceActionDef | null {
+  const actions = service?.actions || []
+  return actions.find((a) => a.status !== '停用') || actions[0] || null
+}
+
 function initServiceDefaults() {
-  if (!form.serviceBaseUrl) form.serviceBaseUrl = serviceCatalog.defaultBaseUrl || ''
-  if (!form.servicePlatform && serviceCatalog.platforms.length) {
-    form.servicePlatform = serviceCatalog.platforms[0].platform
+  if (!form.serviceNodeMode) form.serviceNodeMode = 'AUTO'
+  if (!form.serviceId && serviceCatalog.platforms.length) {
+    const first = serviceCatalog.platforms.find((p) => p.status !== '停用') || serviceCatalog.platforms[0]
+    form.serviceId = first.serviceId || first.platform
+    form.serviceActionId = ''
   }
-  const actions = currentServiceActions.value
-  if (!form.serviceEndpoint && actions.length) {
-    form.serviceEndpoint = actions[0].endpoint
+  if (!form.serviceActionId) {
+    const action = firstEnabledAction(currentServicePlatform.value)
+    form.serviceActionId = action ? action.actionId || action.endpoint : ''
   }
   syncServiceParams()
   applyServiceResultDefaults(!form.serviceResultTables.length)
 }
 
 function onServicePlatformChange() {
-  const actions = currentServiceActions.value
-  form.serviceEndpoint = actions.length ? actions[0].endpoint : ''
+  const action = firstEnabledAction(currentServicePlatform.value)
+  form.serviceActionId = action ? action.actionId || action.endpoint : ''
   form.serviceResultTables = []
   form.serviceTableColumns = {}
+  form.serviceParams = {}
   syncServiceParams()
   applyServiceResultDefaults(true)
 }
@@ -587,6 +751,7 @@ function onServicePlatformChange() {
 function onServiceActionChange() {
   form.serviceResultTables = []
   form.serviceTableColumns = {}
+  form.serviceParams = {}
   syncServiceParams()
   applyServiceResultDefaults(true)
 }
@@ -615,9 +780,10 @@ function openCreate() {
     credentialRef: '',
     defaultConfigText: '',
     connConfigText: JSON.stringify(DEFAULT_TEMPLATES.DB, null, 2),
-    serviceBaseUrl: serviceCatalog.defaultBaseUrl || '',
-    servicePlatform: '',
-    serviceEndpoint: '',
+    serviceNodeMode: 'AUTO',
+    serviceBaseUrl: '',
+    serviceId: '',
+    serviceActionId: '',
     serviceResultTables: [],
     serviceTableColumns: {},
     serviceParams: {}
@@ -637,14 +803,6 @@ function configObject(raw: any): any {
   }
   if (typeof cfg === 'string') return configObject(cfg)
   return cfg && typeof cfg === 'object' ? cfg : {}
-}
-
-function findPlatformByEndpoint(endpoint: string): string {
-  if (!endpoint) return ''
-  for (const p of serviceCatalog.platforms) {
-    if (p.actions.some((a) => a.endpoint === endpoint)) return p.platform
-  }
-  return ''
 }
 
 function parseResultTablesConfig(list: any): any[] {
@@ -707,9 +865,10 @@ function openEdit(row: any) {
     delimiter: '',
     encoding: 'UTF-8',
     hasHeader: true,
+    serviceNodeMode: 'AUTO',
     serviceBaseUrl: '',
-    servicePlatform: '',
-    serviceEndpoint: '',
+    serviceId: '',
+    serviceActionId: '',
     serviceResultTables: [],
     serviceTableColumns: {},
     serviceParams: {}
@@ -720,21 +879,67 @@ function openEdit(row: any) {
     form.encoding = cfg.encoding || 'UTF-8'
     form.hasHeader = !(cfg.hasHeader === false || cfg.hasHeader === 'false')
   } else if (row.sourceType === 'SERVICE') {
-    form.serviceBaseUrl = cfg.baseUrl || ''
-    form.serviceEndpoint = cfg.endpoint || ''
     loadServiceResultTablesFromConfig(cfg)
     form.serviceParams = cfg.params && typeof cfg.params === 'object' ? { ...cfg.params } : {}
-    form.servicePlatform = cfg.platform || findPlatformByEndpoint(cfg.endpoint) || ''
-    if (!serviceCatalog.platforms.length) {
-      loadServiceCatalog().then(() => {
-        if (!form.servicePlatform) form.servicePlatform = findPlatformByEndpoint(form.serviceEndpoint)
-        syncServiceParams()
-        applyServiceResultDefaults(false)
-      })
-    } else {
-      if (!form.servicePlatform) form.servicePlatform = findPlatformByEndpoint(form.serviceEndpoint)
+    const applyServiceNodeMode = () => {
+      const mode = String(cfg.nodeMode || '').toUpperCase()
+      const rawUrl = normalizeBaseUrlStr(cfg.baseUrl)
+      if (mode === 'FIXED') {
+        form.serviceNodeMode = 'FIXED'
+        form.serviceBaseUrl = rawUrl
+      } else if (mode === 'AUTO') {
+        form.serviceNodeMode = 'AUTO'
+        form.serviceBaseUrl = ''
+      } else if (rawUrl && !findNodeByUrl(rawUrl)) {
+        // 存量数据源：节点池外地址保持固定，节点池内地址/空地址走自动
+        form.serviceNodeMode = 'FIXED'
+        form.serviceBaseUrl = rawUrl
+      } else {
+        form.serviceNodeMode = 'AUTO'
+        form.serviceBaseUrl = ''
+      }
+      onServiceNodeModeChange(form.serviceNodeMode)
+    }
+    const applyServiceSelection = () => {
+      applyServiceNodeMode()
+      let svc = findServiceByIdOrCode(cfg.serviceId) || findServiceByIdOrCode(cfg.platform)
+      let act: ServiceActionDef | null = null
+      if (cfg.actionId) {
+        for (const p of serviceCatalog.platforms) {
+          const hit = (p.actions || []).find((a) => a.actionId === cfg.actionId)
+          if (hit) {
+            svc = p
+            act = hit
+            break
+          }
+        }
+      }
+      if (!act && cfg.endpoint) {
+        if (svc) {
+          const hit = (svc.actions || []).find((a) => a.endpoint === cfg.endpoint)
+          if (hit) act = hit
+        }
+        if (!act) {
+          for (const p of serviceCatalog.platforms) {
+            const hit = (p.actions || []).find((a) => a.endpoint === cfg.endpoint)
+            if (hit) {
+              svc = p
+              act = hit
+              break
+            }
+          }
+        }
+      }
+      if (!act && svc) act = firstEnabledAction(svc)
+      form.serviceId = svc ? svc.serviceId || svc.platform : ''
+      form.serviceActionId = act ? act.actionId || act.endpoint : ''
       syncServiceParams()
       applyServiceResultDefaults(false)
+    }
+    if (!serviceCatalog.platforms.length) {
+      loadServiceCatalog().then(applyServiceSelection)
+    } else {
+      applyServiceSelection()
     }
   } else {
     form.connConfigText = JSON.stringify(cfg, null, 2)
@@ -756,41 +961,49 @@ function buildFileConfig(): any | null {
 }
 
 function buildServiceConfig(): any | null {
-  const baseUrl = String(form.serviceBaseUrl || '').trim().replace(/\/+$/, '')
-  if (!baseUrl) {
-    ElMessage.error('请填写采集服务地址')
+  const nodeMode = form.serviceNodeMode === 'FIXED' ? 'FIXED' : 'AUTO'
+  let baseUrl = ''
+  if (nodeMode === 'FIXED') {
+    baseUrl = normalizeBaseUrlStr(form.serviceBaseUrl)
+    if (!baseUrl) {
+      ElMessage.error('请选择或输入固定节点地址')
+      return null
+    }
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      ElMessage.error('采集服务地址需以 http:// 或 https:// 开头')
+      return null
+    }
+  } else if (!serviceCatalog.nodes.length && !String(serviceCatalog.defaultBaseUrl || '').trim()) {
+    ElMessage.error('节点池为空，请先在「数据服务管理 → 服务节点」中配置采集服务节点')
     return null
   }
-  if (!/^https?:\/\//i.test(baseUrl)) {
-    ElMessage.error('采集服务地址需以 http:// 或 https:// 开头')
-    return null
-  }
-  if (!form.servicePlatform) {
-    ElMessage.error('请选择采集平台')
-    return null
-  }
-  if (!form.serviceEndpoint) {
-    ElMessage.error('请选择采集接口')
+  const service = currentServicePlatform.value
+  if (!service) {
+    ElMessage.error('请选择数据服务')
     return null
   }
   const action = currentServiceAction.value
   if (!action) {
-    ElMessage.error('采集接口未在服务目录中找到，请重新选择')
+    ElMessage.error('请选择服务功能')
     return null
   }
+  const method = currentServiceMethod.value
+  const paramLocation = currentServiceParamLocation.value
   const tables: string[] = []
-  for (const raw of form.serviceResultTables || []) {
-    const t = String(raw || '').trim()
-    if (!t || tables.includes(t)) continue
-    if (!/^[A-Za-z0-9_]+$/.test(t)) {
-      ElMessage.error('结果表名只能包含字母、数字和下划线')
+  if (!action.statusOnly) {
+    for (const raw of form.serviceResultTables || []) {
+      const t = String(raw || '').trim()
+      if (!t || tables.includes(t)) continue
+      if (!/^[A-Za-z0-9_]+$/.test(t)) {
+        ElMessage.error('结果表名只能包含字母、数字和下划线')
+        return null
+      }
+      tables.push(t)
+    }
+    if (!tables.length && currentServiceResultTables.value.length) {
+      ElMessage.error('请选择或填写采集服务结果表')
       return null
     }
-    tables.push(t)
-  }
-  if (!tables.length && currentServiceResultTables.value.length) {
-    ElMessage.error('请选择或填写采集服务结果表')
-    return null
   }
   const resultTables: any[] = []
   for (const t of tables) {
@@ -802,28 +1015,38 @@ function buildServiceConfig(): any | null {
     resultTables.push({ table: t, incrementalColumn: col || undefined })
   }
   const params: Record<string, string> = {}
-  for (const p of action.params) {
+  for (const p of action.params || []) {
     const value = String(form.serviceParams?.[p.name] ?? '').trim()
     if (!value) {
       if (p.required) {
-        ElMessage.error(`请填写采集参数：${p.label}`)
+        ElMessage.error(`请填写采集参数：${p.label || p.name}`)
         return null
       }
       continue
     }
     params[p.name] = value
   }
-  return {
-    baseUrl,
-    platform: form.servicePlatform,
-    platformName: currentServicePlatform.value?.name || '',
+  const payload: any = {
+    nodeMode,
+    serviceId: service.serviceId || service.platform,
+    serviceCode: service.serviceCode || service.platform,
+    serviceName: service.name,
+    actionId: action.actionId || action.endpoint,
+    actionCode: action.actionCode || action.action,
+    actionName: action.name || action.actionName,
+    platform: service.platform,
+    platformName: service.name,
     endpoint: action.endpoint,
     statusPath: action.statusPath,
+    httpMethod: method,
+    paramLocation,
     resultTable: resultTables.length ? resultTables[0].table : undefined,
     incrementalColumn: resultTables.length ? resultTables[0].incrementalColumn : undefined,
     resultTables,
     params
   }
+  if (nodeMode === 'FIXED') payload.baseUrl = baseUrl
+  return payload
 }
 
 async function save() {

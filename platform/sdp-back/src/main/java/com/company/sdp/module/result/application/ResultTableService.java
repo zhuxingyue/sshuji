@@ -8,10 +8,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -177,7 +180,7 @@ public class ResultTableService {
             List<ColumnDef> added = new ArrayList<>();
             for (ColumnDef c : columns) {
                 if (!existing.contains(c.column())) {
-                    resultJdbc.execute("ALTER TABLE `" + validate(meta.getTableName()) + "` ADD COLUMN `"
+                    executeDdl("ALTER TABLE `" + validate(meta.getTableName()) + "` ADD COLUMN `"
                             + c.column() + "` TEXT NULL");
                     added.add(c);
                 }
@@ -293,7 +296,34 @@ public class ResultTableService {
                 .append("KEY idx_md5 (data_md5)")
                 .append(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         ddl.append(partitionClause());
-        resultJdbc.execute(ddl.toString());
+        executeDdl(ddl.toString());
+    }
+
+    /**
+     * 执行结果表 DDL（建表/补列）。MySQL 5.7 严格模式下，业务列（全部 TEXT）超过约 195 个时
+     * CREATE TABLE 会报 1118 Row size too large，但 DYNAMIC 行格式下 TEXT 全部页外存储，实际可建可写。
+     * 这里仅关闭本会话的 innodb_strict_mode 执行 DDL，结束后恢复原值，不影响连接复用后的其他语句。
+     */
+    private void executeDdl(String ddl) {
+        resultJdbc.execute((ConnectionCallback<Void>) con -> {
+            boolean strict = true;
+            try (Statement st = con.createStatement()) {
+                try (ResultSet rs = st.executeQuery("SELECT @@session.innodb_strict_mode")) {
+                    if (rs.next()) {
+                        strict = rs.getBoolean(1);
+                    }
+                }
+                st.execute("SET SESSION innodb_strict_mode=0");
+                st.execute(ddl);
+            } finally {
+                try (Statement st = con.createStatement()) {
+                    st.execute("SET SESSION innodb_strict_mode=" + (strict ? "1" : "0"));
+                } catch (Exception e) {
+                    log.warn("恢复会话 innodb_strict_mode 失败", e);
+                }
+            }
+            return null;
+        });
     }
 
     /** 建表时预建「上月 ~ 未来 12 个月」分区 + pmax 兜底（MySQL 5.7 分区键必须在主键中）。 */

@@ -132,9 +132,17 @@ sdp:
     # 分布式锁/幂等：Redis 不可用时置 false，自动降级为进程内实现
     enabled: ${SDP_REDIS_ENABLED:true}
 
-  # 数据服务（SERVICE）默认对接的采集执行服务地址（collection_execute_service）
+  # 数据服务（SERVICE）默认对接的采集执行服务地址（collection_execute_service），节点池为空时作为默认节点
   collection-service:
     base-url: ${COLLECTION_SERVICE_BASE_URL:http://127.0.0.1:5600}
+    # 同平台任务已在运行（触发返回 code=1）时，是否沿用现有任务继续等待完成（默认 true；false 则直接报错）
+    adopt-running-task: ${COLLECTION_ADOPT_RUNNING_TASK:true}
+    # 采集服务节点池健康探测
+    node:
+      probe-path: ${COLLECTION_NODE_PROBE_PATH:/service/status/data/status}
+      probe-timeout-seconds: ${COLLECTION_NODE_PROBE_TIMEOUT_SECONDS:5}
+      probe-initial-delay-ms: ${COLLECTION_NODE_PROBE_INITIAL_DELAY_MS:15000}
+      probe-interval-ms: ${COLLECTION_NODE_PROBE_INTERVAL_MS:30000}
     # 采集执行服务结果库（只读）：SERVICE 触发采集完成后按结果表映射增量读取真实采集数据
     result-db:
       driver-class-name: com.mysql.cj.jdbc.Driver

@@ -180,6 +180,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '审计日志', perm: 'audit:view', menu: true, group: '治理与合规', icon: 'Tickets' }
       },
       {
+        path: 'collection-services',
+        name: 'collection-service',
+        component: () => import('@/views/source/CollectionServiceView.vue'),
+        meta: { title: '数据服务管理', perm: 'collection-service:view', menu: true, group: '工具与资源', icon: 'SetUp' }
+      },
+      {
         path: 'credentials',
         name: 'credential-list',
         component: () => import('@/views/credential/CredentialListView.vue'),

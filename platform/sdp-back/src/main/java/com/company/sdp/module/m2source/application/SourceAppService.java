@@ -58,6 +58,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SourceAppService {
 
+    private final CollectionServiceCatalogService collectionServiceCatalogService;
+    private final CollectionServiceNodeService collectionServiceNodeService;
+
     /** FR-08 Robots 遵从：平台采集器标识（匹配 robots.txt 的 User-agent 分组） */
     private static final String ROBOTS_AGENT = "sdp-collector";
     /** robots.txt 正文读取上限，避免异常大响应 */
@@ -540,11 +543,34 @@ public class SourceAppService {
                 }
             }
             case "SERVICE" -> {
-                if (!StringUtils.hasText(str(merged.get("baseUrl")))) {
-                    throw BizException.badRequest("数据服务需配置采集服务地址 baseUrl");
+                String nodeModeRaw = firstText(config.get("nodeMode"), defaults.get("nodeMode"));
+                String baseUrl = firstText(config.get("baseUrl"), defaults.get("baseUrl"));
+                String nodeMode = StringUtils.hasText(nodeModeRaw)
+                        ? nodeModeRaw.trim().toUpperCase(Locale.ROOT) : "";
+                if (StringUtils.hasText(nodeMode) && !"AUTO".equals(nodeMode) && !"FIXED".equals(nodeMode)) {
+                    throw BizException.badRequest("不支持的节点选择模式：" + nodeModeRaw + "（支持 AUTO/FIXED）");
                 }
-                if (!StringUtils.hasText(str(merged.get("endpoint")))) {
-                    throw BizException.badRequest("数据服务需选择采集接口 endpoint");
+                if ("FIXED".equals(nodeMode) && !StringUtils.hasText(baseUrl)) {
+                    throw BizException.badRequest("固定节点模式需配置采集服务地址 baseUrl");
+                }
+                if (StringUtils.hasText(baseUrl)
+                        && !baseUrl.trim().matches("(?i)^https?://[^\\s/]+.*$")) {
+                    throw BizException.badRequest("采集服务地址需以 http:// 或 https:// 开头");
+                }
+                if (!"FIXED".equals(nodeMode) && !StringUtils.hasText(baseUrl)
+                        && !collectionServiceNodeService.hasAvailableNode()) {
+                    throw BizException.badRequest("数据服务未配置可用采集服务节点，请先在「数据服务管理 → 服务节点」中配置或指定采集服务地址");
+                }
+                String actionId = firstText(config.get("actionId"), defaults.get("actionId"));
+                String serviceId = firstText(config.get("serviceId"), defaults.get("serviceId"));
+                if (StringUtils.hasText(actionId)) {
+                    CollectionServiceCatalogService.ActionRuntime runtime =
+                            collectionServiceCatalogService.requireRuntimeAction(actionId.trim());
+                    if (StringUtils.hasText(serviceId) && !serviceId.trim().equals(runtime.serviceId())) {
+                        throw BizException.badRequest("数据服务与所选服务功能不匹配");
+                    }
+                } else if (!StringUtils.hasText(str(merged.get("endpoint")))) {
+                    throw BizException.badRequest("数据服务需选择数据服务功能或配置采集接口 endpoint");
                 }
                 String resultTable = str(merged.get("resultTable"));
                 if (StringUtils.hasText(resultTable) && !resultTable.trim().matches("[A-Za-z0-9_]+")) {

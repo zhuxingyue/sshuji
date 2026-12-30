@@ -200,18 +200,20 @@ M3 是最后一次可以低成本重基线的窗口（M4 未开工、Phase2.10 �
 | `biz/V33` | **已创建** | M4.5 批次一凭证中心与数据源四层底座（`V33__iteration5_credential_vault.sql`：`credential` 凭证表、`data_source.default_config`/`config_version`/`idx_credential_ref`、`credential:view`/`credential:manage`） | 2026-12 落地（Phase2.14）；占用原 M6 占位 `V33`，M6~M13/M5.5 占位再顺延为 `V34~V42` |
 | `biz/V34` | **已创建** | M4.5 批次二参数变量与需求多源绑定（`V34__iteration5_demand_multi_source.sql`：`demand_source` 需求-数据源绑定表、`collect_job.demand_source_id`/`source_key`、存量单源需求回填为默认绑定） | 2026-12 落地（Phase2.15）；占用原 M6 占位 `V34`，M6~M13/M5.5 占位再顺延为 `V35~V43` |
 | `result/V3` | **已创建** | M4.5 批次二多源任务执行日志源标识（`V3__iteration5_exec_log_source.sql`：`job_exec_log` 增 `demand_source_id`/`source_key`/`source_id`） | 2026-12 落地（Phase2.15）；与 `biz/V34` 同批次 |
-| `V35`（规划占位） | 未创建 | M6 数据服务 / 订阅 / Sink / 语义层 / 对账（约 11 张表） | 原占位 V34 顺延；以 M6 P0 实际范围为准，可能拆表 |
-| `V36`（规划占位） | 未创建 | M7 触发中心（含 L-08）/ 回填重放 / 值守升级 / 通知 | 原占位 V35 顺延；实际编号落地时顺延 |
-| `V37`（规划占位） | 未创建 | M8 敏感发现 / 质量 DSL（L-05）/ 生命周期 / 审计防篡改 / KMS | 原占位 V36 顺延；实际编号落地时顺延 |
-| `V38`（规划占位） | 未创建 | M9 插件 SDK / 配置即代码 / 审批流 / 计量配额（触发式） | 原占位 V37 顺延；触发后才分配 |
-| `V39`（规划占位） | 未创建 | M10 AI 治理控制台 / 知识库 `kb_document`/`kb_chunk`/`kb_version` 等 | 原占位 V38 顺延；实际编号落地时顺延 |
-| `V40`（规划占位） | 未创建 | M11 容量底座（触发式） | 原占位 V39 顺延；触发后才分配 |
-| `V41`（规划占位） | 未创建 | M12 湖仓与极速访问（触发式） | 原占位 V40 顺延；触发后才分配 |
-| `V42`（规划占位） | 未创建 | M13 云上与单元化（触发式） | 原占位 V41 顺延；触发后才分配 |
-| `V43`（规划占位） | 未创建 | M5.5 非结构化采集（P0 最小集） | 原占位 V42 顺延；与 M6 并行，编号按落地先后分配，不锁定 V43 |
-| M4.2 / 后续迁移 | 未分配 | 沙箱凭据托管已于 Phase2.16 落地且**未新增迁移**（绑定载体为 `custom_script.params.credential_ref`，租约仅内存存活不入库）；非结构化（M5.5）仍待分配 | 落地时在已有占用编号（V34）之后、与占位按实际先后顺延分配并回填本表 |
+| `biz/V35` | **已创建** | 数据服务目录可配置化（`V35__collection_service_catalog.sql`：`collection_service` 数据服务表、`collection_service_action` 服务功能表（含请求方式/参数位置/参数定义/结果表定义）、权限 `collection-service:view`/`collection-service:manage`、原硬编码 9 个服务与 25 个功能初始化入库） | 2026-12 落地；占用原 M6 占位 `V35`，M6~M13/M5.5 占位再顺延为 `V36~V44`；接口 `/api/v1/collection-services`，页面「工具与资源 → 数据服务管理」（管理员维护、其他角色只读） |
+| `biz/V36` | **已创建** | 采集服务节点池（`V36__collection_service_node_pool.sql`：`collection_service_node` 节点池表（`base_url` / 权重 / 启停 / 排序 / 最近探测时间·结果·耗时·错误），权限复用 `collection-service:view`/`collection-service:manage`） | 2026-12 落地（方案 B）；占用原 M6 占位 `V36`，M6~M13/M5.5 占位再顺延为 `V37~V45`；接口 `/api/v1/collection-services/nodes`，页面「数据服务管理 → 采集服务节点池」，数据源 SERVICE 配置支持 `nodeMode=AUTO/FIXED` |
+| `V37`（规划占位） | 未创建 | M6 数据服务 / 订阅 / Sink / 语义层 / 对账（约 11 张表） | 原占位 V36 顺延；以 M6 P0 实际范围为准，可能拆表（数据服务发布订阅表名为 `data_service`，与采集服务目录 `collection_service` 区分） |
+| `V38`（规划占位） | 未创建 | M7 触发中心（含 L-08）/ 回填重放 / 值守升级 / 通知 | 原占位 V37 顺延；实际编号落地时顺延 |
+| `V39`（规划占位） | 未创建 | M8 敏感发现 / 质量 DSL（L-05）/ 生命周期 / 审计防篡改 / KMS | 原占位 V38 顺延；实际编号落地时顺延 |
+| `V40`（规划占位） | 未创建 | M9 插件 SDK / 配置即代码 / 审批流 / 计量配额（触发式） | 原占位 V39 顺延；触发后才分配 |
+| `V41`（规划占位） | 未创建 | M10 AI 治理控制台 / 知识库 `kb_document`/`kb_chunk`/`kb_version` 等 | 原占位 V40 顺延；实际编号落地时顺延 |
+| `V42`（规划占位） | 未创建 | M11 容量底座（触发式） | 原占位 V41 顺延；触发后才分配 |
+| `V43`（规划占位） | 未创建 | M12 湖仓与极速访问（触发式） | 原占位 V42 顺延；触发后才分配 |
+| `V44`（规划占位） | 未创建 | M13 云上与单元化（触发式） | 原占位 V43 顺延；触发后才分配 |
+| `V45`（规划占位） | 未创建 | M5.5 非结构化采集（P0 最小集） | 原占位 V44 顺延；与 M6 并行，编号按落地先后分配，不锁定 V45 |
+| M4.2 / 后续迁移 | 未分配 | 沙箱凭据托管已于 Phase2.16 落地且**未新增迁移**（绑定载体为 `custom_script.params.credential_ref`，租约仅内存存活不入库）；非结构化（M5.5）仍待分配 | 落地时在已有占用编号（V36）之后、与占位按实际先后顺延分配并回填本表 |
 
-> 已发生过的编号冲突：① 原 Phase2.6 规划的 `biz/V30` 被迭代三对话治理占用；② 原本表 `V31`（M6 占位）被 M4.1 批次一实际迁移占用（`V31__iteration4_script_sandbox.sql`），M6~M13/M5.5 占位统一顺延为 `V32~V40`；③ `biz/V32` 被 M4.1 批次二实际迁移占用（`V32__iteration4_ingest_result_envelope.sql`），M6~M13/M5.5 占位再顺延为 `V33~V41`；④ `biz/V33` 被迭代五 M4.5 批次一实际迁移占用（`V33__iteration5_credential_vault.sql`），M6~M13/M5.5 占位再顺延为 `V34~V42`，Phase2.7/2.8/2.9 文档中的旧占位编号以本表为准；⑤ `biz/V34` 被迭代五 M4.5 批次二实际迁移占用（`V34__iteration5_demand_multi_source.sql`）并新增 `result/V3` 执行日志源标识，M6~M13/M5.5 占位再顺延为 `V35~V43`。本表生效后，新迁移先在本表登记再创建，避免再次冲突。
+> 已发生过的编号冲突：① 原 Phase2.6 规划的 `biz/V30` 被迭代三对话治理占用；② 原本表 `V31`（M6 占位）被 M4.1 批次一实际迁移占用（`V31__iteration4_script_sandbox.sql`），M6~M13/M5.5 占位统一顺延为 `V32~V40`；③ `biz/V32` 被 M4.1 批次二实际迁移占用（`V32__iteration4_ingest_result_envelope.sql`），M6~M13/M5.5 占位再顺延为 `V33~V41`；④ `biz/V33` 被迭代五 M4.5 批次一实际迁移占用（`V33__iteration5_credential_vault.sql`），M6~M13/M5.5 占位再顺延为 `V34~V42`，Phase2.7/2.8/2.9 文档中的旧占位编号以本表为准；⑤ `biz/V34` 被迭代五 M4.5 批次二实际迁移占用（`V34__iteration5_demand_multi_source.sql`）并新增 `result/V3` 执行日志源标识，M6~M13/M5.5 占位再顺延为 `V35~V43`；⑥ `biz/V35` 被数据服务目录可配置化实际迁移占用（`V35__collection_service_catalog.sql`），M6~M13/M5.5 占位再顺延为 `V36~V44`；⑦ `biz/V36` 被采集服务节点池实际迁移占用（`V36__collection_service_node_pool.sql`），M6~M13/M5.5 占位再顺延为 `V37~V45`。本表生效后，新迁移先在本表登记再创建，避免再次冲突。
 
 ---
 
@@ -256,6 +258,10 @@ M4.5 批次一落地后复校（Phase2.14）：`TOTAL 157 / dups 0 / badStage 0 
 M4.5 批次二落地后复校（Phase2.15）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 55 / doing 18 / planned 84`，阶段状态 `done 5 / doing 1 / planned 11`（M4.5 6 项承诺全部转 done，阶段 M4.5 由 doing 转 done），`commitment {commit:29, candidate:33, frozen:32}`（`param-variables`、`demand-multi-source`、`job-multi-source` 转 done 后自动脱离承诺计数），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。M4.5 6 项已承诺能力全部落地（`sandbox-credential-vault` 依赖已解除，后于 M4.1 批次三 Phase2.16 落地）；本批次实际占用 `biz/V34` 与新增 `result/V3`，占位已顺延为 `biz/V35~V43`（见 §6）。
 
 M4.1 批次三落地与 M4 收口后复校（Phase2.16）：`TOTAL 157 / dups 0 / badStage 0 / badMod 0 / dangling 0 / selfDep 0`，状态 `done 63 / doing 11 / planned 83`，阶段状态 `done 6 / planned 11`（M4 由 doing 转 done），`commitment {commit:21, candidate:34, frozen:32}`（M4.1 承诺 11 项全部转 done 后脱离承诺计数；`sandbox-service` 由无承诺层级显式登记为 `candidate`），`plannedNoCm 0 / badCm 0 / frozenNoTrigger 0`；`vue-tsc --noEmit` EXIT=0。本批次**未新增迁移**；M4.1 承诺交付率 11/11、溢出 0，Phase3 验收项 AU-02 / AU-04 / AU-05 未完成并已回登记 M4.2 候选池（见 §3.1）。
+
+数据服务目录可配置化落地：`biz/V35`（`V35__collection_service_catalog.sql`）新增 `collection_service` / `collection_service_action` 两表与 `collection-service:view` / `collection-service:manage` 权限，将原 `CollectionServiceCatalog` / `CollectionResultTables` 硬编码 9 个采集平台与 25 个功能接口初始化入库（含请求方式 `httpMethod`、参数位置 `paramLocation`、参数定义、结果表定义）；后端新增 `/api/v1/collection-services` 管理接口与 `CollectionServiceCatalogService`，`DataServiceSourceAdapter` 运行时按数据源引用的 `actionId` 读取最新配置并支持 GET/POST/PUT/PATCH/DELETE 与 QUERY/BODY 参数位置（旧数据源按 `endpoint` 回退兼容）；前端新增「工具与资源 → 数据服务管理」页面（仅管理员可维护，其他角色只读），数据源 SERVICE 表单改为「数据服务 → 服务功能 → 动态参数/结果表」选择。
+
+采集服务节点池落地（方案 B）：`biz/V36`（`V36__collection_service_node_pool.sql`）新增 `collection_service_node` 全局节点池表（地址、权重、启停、排序、最近探测结果），权限复用 `collection-service:view`/`collection-service:manage`；后端新增 `CollectionServiceNodeService`（节点 CRUD、启动初始化默认节点、定时/手动健康探测 `/service/status/data/status`、健康优先+权重加权轮询候选与故障转移顺序）与 `/api/v1/collection-services/nodes` 接口；`DataServiceSourceAdapter` 触发按候选节点依次重试（连接异常/5xx failover）、`code=1` 且为「任务进行中」时视为沿用现有任务继续等待完成、状态轮询走候选列表且结果表读取不依赖节点；`SourceAppService` 校验与 `SourceListView` 表单改为「采集服务节点：自动（节点池）/ 指定固定节点」（`nodeMode=AUTO/FIXED`，存量无 `nodeMode` 数据源：地址在节点池内走自动、池外保持固定）；「数据服务管理」页新增「采集服务节点池」区域（管理员维护与探测，其他角色只读）。
 
 ---
 
