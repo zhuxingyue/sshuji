@@ -154,7 +154,14 @@
           style="margin-bottom: 10px"
         />
         <el-table :data="mappingRows" size="small" border max-height="260" empty-text="暂无映射条目">
-          <el-table-column prop="resultField" label="目标字段" width="130" />
+          <el-table-column label="目标字段" min-width="180">
+            <template #default="{ row }">
+              <el-tooltip v-if="isFieldTruncated(row.resultField)" :content="row.resultField" placement="top">
+                <span>{{ ellipsisField(row.resultField) }}</span>
+              </el-tooltip>
+              <span v-else>{{ row.resultField }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="源字段" width="140">
             <template #default="{ row }">
               <span v-if="row.sourceField">{{ row.sourceField }}</span>
@@ -205,6 +212,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, MagicStick } from '@element-plus/icons-vue'
 import { http } from '@/utils/request'
 import { sourceTypeLabel } from '@/utils/sourceType'
+import { ellipsisField, isFieldTruncated } from '@/utils/fieldText'
 
 const props = defineProps<{ modelValue: boolean; demandId: string; demandName?: string }>()
 const emit = defineEmits<{

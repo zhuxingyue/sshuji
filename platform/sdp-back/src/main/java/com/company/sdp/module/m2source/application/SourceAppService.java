@@ -87,7 +87,9 @@ public class SourceAppService {
     public PageResult<DataSourceEntity> page(long page, long pageSize, String keyword, String sourceType) {
         Page<DataSourceEntity> p = sourceMapper.selectPage(new Page<>(page, pageSize),
                 new LambdaQueryWrapper<DataSourceEntity>()
-                        .like(StringUtils.hasText(keyword), DataSourceEntity::getSourceName, keyword)
+                        .and(StringUtils.hasText(keyword), w -> w
+                                .like(DataSourceEntity::getSourceName, keyword)
+                                .or().like(DataSourceEntity::getSourceId, keyword))
                         .eq(StringUtils.hasText(sourceType), DataSourceEntity::getSourceType, sourceType)
                         .orderByDesc(DataSourceEntity::getCreateTime));
         p.getRecords().forEach(this::mask);

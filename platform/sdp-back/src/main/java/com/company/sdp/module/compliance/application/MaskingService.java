@@ -210,6 +210,71 @@ public class MaskingService {
         return best;
     }
 
+    /**
+     * 规则匹配口径：物理列名优先，其次业务字段名（目标字段）。
+     * 结果数据的真实字段是物理列，历史按列名（如 id_card）配置的规则不会因目标字段改名而失效。
+     */
+    private DesensitizeRule ruleOf(String column, String alias) {
+        DesensitizeRule rule = ruleOf(column);
+        if (rule == null && StringUtils.hasText(alias) && !alias.equals(column)) {
+            rule = ruleOf(alias);
+        }
+        return rule;
+    }
+
+    /** 按物理列名（优先）/ 目标字段名（回退）取字段数据分级。 */
+    public String levelOfColumn(String column, String alias) {
+        DesensitizeRule rule = ruleOf(column, alias);
+        return rule == null ? null : levelOf(rule);
+    }
+
+    /** 按物理列名（优先）/ 目标字段名（回退）取字段敏感类型。 */
+    public String sensitiveTypeOfColumn(String column, String alias) {
+        DesensitizeRule best = ruleOf(column, alias);
+        if (best == null) {
+            return null;
+        }
+        if (StringUtils.hasText(best.getSensitiveType())) {
+            return best.getSensitiveType();
+        }
+        for (DesensitizeRule rule : rules()) {
+            String name = rule.getFieldName();
+            if (StringUtils.hasText(name) && (name.equals(column) || name.equals(alias))
+                    && StringUtils.hasText(rule.getSensitiveType())) {
+                return rule.getSensitiveType();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按物理列名口径脱敏：columnData 的 key 为物理列名，aliasByColumn 为 列名→目标字段名。
+     * 规则可按物理列名或目标字段名命中；返回值仍以物理列名为 key。
+     */
+    public Map<String, Object> maskColumns(Map<String, Object> columnData, Map<String, String> aliasByColumn) {
+        if (columnData == null || columnData.isEmpty()) {
+            return columnData;
+        }
+        Map<String, String> ruleKeyByColumn = new LinkedHashMap<>();
+        Map<String, Object> remapped = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : columnData.entrySet()) {
+            String column = e.getKey();
+            String alias = aliasByColumn == null ? null : aliasByColumn.get(column);
+            String ruleKey = ruleOf(column) != null || !StringUtils.hasText(alias) ? column : alias;
+            if (remapped.containsKey(ruleKey)) {
+                ruleKey = column;
+            }
+            ruleKeyByColumn.put(column, ruleKey);
+            remapped.put(ruleKey, e.getValue());
+        }
+        Map<String, Object> masked = maskData(remapped);
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : columnData.entrySet()) {
+            out.put(e.getKey(), masked.get(ruleKeyByColumn.get(e.getKey())));
+        }
+        return out;
+    }
+
     /** 字段数据分级（无启用规则时返回 null）。 */
     public String levelOfField(String fieldName) {
         DesensitizeRule rule = ruleOf(fieldName);
@@ -253,10 +318,15 @@ public class MaskingService {
 
     /** 写入侧：机密级字段入库前加密（已加密值幂等跳过）。 */
     public String encryptIfSecret(String fieldName, String value) {
+        return encryptIfSecret(fieldName, null, value);
+    }
+
+    /** 写入侧：按物理列名（优先）/ 目标字段名（回退）匹配规则，机密级字段入库前加密。 */
+    public String encryptIfSecret(String column, String alias, String value) {
         if (value == null || value.isEmpty()) {
             return value;
         }
-        DesensitizeRule rule = ruleOf(fieldName);
+        DesensitizeRule rule = ruleOf(column, alias);
         if (rule == null || !LEVEL_SECRET.equals(levelOf(rule))) {
             return value;
         }

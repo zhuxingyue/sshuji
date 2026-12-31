@@ -50,8 +50,13 @@ public interface DemandApi {
         return tk.isEmpty() ? sourceKey : sourceKey + "__" + tk;
     }
 
+    /**
+     * 字段映射：resultField 为目标字段（业务口径，默认等同业务含义），sourceField 为源字段（物理列口径）。
+     * bizMeaning 为业务含义，建表时作为物理列注释；为空时按 resultField 兜底。
+     */
     record Mapping(String resultField, String sourceField, String dataType, String transformRule,
-                   String validateRule, String defaultValue, boolean required, String tableKey) {
+                   String validateRule, String defaultValue, boolean required, String tableKey,
+                   String bizMeaning) {
     }
 
     /** 结果子表键归一：去空白，null 统一为空串（默认表）。 */

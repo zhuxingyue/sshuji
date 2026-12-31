@@ -31,7 +31,14 @@
 
             <el-divider content-position="left">字段清单</el-divider>
             <el-table :data="detail.mappings" size="small" border empty-text="无字段映射">
-              <el-table-column prop="resultField" label="目标字段" width="140" />
+              <el-table-column label="目标字段" min-width="180">
+                <template #default="{ row }">
+                  <el-tooltip v-if="isFieldTruncated(row.resultField)" :content="row.resultField" placement="top">
+                    <span>{{ ellipsisField(row.resultField) }}</span>
+                  </el-tooltip>
+                  <span v-else>{{ row.resultField }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="源字段" width="140">
                 <template #default="{ row }">
                   <span v-if="row.sourceField">{{ row.sourceField }}</span>
@@ -55,7 +62,14 @@
                 :description="`提交人：${detail.pendingFieldAdd.submitterId || '-'}，提交时间：${detail.pendingFieldAdd.submitTime || '-'}。审核通过后新增字段随采集生效；审核期间不影响当前采集执行。`"
               />
               <el-table :data="detail.pendingFieldAdd.fields" size="small" border style="margin-top: 10px">
-                <el-table-column prop="resultField" label="目标字段" width="140" />
+                <el-table-column label="目标字段" min-width="180">
+                  <template #default="{ row }">
+                    <el-tooltip v-if="isFieldTruncated(row.resultField)" :content="row.resultField" placement="top">
+                      <span>{{ ellipsisField(row.resultField) }}</span>
+                    </el-tooltip>
+                    <span v-else>{{ row.resultField }}</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="源字段" width="130">
                   <template #default="{ row }">
                     <span v-if="row.sourceField">{{ row.sourceField }}</span>
@@ -149,6 +163,7 @@ import SdStateView from '@/components/SdStateView.vue'
 import SdStatusTag from '@/components/SdStatusTag.vue'
 import { http } from '@/utils/request'
 import { sourceTypeLabel } from '@/utils/sourceType'
+import { ellipsisField, isFieldTruncated } from '@/utils/fieldText'
 
 const route = useRoute()
 const router = useRouter()

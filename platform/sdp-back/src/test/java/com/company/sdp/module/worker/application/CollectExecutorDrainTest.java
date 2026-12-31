@@ -132,15 +132,15 @@ class CollectExecutorDrainTest {
         when(resultTableService.ensureTable(eq(DEMAND_ID), eq("live_t"), eq("live_t"), anyString(), anyList()))
                 .thenReturn(meta);
         when(resultTableService.columnsOfMeta(meta))
-                .thenReturn(List.of(new ResultTableService.ColumnDef("title", "c_title", "STRING")));
+                .thenReturn(List.of(new ResultTableService.ColumnDef("title", "c_title", "STRING", "标题")));
 
-        when(dedupService.filter(anyString(), any()))
+        when(dedupService.filter(anyString(), any(), any()))
                 .thenAnswer(inv -> new DedupService.DedupResult(
                         ((FieldMappingEngine.TransformResult) inv.getArgument(1)).rows(), 0));
-        when(dedupService.canonicalMd5(anyMap())).thenReturn("md5");
-        when(maskingService.encryptIfSecret(anyString(), anyString()))
-                .thenAnswer(inv -> inv.getArgument(1));
-        when(maskingService.maskData(anyMap())).thenAnswer(inv -> inv.getArgument(0));
+        when(dedupService.stableMd5(anyMap(), any())).thenReturn("md5");
+        when(maskingService.encryptIfSecret(anyString(), anyString(), anyString()))
+                .thenAnswer(inv -> inv.getArgument(2));
+        when(maskingService.maskColumns(anyMap(), anyMap())).thenAnswer(inv -> inv.getArgument(0));
 
         wmStore = new HashMap<>();
         when(watermarkMapper.selectList(any()))
@@ -162,7 +162,7 @@ class CollectExecutorDrainTest {
     private void stubMultiTableDemand() {
         when(sourceApi.loadConnConfig("S1")).thenReturn(connConfigWithWatermark());
         when(demandApi.mappings(DEMAND_ID, 1)).thenReturn(List.of(
-                new DemandApi.Mapping("title", "title", "STRING", null, null, null, false, "live_t")));
+                new DemandApi.Mapping("title", "title", "STRING", null, null, null, false, "live_t", "标题")));
     }
 
     private static Map<String, Object> connConfigWithWatermark() {
@@ -220,9 +220,9 @@ class CollectExecutorDrainTest {
         // 分轮落库；落库成功后再登记去重 MD5（先写库、后登记）
         InOrder order = inOrder(resultRepository, dedupService);
         order.verify(resultRepository).insertResults(eq("r_d1_live_t"), eq(List.of("c_title")), anyList());
-        order.verify(dedupService).register(eq(DEMAND_ID + ":live_t"), anyList());
+        order.verify(dedupService).register(eq(DEMAND_ID + ":live_t"), anyList(), anyList());
         order.verify(resultRepository).insertResults(eq("r_d1_live_t"), eq(List.of("c_title")), anyList());
-        order.verify(dedupService).register(eq(DEMAND_ID + ":live_t"), anyList());
+        order.verify(dedupService).register(eq(DEMAND_ID + ":live_t"), anyList(), anyList());
 
         // 建表检查同一次执行内缓存，仅首轮执行一次
         verify(resultTableService, times(1))
@@ -241,7 +241,7 @@ class CollectExecutorDrainTest {
         // 无水位字段配置：每轮都返回满批但无法推进水位，必须在首轮后终止，避免死循环
         when(sourceApi.loadConnConfig("S1")).thenReturn(new LinkedHashMap<>());
         when(demandApi.mappings(DEMAND_ID, 1)).thenReturn(List.of(
-                new DemandApi.Mapping("title", "title", "STRING", null, null, null, false, "")));
+                new DemandApi.Mapping("title", "title", "STRING", null, null, null, false, "", "标题")));
         ResultTableMeta meta = new ResultTableMeta();
         meta.setMetaId("m-default");
         meta.setDemandId(DEMAND_ID);
@@ -250,7 +250,7 @@ class CollectExecutorDrainTest {
         when(resultTableService.ensureTable(eq(DEMAND_ID), eq(""), any(), anyString(), anyList()))
                 .thenReturn(meta);
         when(resultTableService.columnsOfMeta(meta))
-                .thenReturn(List.of(new ResultTableService.ColumnDef("title", "c_title", "STRING")));
+                .thenReturn(List.of(new ResultTableService.ColumnDef("title", "c_title", "STRING", "标题")));
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("title", "a");
         Map<String, Object> raw2 = new LinkedHashMap<>();
@@ -261,7 +261,7 @@ class CollectExecutorDrainTest {
 
         verify(adapter, times(1)).fetch(anyMap(), anyInt());
         verify(resultRepository, times(1)).insertResults(anyString(), anyList(), anyList());
-        verify(dedupService, times(1)).register(anyString(), anyList());
+        verify(dedupService, times(1)).register(anyString(), anyList(), anyList());
         verify(watermarkMapper, never()).insert(any(WatermarkStore.class));
         verify(watermarkMapper, never()).updateById(any(WatermarkStore.class));
         assertEquals(2, result.rowCount());
@@ -307,7 +307,7 @@ class CollectExecutorDrainTest {
                 return new DedupService.DedupResult(List.of(), 2);
             }
             return new DedupService.DedupResult(t.rows(), 0);
-        }).when(dedupService).filter(anyString(), any());
+        }).when(dedupService).filter(anyString(), any(), any());
 
         CollectExecutor.ExecResult result = executor.execute(job(), "trace-4", BATCH_NO, "手动");
 
@@ -316,7 +316,7 @@ class CollectExecutorDrainTest {
         assertEquals("12", result.watermark());
         assertEquals("12", wmStore.get(JOB_ID + "::live_t").getWatermark());
         verify(resultRepository, times(1)).insertResults(anyString(), anyList(), anyList());
-        verify(dedupService, times(1)).register(eq(DEMAND_ID + ":live_t"), anyList());
+        verify(dedupService, times(1)).register(eq(DEMAND_ID + ":live_t"), anyList(), anyList());
         verify(resultRepository, times(1))
                 .insertQualityResult(eq(DEMAND_ID), eq(JOB_ID), eq(BATCH_NO), eq(1), eq(1), eq(0), any(), eq(true));
     }

@@ -230,11 +230,13 @@ public class ResultRepository {
         }
     }
 
-    public PageResult<Map<String, Object>> pageResults(String tableName, LocalDateTime start, LocalDateTime end,
-                                                       LocalDateTime lastTime, Long lastId, int pageSize) {
+    public PageResult<Map<String, Object>> pageResults(String demandId, String tableName, LocalDateTime start,
+                                                       LocalDateTime end, LocalDateTime lastTime, Long lastId,
+                                                       int pageSize) {
         StringBuilder sql = new StringBuilder("SELECT * FROM `" + qualifyTable(tableName) + "` WHERE 1=1");
         List<Object> args = new ArrayList<>();
         appendTimeRange(sql, args, start, end);
+        appendIsolatedFilter(sql, args, demandId);
         if (lastTime != null) {
             sql.append(" AND (collect_time < ? OR (collect_time = ? AND result_id < ?))");
             args.add(Timestamp.valueOf(lastTime));
@@ -244,7 +246,7 @@ public class ResultRepository {
         sql.append(" ORDER BY collect_time DESC, result_id DESC LIMIT ?");
         args.add(pageSize);
         List<Map<String, Object>> list = jdbc.queryForList(sql.toString(), args.toArray());
-        long total = countResults(tableName, start, end);
+        long total = countResults(demandId, tableName, start, end);
         return PageResult.of(list, total, 1, pageSize);
     }
 
@@ -254,18 +256,21 @@ public class ResultRepository {
         return list.isEmpty() ? null : list.get(0);
     }
 
-    public long countResults(String tableName, LocalDateTime start, LocalDateTime end) {
+    public long countResults(String demandId, String tableName, LocalDateTime start, LocalDateTime end) {
         StringBuilder sql = new StringBuilder("SELECT COUNT(1) FROM `" + qualifyTable(tableName) + "` WHERE 1=1");
         List<Object> args = new ArrayList<>();
         appendTimeRange(sql, args, start, end);
+        appendIsolatedFilter(sql, args, demandId);
         Long c = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
         return c == null ? 0 : c;
     }
 
-    public List<Map<String, Object>> exportRows(String tableName, LocalDateTime start, LocalDateTime end, int limit) {
+    public List<Map<String, Object>> exportRows(String demandId, String tableName, LocalDateTime start,
+                                                LocalDateTime end, int limit) {
         StringBuilder sql = new StringBuilder("SELECT * FROM `" + qualifyTable(tableName) + "` WHERE 1=1");
         List<Object> args = new ArrayList<>();
         appendTimeRange(sql, args, start, end);
+        appendIsolatedFilter(sql, args, demandId);
         sql.append(" ORDER BY collect_time DESC LIMIT ?");
         args.add(limit);
         return jdbc.queryForList(sql.toString(), args.toArray());
@@ -397,6 +402,41 @@ public class ResultRepository {
                 isolateStatus, demandId, batchNo);
     }
 
+    /** 需求下已隔离的批次号（结果查询与导出据此排除数据）。 */
+    public List<String> isolatedBatchNos(String demandId) {
+        if (!StringUtils.hasText(demandId)) {
+            return List.of();
+        }
+        return jdbc.queryForList("SELECT DISTINCT batch_no FROM quality_result "
+                + "WHERE demand_id=? AND isolate_status='已隔离' AND batch_no IS NOT NULL", String.class, demandId);
+    }
+
+    /** 指定批次是否已被质量治理隔离（结果详情访问校验）。 */
+    public boolean isBatchIsolated(String demandId, String batchNo) {
+        if (!StringUtils.hasText(demandId) || !StringUtils.hasText(batchNo)) {
+            return false;
+        }
+        Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM quality_result "
+                + "WHERE demand_id=? AND batch_no=? AND isolate_status='已隔离'", Integer.class, demandId, batchNo);
+        return count != null && count > 0;
+    }
+
+    /** 各需求已隔离批次数（结果表清单提示用）：demandId → 隔离批次数。 */
+    public Map<String, Integer> isolatedBatchCountByDemand() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT demand_id AS demandId, "
+                + "COUNT(DISTINCT batch_no) AS isolatedCount FROM quality_result "
+                + "WHERE isolate_status='已隔离' AND batch_no IS NOT NULL GROUP BY demand_id");
+        for (Map<String, Object> row : rows) {
+            Object demandId = row.get("demandId");
+            Object count = row.get("isolatedCount");
+            if (demandId != null && count instanceof Number n) {
+                out.put(String.valueOf(demandId), n.intValue());
+            }
+        }
+        return out;
+    }
+
     /** 单张结果表按批次统计行数与正常行数（质量复算）。 */
     public Map<String, Object> batchRowStats(String tableName, String batchNo) {
         return jdbc.queryForMap("SELECT COUNT(1) AS total, "
@@ -480,6 +520,19 @@ public class ResultRepository {
             sql.append(" AND collect_time <= ?");
             args.add(Timestamp.valueOf(end));
         }
+    }
+
+    /**
+     * 质量隔离过滤：已隔离批次（quality_result.isolate_status='已隔离'）的数据不参与结果查询与导出。
+     * 子查询限定 batch_no 非空，避免 NOT IN 遇 NULL 导致整表被误排除。
+     */
+    private void appendIsolatedFilter(StringBuilder sql, List<Object> args, String demandId) {
+        if (!StringUtils.hasText(demandId)) {
+            return;
+        }
+        sql.append(" AND batch_no NOT IN (SELECT batch_no FROM quality_result "
+                + "WHERE demand_id=? AND isolate_status='已隔离' AND batch_no IS NOT NULL)");
+        args.add(demandId);
     }
 
     /** 表名/列名白名单校验：只能来自规则生成或 meta 记录的标识符，拼接 SQL 前强制校验。 */

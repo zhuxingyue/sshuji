@@ -535,10 +535,15 @@ public class AgentToolService {
             String resultField = trimToNull(m.resultField());
             String sourceField = trimToNull(m.sourceField());
             String dataType = normalizeDataType(m.dataType());
+            String tableKey = DemandApi.normalizeTableKey(m.tableKey());
             if (resultField == null) {
                 issues.add(prefix + ".resultField 不能为空");
-            } else if (!seenResultFields.add(resultField)) {
-                issues.add(prefix + ".resultField 重复：" + resultField);
+            } else if (resultField.length() > 255) {
+                issues.add(prefix + ".resultField 超过 255 个字符：" + resultField);
+            } else if (!seenResultFields.add(tableKey.toLowerCase(Locale.ROOT) + "::"
+                    + resultField.toLowerCase(Locale.ROOT))) {
+                // 目标字段允许跨结果表重名，同一结果表内仍唯一
+                issues.add(prefix + ".resultField 在同一结果表内重复：" + resultField);
             }
             if (sourceField == null) {
                 issues.add(prefix + ".sourceField 不能为空");
@@ -555,7 +560,9 @@ public class AgentToolService {
             row.put("validateRule", trimToNull(m.validateRule()));
             row.put("defaultValue", trimToNull(m.defaultValue()));
             row.put("required", Boolean.TRUE.equals(m.required()));
-            row.put("tableKey", DemandApi.normalizeTableKey(m.tableKey()));
+            row.put("tableKey", tableKey);
+            // 业务含义为空时默认取目标字段
+            row.put("bizMeaning", StringUtils.hasText(m.bizMeaning()) ? m.bizMeaning().trim() : resultField);
             normalized.add(row);
         }
         boolean valid = issues.isEmpty();
@@ -1041,8 +1048,8 @@ public class AgentToolService {
             if (resultField == null) {
                 throw BizException.badRequest("fields 第 " + index + " 项缺少 resultField");
             }
-            if (resultField.length() > 64) {
-                throw BizException.badRequest("目标字段「" + resultField + "」超过 64 个字符");
+            if (resultField.length() > 255) {
+                throw BizException.badRequest("目标字段「" + resultField + "」超过 255 个字符");
             }
             String tableKey = DemandApi.normalizeTableKey(argStr(im, "tableKey"));
             if (!tableKey.isEmpty() && !tableKey.matches("[A-Za-z0-9_]{1,40}")) {
@@ -1096,7 +1103,8 @@ public class AgentToolService {
             item.setValidateRule(validateRule);
             item.setDefaultValue(defaultValue);
             item.setIsRequired(required);
-            item.setBizMeaning(bizMeaning);
+            // 业务含义为空时默认取目标字段（可自行修改）
+            item.setBizMeaning(StringUtils.hasText(bizMeaning) ? bizMeaning.trim() : resultField);
             fields.add(item);
         }
         if (!tableKeys.isEmpty() && hasBlankTableKey) {
@@ -1436,6 +1444,7 @@ public class AgentToolService {
         if (existing.isEmpty()) {
             throw BizException.conflict("需求尚无字段映射，无法补全技术映射");
         }
+        // 目标字段允许跨结果表重名：按「结果表 + 目标字段」定位，单表内仍唯一
         Map<String, DemandDTO.FieldItem> merged = new LinkedHashMap<>();
         for (DemandApi.Mapping m : existing) {
             DemandDTO.FieldItem item = new DemandDTO.FieldItem();
@@ -1447,9 +1456,12 @@ public class AgentToolService {
             item.setValidateRule(m.validateRule());
             item.setDefaultValue(m.defaultValue());
             item.setIsRequired(m.required());
-            merged.put(m.resultField().toLowerCase(Locale.ROOT), item);
+            // 业务含义为空时默认取目标字段（可自行修改）
+            item.setBizMeaning(StringUtils.hasText(m.bizMeaning()) ? m.bizMeaning() : m.resultField());
+            merged.put(mappingKey(m.tableKey(), m.resultField()), item);
         }
         int touched = 0;
+        List<DemandDTO.FieldItem> patched = new ArrayList<>();
         for (Object o : incomingList) {
             if (!(o instanceof Map<?, ?> rawMap)) {
                 continue;
@@ -1459,10 +1471,38 @@ public class AgentToolService {
             if (rf == null) {
                 throw BizException.badRequest("mappings 项缺少 resultField");
             }
-            DemandDTO.FieldItem target = merged.get(rf.toLowerCase(Locale.ROOT));
-            if (target == null) {
+            if (rf.length() > 255) {
+                throw BizException.badRequest("目标字段「" + rf + "」超过 255 个字符");
+            }
+            List<DemandDTO.FieldItem> candidates = merged.values().stream()
+                    .filter(it -> rf.equalsIgnoreCase(String.valueOf(it.getResultField())))
+                    .toList();
+            if (candidates.isEmpty()) {
                 throw BizException.badRequest("目标字段不存在：" + rf);
             }
+            String key = im.containsKey("tableKey") ? DemandApi.normalizeTableKey(argStr(im, "tableKey")) : null;
+            DemandDTO.FieldItem target;
+            if (key != null) {
+                // 优先按所属结果表精确匹配；跨表重名且未命中时仅允许唯一候选（视为调整所属结果表）
+                target = candidates.stream()
+                        .filter(it -> DemandApi.normalizeTableKey(it.getTableKey()).equals(key))
+                        .findFirst()
+                        .orElse(candidates.size() == 1 ? candidates.get(0) : null);
+                if (target == null) {
+                    throw BizException.conflict("存在多个同名字段「" + rf + "」，请指定正确的 tableKey");
+                }
+            } else {
+                if (candidates.size() > 1) {
+                    throw BizException.conflict("存在多个同名字段「" + rf + "」，请指定 tableKey");
+                }
+                target = candidates.get(0);
+            }
+            for (DemandDTO.FieldItem done : patched) {
+                if (done == target) {
+                    throw BizException.conflict("字段重复提交：" + rf);
+                }
+            }
+            patched.add(target);
             if (im.containsKey("sourceField")) {
                 target.setSourceField(trimToNull(argStr(im, "sourceField")));
             }
@@ -1486,7 +1526,7 @@ public class AgentToolService {
                 target.setIsRequired(Boolean.TRUE.equals(rv) || "true".equalsIgnoreCase(String.valueOf(rv)));
             }
             if (im.containsKey("bizMeaning")) {
-                target.setBizMeaning(argStr(im, "bizMeaning"));
+                target.setBizMeaning(trimToNull(argStr(im, "bizMeaning")));
             }
             touched++;
         }
@@ -1498,6 +1538,12 @@ public class AgentToolService {
         out.put("patchedFields", touched);
         out.put("note", "技术映射已保存并同步结果表，关联任务水位已重置");
         return out;
+    }
+
+    /** 字段定位键：结果表 + 目标字段（目标字段允许跨结果表重名，单表内唯一）。 */
+    private String mappingKey(String tableKey, String resultField) {
+        return DemandApi.normalizeTableKey(tableKey).toLowerCase(Locale.ROOT) + "::"
+                + String.valueOf(resultField == null ? "" : resultField).trim().toLowerCase(Locale.ROOT);
     }
 
     /** 高危：创建采集任务（需求须已关联数据源且映射完整，Cron 合法；多源需指定 demandSourceId）。 */
@@ -2460,7 +2506,6 @@ public class AgentToolService {
         Set<String> seenFields = new LinkedHashSet<>();
         Set<String> tableKeys = new LinkedHashSet<>();
         boolean hasBlankTableKey = false;
-        int missingBizMeaning = 0;
         int missingRule = 0;
         int fieldCount = inputFields.size();
         if (fieldCount == 0) {
@@ -2477,8 +2522,8 @@ public class AgentToolService {
                 blockers.add("字段清单第 " + idx + " 项缺少 resultField");
                 continue;
             }
-            if (resultField.length() > 64) {
-                blockers.add("字段「" + resultField + "」超过 64 个字符");
+            if (resultField.length() > 255) {
+                blockers.add("字段「" + resultField + "」超过 255 个字符");
             }
             String tableKey = DemandApi.normalizeTableKey(argStr(raw, "tableKey"));
             if (!tableKey.isEmpty() && !tableKey.matches("[A-Za-z0-9_]{1,40}")) {
@@ -2522,9 +2567,6 @@ public class AgentToolService {
             if (rawDataType != null && !rawDataType.equals(dataType)) {
                 fieldIssues.add("字段「" + resultField + "」数据类型「" + rawDataType + "」已归一为「" + dataType + "」");
             }
-            if (!StringUtils.hasText(bizMeaning)) {
-                missingBizMeaning++;
-            }
             if (!StringUtils.hasText(validateRule) && !StringUtils.hasText(transformRule)) {
                 missingRule++;
             }
@@ -2545,9 +2587,8 @@ public class AgentToolService {
                 nf.put("defaultValue", defaultValue);
             }
             nf.put("isRequired", isTrueFlag(raw.containsKey("isRequired") ? raw.get("isRequired") : raw.get("required")));
-            if (bizMeaning != null) {
-                nf.put("bizMeaning", bizMeaning);
-            }
+            // 业务含义为空时默认取目标字段
+            nf.put("bizMeaning", StringUtils.hasText(bizMeaning) ? bizMeaning.trim() : resultField);
             normalizedFields.add(nf);
         }
         if (!tableKeys.isEmpty() && hasBlankTableKey) {
@@ -2557,9 +2598,6 @@ public class AgentToolService {
             strengths.add("已按多结果表拆分字段（" + String.join("、", tableKeys) + "）");
         } else if (fieldCount > 0 && tableKeys.size() == 1) {
             fieldIssues.add("全部字段使用同一 tableKey（" + tableKeys.iterator().next() + "），若为单表可留空 tableKey");
-        }
-        if (missingBizMeaning > 0) {
-            cautions.add(missingBizMeaning + " 个字段缺少业务含义（bizMeaning），建议补充便于审核与维护");
         }
         if (fieldCount > 0 && missingRule == fieldCount) {
             suggestions.add("字段均未配置校验规则/转换规则（validateRule/transformRule），建议对关键字段补充完整性/格式校验");
@@ -2674,7 +2712,6 @@ public class AgentToolService {
         fieldInsights.put("total", fieldCount);
         fieldInsights.put("tableKeys", new ArrayList<>(tableKeys));
         fieldInsights.put("issues", fieldIssues);
-        fieldInsights.put("missingBizMeaning", missingBizMeaning);
         fieldInsights.put("normalizedFields", normalizedFields.size() > 50
                 ? new ArrayList<>(normalizedFields.subList(0, 50)) : normalizedFields);
 

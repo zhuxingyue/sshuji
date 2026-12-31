@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -31,7 +32,9 @@ import java.util.regex.Pattern;
  * 需求 ↔ 采集结果表 1:1 管理：规则建表、字段补列、按月分区维护、历史回填。
  *
  * 表名规则：r_ + demandId 小写（非 [a-z0-9_] 转下划线），需求里填写的「采集结果表名」只作为描述记录。
- * 列名规则：resultField 合法（字母/下划线开头，长度 ≤ 40）则小写直用，否则用 f1、f2…；与系统列冲突时加后缀。
+ * 列名规则：物理列取源字段 sourceField（与下游/源表列名保持一致），合法（字母/下划线开头，长度 ≤ 40）则小写直用，
+ * 否则用 f1、f2… 占位；与系统列或其他列重名时加后缀。列注释取业务含义（为空时回退目标字段）。
+ * 补全源字段导致物理列名变化时执行列迁移（CHANGE COLUMN 原地改名，保留数据与注释）。
  */
 @Slf4j
 @Service
@@ -39,6 +42,9 @@ public class ResultTableService {
 
     private static final Pattern TABLE_PATTERN = Pattern.compile("^r_[a-z0-9_]{1,60}$");
     private static final Pattern FIELD_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,40}$");
+    private static final Pattern SAFE_COLUMN_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,63}$");
+    /** MySQL 列注释上限 1024 字符，这里保守截断到 255（与业务含义字段长度一致）。 */
+    private static final int COMMENT_MAX = 255;
     private static final DateTimeFormatter PART_SUFFIX = DateTimeFormatter.ofPattern("yyyyMM");
     private static final DateTimeFormatter BOUNDARY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final Set<String> RESERVED = Set.of(
@@ -57,8 +63,8 @@ public class ResultTableService {
         this.objectMapper = objectMapper;
     }
 
-    /** 列定义（resultField 为业务字段名，column 为物理列名）。 */
-    public record ColumnDef(String resultField, String column, String dataType) {
+    /** 列定义（resultField 为业务字段名，column 为物理列名，bizMeaning 为物理列注释）。 */
+    public record ColumnDef(String resultField, String column, String dataType, String bizMeaning) {
     }
 
     public static String tableNameOf(String demandId) {
@@ -176,20 +182,71 @@ public class ResultTableService {
             log.info("创建采集结果表 demandId={} tableKey={} table={} columns={}",
                     demandId, key.isEmpty() ? "默认" : key, table, columns.size());
         } else {
-            Set<String> existing = existingColumns(meta.getTableName());
-            List<ColumnDef> added = new ArrayList<>();
+            // 物理列名（小写）→ 现有列注释
+            Map<String, String> existing = existingColumns(meta.getTableName());
+            List<ColumnDef> previous = columnsOfMeta(meta);
+            Map<String, ColumnDef> previousByField = new LinkedHashMap<>();
+            for (ColumnDef c : previous) {
+                previousByField.putIfAbsent(c.resultField(), c);
+            }
+            // 1) 列迁移：同一目标字段的物理列名变化（补全/调整源字段）时原地改名，保留数据与注释
+            int renamed = 0;
             for (ColumnDef c : columns) {
-                if (!existing.contains(c.column())) {
+                ColumnDef old = previousByField.get(c.resultField());
+                if (old == null || !StringUtils.hasText(old.column())) {
+                    continue;
+                }
+                String oldColumn = old.column().toLowerCase(Locale.ROOT);
+                if (oldColumn.equals(c.column()) || !existing.containsKey(oldColumn)) {
+                    continue;
+                }
+                if (!existing.containsKey(c.column())) {
+                    executeDdl("ALTER TABLE `" + validate(meta.getTableName()) + "` CHANGE COLUMN `"
+                            + safeColumn(old.column()) + "` `" + c.column() + "` TEXT NULL COMMENT '"
+                            + commentOf(c) + "'");
+                    existing.remove(oldColumn);
+                    existing.put(c.column(), commentOf(c));
+                    renamed++;
+                } else if (isColumnEmpty(meta.getTableName(), old.column())) {
+                    // 新旧列并存且旧列无数据：新列接管映射，删除旧列避免残留孤儿列
+                    executeDdl("ALTER TABLE `" + validate(meta.getTableName()) + "` DROP COLUMN `"
+                            + safeColumn(old.column()) + "`");
+                    existing.remove(oldColumn);
+                    renamed++;
+                } else {
+                    log.warn("结果表列迁移跳过（旧列仍有数据，保留旧列）table={} old={} new={}",
+                            meta.getTableName(), old.column(), c.column());
+                }
+            }
+            // 2) 补齐缺失列 + 刷新列注释
+            List<ColumnDef> added = new ArrayList<>();
+            int commented = 0;
+            for (ColumnDef c : columns) {
+                String comment = commentOf(c);
+                if (!existing.containsKey(c.column())) {
                     executeDdl("ALTER TABLE `" + validate(meta.getTableName()) + "` ADD COLUMN `"
-                            + c.column() + "` TEXT NULL");
+                            + c.column() + "` TEXT NULL COMMENT '" + comment + "'");
                     added.add(c);
+                } else if (!Objects.equals(comment, existing.get(c.column()))) {
+                    executeDdl("ALTER TABLE `" + validate(meta.getTableName()) + "` MODIFY COLUMN `"
+                            + c.column() + "` TEXT NULL COMMENT '" + comment + "'");
+                    commented++;
                 }
             }
             boolean changed = false;
+            if (renamed > 0) {
+                log.info("结果表列迁移 demandId={} tableKey={} table={} renamed={}",
+                        demandId, key.isEmpty() ? "默认" : key, meta.getTableName(), renamed);
+                changed = true;
+            }
             if (!added.isEmpty()) {
                 log.info("结果表补列 demandId={} tableKey={} table={} added={}",
                         demandId, key.isEmpty() ? "默认" : key, meta.getTableName(), added.size());
                 changed = true;
+            }
+            if (commented > 0) {
+                log.info("结果表刷新列注释 demandId={} tableKey={} table={} columns={}",
+                        demandId, key.isEmpty() ? "默认" : key, meta.getTableName(), commented);
             }
             if (StringUtils.hasText(displayName) && !displayName.equals(meta.getDisplayName())) {
                 meta.setDisplayName(displayName);
@@ -247,27 +304,27 @@ public class ResultTableService {
         }
     }
 
-    /** 列名规则：合法字段名小写直用；否则 f1、f2…；重名/与系统列冲突时追加后缀。 */
+    /** 列名规则：物理列取源字段（与下游保持一致），合法字段名小写直用；否则 f1、f2…；重名/与系统列冲突时追加后缀。 */
     public List<ColumnDef> columnsOf(List<DemandApi.Mapping> mappings) {
         List<ColumnDef> list = new ArrayList<>();
         Set<String> used = new HashSet<>(RESERVED);
         int i = 0;
         for (DemandApi.Mapping m : mappings) {
             i++;
-            String base = columnOf(m.resultField(), i);
+            String base = columnOf(m.sourceField(), i);
             String col = base;
             int n = 2;
             while (!used.add(col)) {
                 String prefix = base.length() > 32 ? base.substring(0, 32) : base;
                 col = prefix + "_" + n++;
             }
-            list.add(new ColumnDef(m.resultField(), col, m.dataType()));
+            list.add(new ColumnDef(m.resultField(), col, m.dataType(), m.bizMeaning()));
         }
         return list;
     }
 
-    private String columnOf(String resultField, int index) {
-        String s = resultField == null ? "" : resultField.trim();
+    private String columnOf(String sourceField, int index) {
+        String s = sourceField == null ? "" : sourceField.trim();
         if (FIELD_PATTERN.matcher(s).matches()) {
             String c = s.toLowerCase(Locale.ROOT);
             if (!RESERVED.contains(c)) {
@@ -275,6 +332,34 @@ public class ResultTableService {
             }
         }
         return "f" + index;
+    }
+
+    /** 物理列注释：业务含义优先，为空回退目标字段；截断并转义后可直接拼入 DDL。 */
+    private String commentOf(ColumnDef c) {
+        String raw = StringUtils.hasText(c.bizMeaning()) ? c.bizMeaning().trim() : c.resultField();
+        if (!StringUtils.hasText(raw)) {
+            return "";
+        }
+        String text = raw.replaceAll("[\\r\\n\\t]+", " ").trim();
+        if (text.length() > COMMENT_MAX) {
+            text = text.substring(0, COMMENT_MAX);
+        }
+        return text.replace("\\", "\\\\").replace("'", "''");
+    }
+
+    private String safeColumn(String column) {
+        if (column == null || !SAFE_COLUMN_PATTERN.matcher(column).matches()) {
+            throw new IllegalStateException("非法结果表列名：" + column);
+        }
+        return column;
+    }
+
+    /** 旧列是否无数据（用于新旧列并存时判断能否删除旧列）。 */
+    private boolean isColumnEmpty(String table, String column) {
+        List<Integer> hit = resultJdbc.query(
+                "SELECT 1 FROM `" + validate(table) + "` WHERE `" + safeColumn(column) + "` IS NOT NULL LIMIT 1",
+                (rs, rowNum) -> 1);
+        return hit.isEmpty();
     }
 
     private void createTable(String table, List<ColumnDef> columns) {
@@ -289,7 +374,7 @@ public class ResultTableService {
                 .append("row_status VARCHAR(16) NOT NULL DEFAULT '正常',")
                 .append("create_time DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),");
         for (ColumnDef c : columns) {
-            ddl.append('`').append(c.column()).append("` TEXT NULL,");
+            ddl.append('`').append(c.column()).append("` TEXT NULL COMMENT '").append(commentOf(c)).append("',");
         }
         ddl.append("PRIMARY KEY (result_id, collect_time),")
                 .append("KEY idx_batch (batch_no),")
@@ -383,10 +468,15 @@ public class ResultTableService {
         }
     }
 
-    private Set<String> existingColumns(String table) {
-        return new HashSet<>(resultJdbc.queryForList(
-                "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",
-                String.class, validate(table)));
+    /** 物理列名（小写）→ 列注释。 */
+    private Map<String, String> existingColumns(String table) {
+        Map<String, String> columns = new LinkedHashMap<>();
+        resultJdbc.query("SELECT LOWER(COLUMN_NAME) AS name, IFNULL(COLUMN_COMMENT,'') AS comment "
+                        + "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",
+                rs -> {
+                    columns.put(rs.getString("name"), rs.getString("comment"));
+                }, validate(table));
+        return columns;
     }
 
     /**

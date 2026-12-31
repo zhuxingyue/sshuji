@@ -108,7 +108,7 @@
               </el-table-column>
               <el-table-column label="映射字段" min-width="260">
                 <template #default="{ row }">
-                  <span class="muted">{{ (row.items || []).slice(0, 4).map((m: any) => `${m.resultField}←${m.sourceField}`).join('；') }}</span>
+                  <span class="muted">{{ (row.items || []).slice(0, 4).map((m: any) => `${ellipsisField(m.resultField)}←${m.sourceField}`).join('；') }}</span>
                   <el-tag v-if="row.itemCount > 4" size="small" type="info" class="tab-badge">共 {{ row.itemCount }} 项</el-tag>
                 </template>
               </el-table-column>
@@ -286,6 +286,7 @@ import AiChatPanel from '@/components/ai/AiChatPanel.vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
 import SdStateView from '@/components/SdStateView.vue'
 import { http } from '@/utils/request'
+import { ellipsisField } from '@/utils/fieldText'
 import { useAiStore } from '@/stores/ai'
 import { useUserStore } from '@/stores/user'
 

@@ -70,7 +70,7 @@
         <div v-show="step === 1">
           <div class="toolbar field-toolbar">
             <el-button type="primary" plain :icon="Plus" @click="addTable()">添加表</el-button>
-            <span class="muted">按结果表维护字段：添加表会在当前表下方生成新表；单结果表时结果表名可留空（默认表）。</span>
+            <span class="muted">按结果表维护字段：添加表会在当前表下方生成新表；单结果表时结果表名可留空（默认表）。目标字段为业务口径，同一结果表内唯一、不同结果表可重名；业务含义默认跟随目标字段，可单独修改。</span>
           </div>
           <div v-for="(tb, ti) in fieldTables" :key="tb.uid" class="field-table-card">
             <div class="field-table-head">
@@ -88,7 +88,14 @@
             <el-table :data="tb.fields" size="small" border empty-text="请添加字段">
               <el-table-column width="180">
                 <template #header><span>目标字段<span class="req-mark">*</span></span></template>
-                <template #default="{ row }"><el-input v-model="row.resultField" size="small" /></template>
+                <template #default="{ row }">
+                  <el-input
+                    :model-value="row.resultField"
+                    size="small"
+                    maxlength="255"
+                    @update:model-value="(v: string) => onResultFieldInput(row, v)"
+                  />
+                </template>
               </el-table-column>
               <el-table-column label="源字段" width="180">
                 <template #default="{ row }"><el-input v-model="row.sourceField" size="small" placeholder="选填，可由执行者补全" /></template>
@@ -114,7 +121,9 @@
                 <template #default="{ row }"><el-checkbox v-model="row.isRequired" /></template>
               </el-table-column>
               <el-table-column label="业务含义" min-width="140">
-                <template #default="{ row }"><el-input v-model="row.bizMeaning" size="small" /></template>
+                <template #default="{ row }">
+                  <el-input v-model="row.bizMeaning" size="small" maxlength="255" placeholder="默认同目标字段，可修改" />
+                </template>
               </el-table-column>
               <el-table-column label="操作" width="70" align="center">
                 <template #default="{ $index }">
@@ -236,6 +245,8 @@ interface FieldRow {
   defaultValue?: string
   isRequired: boolean
   bizMeaning?: string
+  /** 上一次的目标字段，用于判断业务含义是否仍处于「跟随」状态 */
+  lastResultField?: string
 }
 
 interface FieldTable {
@@ -247,7 +258,18 @@ interface FieldTable {
 let tableSeed = 0
 
 function newField(required = false): FieldRow {
-  return { resultField: '', sourceField: '', dataType: '字符串', isRequired: required }
+  return { resultField: '', lastResultField: '', sourceField: '', dataType: '字符串', isRequired: required }
+}
+
+/** 业务含义默认跟随目标字段：未手动改过（或已清空）时随目标字段变化，手动修改后不再覆盖 */
+function onResultFieldInput(row: FieldRow, value: string) {
+  const prev = String(row.lastResultField ?? '').trim()
+  const meaning = String(row.bizMeaning || '').trim()
+  row.resultField = value
+  if (!meaning || meaning === prev) {
+    row.bizMeaning = value
+  }
+  row.lastResultField = value
 }
 
 function newTable(): FieldTable {
@@ -402,6 +424,21 @@ async function next() {
         ElMessage.error(`结果表 ${ti + 1} 存在未填写目标字段的行`)
         return
       }
+      // 目标字段：同一结果表内唯一（跨表可重名），长度 ≤ 255
+      const seenFields = new Set<string>()
+      for (const f of tb.fields) {
+        const rf = String(f.resultField || '').trim()
+        if (rf.length > 255) {
+          ElMessage.error(`结果表 ${ti + 1} 目标字段超过 255 个字符：${rf.slice(0, 32)}…`)
+          return
+        }
+        const lower = rf.toLowerCase()
+        if (seenFields.has(lower)) {
+          ElMessage.error(`结果表 ${ti + 1} 目标字段重复：${rf}`)
+          return
+        }
+        seenFields.add(lower)
+      }
     }
   }
   if (step.value === 2) {
@@ -439,7 +476,7 @@ async function submit() {
           validateRule: f.validateRule,
           defaultValue: f.defaultValue,
           isRequired: !!f.isRequired,
-          bizMeaning: f.bizMeaning
+          bizMeaning: f.bizMeaning || undefined
         }))
       })
     }
@@ -487,6 +524,7 @@ async function loadDemand() {
     }
     g.fields.push({
       resultField: f.resultField || '',
+      lastResultField: f.resultField || '',
       sourceField: f.sourceField || '',
       dataType: f.dataType || '字符串',
       transformRule: f.transformRule || '',

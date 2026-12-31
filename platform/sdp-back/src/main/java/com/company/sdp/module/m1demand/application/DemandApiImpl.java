@@ -43,7 +43,7 @@ public class DemandApiImpl implements DemandApi {
                 .stream()
                 .map(m -> new Mapping(m.getResultField(), m.getSourceField(), m.getDataType(), m.getTransformRule(),
                         m.getValidateRule(), m.getDefaultValue(), m.getIsRequired() != null && m.getIsRequired() == 1,
-                        m.getTableKey()))
+                        m.getTableKey(), m.getBizMeaning()))
                 .toList();
     }
 

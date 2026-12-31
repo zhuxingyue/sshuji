@@ -37,7 +37,7 @@
             </div>
           </template>
           <el-table :data="fieldRows" size="small" border empty-text="该结果无字段值">
-            <el-table-column prop="resultField" label="结果字段" width="180" />
+            <el-table-column prop="resultField" label="结果字段" min-width="200" />
             <el-table-column prop="column" label="物理列" width="180">
               <template #default="{ row: r }"><span class="mono">{{ r.column || '-' }}</span></template>
             </el-table-column>

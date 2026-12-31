@@ -164,6 +164,7 @@
               <div class="impact-summary">
                 <el-tag type="info">节点 {{ impact.nodes?.length || 0 }}</el-tag>
                 <el-tag type="info">关系 {{ impact.edges?.length || 0 }}</el-tag>
+                <el-tag v-if="impact.truncated" type="danger">已达边数上限，结果可能不完整</el-tag>
                 <el-tag type="warning">涉及需求 {{ impact.demands?.length || 0 }}</el-tag>
                 <el-tag type="warning">涉及任务 {{ impact.jobs?.length || 0 }}</el-tag>
                 <span class="muted">起点：{{ impact.assetId }}{{ impact.field ? '.' + impact.field : '' }}</span>
@@ -317,10 +318,14 @@ async function reloadAll() {
 async function syncLineage() {
   syncing.value = true
   try {
+    // 全量同步耗时较长（逐需求重建血缘），单独放宽超时，避免被全局 30s 拦截
     const data = await http.post<any>('/governance/lineage/sync', undefined, {
       demandId: syncDemandId.value || undefined
-    })
-    ElMessage.success(`同步完成：需求 ${data.demands} 个，资产 ${data.assets} 个，血缘 ${data.lineages} 条`)
+    }, { timeout: 180000 })
+    ElMessage.success(
+      `同步完成：需求 ${data.demands} 个，资产 ${data.assets} 个，血缘 ${data.lineages} 条`
+        + (data.removedAssets > 0 ? `，清理孤儿资产 ${data.removedAssets} 个` : '')
+    )
     await reloadAll()
   } finally {
     syncing.value = false
@@ -328,7 +333,8 @@ async function syncLineage() {
 }
 
 function viewAssetLineage(row: any) {
-  lineageQuery.demandId = row.technicalMeta?.demandId || ''
+  // 源字段资产跨需求共享，technicalMeta.demandId 会被后同步的需求覆盖，按需求过滤会漏掉其他需求的边
+  lineageQuery.demandId = row.technicalMeta?.kind === 'source_field' ? '' : row.technicalMeta?.demandId || ''
   lineageQuery.assetId = row.assetId
   lineageQuery.field = ''
   tab.value = 'lineage'

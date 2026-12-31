@@ -59,6 +59,15 @@
         <div class="kv"><span class="label">最近批次</span>{{ tableInfo.lastBatch || '-' }}</div>
       </div>
 
+      <el-alert
+        v-if="tableInfo?.isolatedBatchCount > 0"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="isolate-tip"
+        :title="`该需求有 ${tableInfo.isolatedBatchCount} 个批次已被质量治理隔离，查询、详情与导出已自动排除这些批次的数据；如需查看请在「质量治理 → 批次列表」放行。`"
+      />
+
       <el-row v-if="quality" :gutter="12" class="quality-row">
         <el-col :xs="12" :sm="6">
           <div class="q-card">
@@ -112,7 +121,12 @@
             <el-table-column prop="collectTime" label="采集时间" width="160">
               <template #default="{ row }">{{ (row.collectTime || '').slice(0, 19) }}</template>
             </el-table-column>
-            <el-table-column v-for="c in displayColumns" :key="c.column" :label="columnLabel(c)" min-width="140" show-overflow-tooltip>
+            <el-table-column v-for="c in displayColumns" :key="c.column" min-width="140" show-overflow-tooltip>
+              <template #header>
+                <el-tooltip :content="c.resultField" placement="top" :disabled="!isFieldTruncated(c.resultField)">
+                  <span>{{ columnLabel(c) }}</span>
+                </el-tooltip>
+              </template>
               <template #default="{ row }">{{ cell(row, c.resultField) }}</template>
             </el-table-column>
             <el-table-column prop="watermark" label="水位线" width="150">
@@ -143,7 +157,14 @@
     <el-drawer v-model="mappingDrawer" :title="`字段映射 · ${tableInfo?.displayName || tableInfo?.demandName || ''}`" size="760px">
       <SdStateView :loading="mappingLoading" :empty="!mappingLoading && !mappings.length" empty-text="该需求暂无字段映射">
         <el-table :data="mappings" size="small" border>
-          <el-table-column prop="resultField" label="结果字段" width="150" />
+          <el-table-column label="结果字段" min-width="180">
+            <template #default="{ row }">
+              <el-tooltip v-if="isFieldTruncated(row.resultField)" :content="row.resultField" placement="top">
+                <span>{{ ellipsisField(row.resultField) }}</span>
+              </el-tooltip>
+              <span v-else>{{ row.resultField }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="column" label="物理列" width="150">
             <template #default="{ row }"><span class="mono">{{ row.column || '-' }}</span></template>
           </el-table-column>
@@ -247,6 +268,7 @@ import { Document, Download, Refresh, SetUp } from '@element-plus/icons-vue'
 import SdPageHeader from '@/components/SdPageHeader.vue'
 import SdStateView from '@/components/SdStateView.vue'
 import { http, type PageResult } from '@/utils/request'
+import { ellipsisField, isFieldTruncated } from '@/utils/fieldText'
 import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
@@ -303,9 +325,9 @@ function tableLabel(t: any) {
   return `${t.displayName || t.demandName}（${t.tableName}）`
 }
 
-/** 列头：结果字段名，悬停显示物理列与类型 */
+/** 列头：结果字段名（列表超 32 字符省略，悬停显示全量） */
 function columnLabel(c: any) {
-  return c.resultField
+  return ellipsisField(c.resultField)
 }
 
 function cell(row: any, field: string) {
@@ -502,7 +524,11 @@ async function doExport() {
     exportDialog.visible = false
     if (res.url) {
       window.open(res.url, '_blank')
-      ElMessage.success(`已生成导出文件（${res.rowCount} 行），链接 30 分钟内有效`)
+      ElMessage.success(
+        `已生成导出文件（${res.rowCount} 行）`
+          + (res.excludedIsolatedBatches > 0 ? `，已排除隔离批次 ${res.excludedIsolatedBatches} 个` : '')
+          + '，链接 30 分钟内有效'
+      )
     } else {
       ElMessage.warning('导出任务已提交，可在导出记录中查看')
     }
@@ -549,6 +575,9 @@ onMounted(async () => {
   margin-right: 6px;
 }
 .quality-row {
+  margin-bottom: 12px;
+}
+.isolate-tip {
   margin-bottom: 12px;
 }
 .q-card {

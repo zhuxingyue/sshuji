@@ -64,7 +64,7 @@ public class IngestPipeline {
         FieldMappingEngine.TransformResult transformed = mappingEngine.transform(cmd.mappings(), cleanRows);
         // 去重范围按结果表隔离：默认表 demandId，子表 demandId:tableKey
         String scope = scopeOf(cmd.demandId(), tableKey);
-        DedupService.DedupResult deduped = dedupService.filter(scope, transformed);
+        DedupService.DedupResult deduped = dedupService.filter(scope, transformed, cmd.mappings());
         int transformMs = (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - transformStart);
         int validCount = transformed.validCount();
         int invalidCount = transformed.invalidCount();
@@ -87,6 +87,11 @@ public class IngestPipeline {
             ctx = new TableContext(meta, columns, columnNames);
             tableCache.put(tableKey, ctx);
         }
+        // 脱敏规则口径：物理列名优先，其次目标字段（保持历史按列名配置的规则继续生效）
+        Map<String, String> aliasByColumn = new LinkedHashMap<>();
+        for (ResultTableService.ColumnDef c : ctx.columns()) {
+            aliasByColumn.put(c.column(), c.resultField());
+        }
         List<Map<String, Object>> rows = new ArrayList<>(deduped.rows().size());
         for (FieldMappingEngine.Row row : deduped.rows()) {
             Map<String, Object> r = new LinkedHashMap<>();
@@ -95,13 +100,13 @@ public class IngestPipeline {
             r.put("trace_id", cmd.traceId());
             r.put("watermark", cmd.watermark());
             r.put("collect_time", cmd.collectTime());
-            r.put("data_md5", dedupService.canonicalMd5(row.data()));
+            r.put("data_md5", dedupService.stableMd5(row.data(), cmd.mappings()));
             r.put("row_status", row.valid() ? "正常" : "异常");
             for (ResultTableService.ColumnDef c : ctx.columns()) {
                 Object v = row.data().get(c.resultField());
                 // 机密级字段入库前加密（不落明文）；去重与质量评分仍按明文口径计算
                 r.put(c.column(), v == null ? null
-                        : maskingService.encryptIfSecret(c.resultField(), String.valueOf(v)));
+                        : maskingService.encryptIfSecret(c.column(), c.resultField(), String.valueOf(v)));
             }
             rows.add(r);
         }
@@ -109,7 +114,7 @@ public class IngestPipeline {
         resultRepository.insertResults(ctx.meta().getTableName(), ctx.columnNames(), rows);
         int writeMs = (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - writeStart);
         // 落结果库成功后再登记去重 MD5：写库失败重试不会被判重跳过而丢数据
-        dedupService.register(scope, deduped.rows());
+        dedupService.register(scope, deduped.rows(), cmd.mappings());
         resultTableService.touch(ctx.meta(), cmd.batchNo(), cmd.collectTime(), rows.size());
         List<Map<String, Object>> preview = new ArrayList<>();
         if (previewLimit > 0) {
@@ -117,7 +122,16 @@ public class IngestPipeline {
                 if (preview.size() >= previewLimit) {
                     break;
                 }
-                preview.add(maskingService.maskData(row.data()));
+                Map<String, Object> columnData = new LinkedHashMap<>();
+                for (ResultTableService.ColumnDef c : ctx.columns()) {
+                    columnData.put(c.column(), row.data().get(c.resultField()));
+                }
+                Map<String, Object> masked = maskingService.maskColumns(columnData, aliasByColumn);
+                Map<String, Object> view = new LinkedHashMap<>();
+                for (ResultTableService.ColumnDef c : ctx.columns()) {
+                    view.put(c.resultField(), masked.get(c.column()));
+                }
+                preview.add(view);
             }
         }
         int qualityPass = (int) deduped.rows().stream().filter(FieldMappingEngine.Row::valid).count();

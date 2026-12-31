@@ -73,11 +73,13 @@ public class ResultAppService {
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> emitted = new LinkedHashSet<>();
         Set<String> visible = dataScopeService.visibleDemandIds();
+        // 质量隔离提示：按需求统计已隔离批次数，供页面提示查询/导出已排除的数据
+        Map<String, Integer> isolatedByDemand = resultRepository.isolatedBatchCountByDemand();
         for (CollectDemand demand : demandAppService.effectiveList()) {
             if (visible != null && !visible.contains(demand.getDemandId())) {
                 continue;
             }
-            emitTables(demand, metasByDemand.get(demand.getDemandId()), emitted, out);
+            emitTables(demand, metasByDemand.get(demand.getDemandId()), emitted, out, isolatedByDemand);
         }
         // 已归档等不在 effectiveList 里的历史需求：只要建过表也展示
         for (Map.Entry<String, List<ResultTableMeta>> entry : metasByDemand.entrySet()) {
@@ -96,13 +98,13 @@ public class ResultAppService {
             } catch (Exception e) {
                 continue;
             }
-            emitTables(demand, entry.getValue(), emitted, out);
+            emitTables(demand, entry.getValue(), emitted, out, isolatedByDemand);
         }
         return out;
     }
 
     private void emitTables(CollectDemand demand, List<ResultTableMeta> metas, Set<String> emitted,
-                            List<Map<String, Object>> out) {
+                            List<Map<String, Object>> out, Map<String, Integer> isolatedByDemand) {
         Map<String, ResultTableMeta> metaByKey = new LinkedHashMap<>();
         if (metas != null) {
             for (ResultTableMeta meta : metas) {
@@ -125,11 +127,12 @@ public class ResultAppService {
             if (!emitted.add(demand.getDemandId() + "|" + key)) {
                 continue;
             }
-            out.add(tableVo(demand, key, metaByKey.get(key)));
+            out.add(tableVo(demand, key, metaByKey.get(key), isolatedByDemand));
         }
     }
 
-    private Map<String, Object> tableVo(CollectDemand demand, String tableKey, ResultTableMeta meta) {
+    private Map<String, Object> tableVo(CollectDemand demand, String tableKey, ResultTableMeta meta,
+                                        Map<String, Integer> isolatedByDemand) {
         String key = ResultTableService.normalizeTableKey(tableKey);
         Map<String, Object> vo = new LinkedHashMap<>();
         vo.put("key", ResultTableService.metaIdOf(demand.getDemandId(), key));
@@ -157,6 +160,9 @@ public class ResultAppService {
         vo.put("crossBorder", demand.getCrossBorder() != null && demand.getCrossBorder() == 1);
         vo.put("crossBorderStatus", StringUtils.hasText(demand.getCrossBorderStatus())
                 ? demand.getCrossBorderStatus() : "未评估");
+        // 已隔离批次数：>0 时查询与导出会自动排除这些批次的数据
+        vo.put("isolatedBatchCount", isolatedByDemand == null
+                ? 0 : isolatedByDemand.getOrDefault(demand.getDemandId(), 0));
         return vo;
     }
 
@@ -224,7 +230,7 @@ public class ResultAppService {
         final ResultTableMeta tableMeta = meta;
         List<ResultTableService.ColumnDef> columns = resultTableService.columnsOfMeta(tableMeta);
         PageResult<Map<String, Object>> raw = resultRepository.pageResults(
-                tableMeta.getTableName(), start, end, lastTime, lastId, pageSize);
+                demandId, tableMeta.getTableName(), start, end, lastTime, lastId, pageSize);
         List<Map<String, Object>> list = raw.getList().stream()
                 .map(row -> toVo(tableMeta, columns, row))
                 .toList();
@@ -239,6 +245,11 @@ public class ResultAppService {
         Map<String, Object> row = resultRepository.findResult(meta.getTableName(), resultId);
         if (row == null) {
             throw BizException.notFound("采集结果不存在：" + resultId);
+        }
+        // 质量隔离：已隔离批次的数据不可查看，需在质量治理页放行
+        Object batchNo = row.get("batch_no");
+        if (resultRepository.isBatchIsolated(demandId, batchNo == null ? null : String.valueOf(batchNo))) {
+            throw BizException.forbidden("该结果所属批次已被质量治理隔离，暂不可查看；如需查看请在「质量治理 → 批次列表」放行");
         }
         Map<String, Object> vo = toVo(meta, resultTableService.columnsOfMeta(meta), row);
         vo.put("tableName", meta.getTableName());
@@ -272,9 +283,11 @@ public class ResultAppService {
             vo.put("transformRule", m.getTransformRule());
             vo.put("validateRule", m.getValidateRule());
             vo.put("column", columnByField.getOrDefault(m.getResultField(), ""));
-            // FR-08：字段数据分级与敏感类型（未命中脱敏规则时为空，前端展示「未分级」）
-            vo.put("securityLevel", maskingService.levelOfField(m.getResultField()));
-            vo.put("sensitiveType", maskingService.sensitiveTypeOf(m.getResultField()));
+            // FR-08：字段数据分级与敏感类型（按物理列名优先、目标字段名回退匹配规则；未命中时为空，前端展示「未分级」）
+            String ruleColumn = StringUtils.hasText(columnByField.get(m.getResultField()))
+                    ? columnByField.get(m.getResultField()) : m.getSourceField();
+            vo.put("securityLevel", maskingService.levelOfColumn(ruleColumn, m.getResultField()));
+            vo.put("sensitiveType", maskingService.sensitiveTypeOfColumn(ruleColumn, m.getResultField()));
             list.add(vo);
         }
         return list;
@@ -299,9 +312,19 @@ public class ResultAppService {
         String key = resolveTableKey(tableKey);
         ResultTableMeta meta = requireMeta(demandId, key);
         List<ResultTableService.ColumnDef> columns = resultTableService.columnsOfMeta(meta);
-        List<Map<String, Object>> rows = resultRepository.exportRows(meta.getTableName(), start, end, 50000);
-        String maxLevel = maskingService.maxLevel(columns.stream()
-                .map(ResultTableService.ColumnDef::resultField).toList());
+        // 质量隔离：已隔离批次的数据不参与导出
+        List<String> isolatedBatches = resultRepository.isolatedBatchNos(demandId);
+        List<Map<String, Object>> rows = resultRepository.exportRows(demandId, meta.getTableName(), start, end, 50000);
+        if (rows.isEmpty() && !isolatedBatches.isEmpty()) {
+            throw BizException.badRequest("所选范围内无可导出数据：相关批次已被质量治理隔离");
+        }
+        // 最高分级：规则可按物理列名或目标字段名命中，两者都纳入取最高
+        List<String> ruleNames = new ArrayList<>();
+        for (ResultTableService.ColumnDef c : columns) {
+            ruleNames.add(c.column());
+            ruleNames.add(c.resultField());
+        }
+        String maxLevel = maskingService.maxLevel(ruleNames);
         String exportId = Ids.id("E");
         ExportRecord record = new ExportRecord();
         record.setExportId(exportId);
@@ -329,7 +352,8 @@ public class ResultAppService {
                     "导出结果表 " + meta.getTableName() + " " + rows.size() + " 行，用途「" + record.getPurpose()
                             + "」，共享范围「" + record.getShareScope() + "」"
                             + (crossBorder ? "，涉及数据出境" : "")
-                            + "，最高分级「" + (maxLevel == null ? "未分级" : maxLevel) + "」，文件 " + fileKey);
+                            + "，最高分级「" + (maxLevel == null ? "未分级" : maxLevel) + "」，文件 " + fileKey
+                            + (isolatedBatches.isEmpty() ? "" : "，已排除隔离批次 " + isolatedBatches.size() + " 个"));
             Map<String, Object> vo = new LinkedHashMap<>();
             vo.put("exportId", exportId);
             vo.put("rowCount", rows.size());
@@ -338,6 +362,7 @@ public class ResultAppService {
             vo.put("shareScope", record.getShareScope());
             vo.put("crossBorder", crossBorder);
             vo.put("maxLevel", maxLevel);
+            vo.put("excludedIsolatedBatches", isolatedBatches.size());
             vo.put("fileKey", stored);
             vo.put("url", exportStorage.downloadUrl(stored));
             vo.put("expireTime", record.getExpireTime());
@@ -440,10 +465,18 @@ public class ResultAppService {
         vo.put("watermark", row.get("watermark"));
         vo.put("status", row.get("row_status"));
         Map<String, Object> data = new LinkedHashMap<>();
+        Map<String, Object> columnData = new LinkedHashMap<>();
+        Map<String, String> aliasByColumn = new HashMap<>();
         for (ResultTableService.ColumnDef c : columns) {
-            data.put(c.resultField(), row.get(c.column()));
+            columnData.put(c.column(), row.get(c.column()));
+            aliasByColumn.put(c.column(), c.resultField());
         }
-        vo.put("data", maskingService.maskData(data));
+        // 脱敏按物理列名（真实数据字段）口径，再映射回目标字段输出
+        Map<String, Object> masked = maskingService.maskColumns(columnData, aliasByColumn);
+        for (ResultTableService.ColumnDef c : columns) {
+            data.put(c.resultField(), masked.get(c.column()));
+        }
+        vo.put("data", data);
         return vo;
     }
 
@@ -476,18 +509,20 @@ public class ResultAppService {
         }
         sb.append('\n');
         for (Map<String, Object> row : rows) {
-            Map<String, Object> data = new LinkedHashMap<>();
+            Map<String, Object> columnData = new LinkedHashMap<>();
+            Map<String, String> aliasByColumn = new HashMap<>();
             for (ResultTableService.ColumnDef c : columns) {
-                data.put(c.resultField(), row.get(c.column()));
+                columnData.put(c.column(), row.get(c.column()));
+                aliasByColumn.put(c.column(), c.resultField());
             }
-            Map<String, Object> masked = maskingService.maskData(data);
+            Map<String, Object> masked = maskingService.maskColumns(columnData, aliasByColumn);
             sb.append(row.get("result_id")).append(',')
                     .append(escape(str(row.get("batch_no")))).append(',')
                     .append(escape(str(row.get("trace_id")))).append(',')
                     .append(escape(formatTime(row.get("collect_time"), DISPLAY_TIME))).append(',')
                     .append(escape(str(row.get("row_status"))));
             for (ResultTableService.ColumnDef c : columns) {
-                sb.append(',').append(escape(str(masked.get(c.resultField()))));
+                sb.append(',').append(escape(str(masked.get(c.column()))));
             }
             sb.append('\n');
         }

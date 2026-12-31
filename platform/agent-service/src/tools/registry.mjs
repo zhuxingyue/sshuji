@@ -97,14 +97,14 @@ export const TOOLS = [
             type: 'object',
             properties: {
               tableKey: { type: 'string', description: '所属结果表名（单表留空；多结果表必填，仅字母/数字/下划线且≤40）' },
-              resultField: { type: 'string', description: '目标字段（必填，≤64 字符）' },
+              resultField: { type: 'string', description: '目标字段（必填，≤255 字符；同一结果表内唯一，不同结果表可重名）' },
               sourceField: { type: 'string', description: '源字段（选填，可由执行者补全）' },
               dataType: { type: 'string', enum: ['字符串', '整型', '浮点', '日期', '布尔', '整数', '小数'], description: '数据类型，默认 字符串' },
               transformRule: { type: 'string', description: '转换规则（选填）' },
               validateRule: { type: 'string', description: '校验规则（选填）' },
               defaultValue: { type: 'string', description: '默认值（选填）' },
               isRequired: { type: 'boolean', description: '是否必填，默认 false' },
-              bizMeaning: { type: 'string', description: '业务含义（选填）' },
+              bizMeaning: { type: 'string', description: '业务含义（选填，默认取目标字段；建表时作为物理列注释）' },
             },
             required: ['resultField'],
           },
@@ -183,7 +183,7 @@ export const TOOLS = [
     }),
 
   fn('update_technical_mappings',
-    '【高危·需用户确认】补全/更新需求字段的技术映射。只需提交需要修改的字段（系统会与现有映射合并后全量提交）；每个字段必须至少有 sourceField 或 defaultValue 之一；dataType 取值仅限 字符串/整型/浮点/日期/布尔；结果表已有数据时不允许调整 tableKey。',
+    '【高危·需用户确认】补全/更新需求字段的技术映射。只需提交需要修改的字段（系统会与现有映射合并后全量提交）；每个字段必须至少有 sourceField 或 defaultValue 之一；dataType 取值仅限 字符串/整型/浮点/日期/布尔；结果表已有数据时不允许调整 tableKey；目标字段跨结果表重名时必须同时传 tableKey 定位。',
     {
       type: 'object',
       properties: {
@@ -194,7 +194,7 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              resultField: { type: 'string', description: '目标字段（必须已存在于需求的字段清单）' },
+              resultField: { type: 'string', description: '目标字段（必须已存在于需求的字段清单；跨结果表重名时需配合 tableKey）' },
               sourceField: { type: 'string', description: '源字段名' },
               defaultValue: { type: 'string', description: '默认值（源字段为空时使用）' },
               dataType: { type: 'string', description: '字符串/整型/浮点/日期/布尔' },
@@ -202,7 +202,7 @@ export const TOOLS = [
               transformRule: { type: 'string', description: '转换规则（选填）' },
               validateRule: { type: 'string', description: '校验规则（选填）' },
               required: { type: 'boolean', description: '是否必填' },
-              bizMeaning: { type: 'string', description: '业务含义（选填）' },
+              bizMeaning: { type: 'string', description: '业务含义（选填，留空则沿用原值，原值为空取目标字段）' },
             },
             required: ['resultField'],
           },

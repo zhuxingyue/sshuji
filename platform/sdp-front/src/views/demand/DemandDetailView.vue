@@ -398,7 +398,7 @@
                   </div>
                 </div>
                 <el-table :data="g.fields" size="small" border>
-                  <el-table-column prop="resultField" label="目标字段" width="160" />
+                  <el-table-column prop="resultField" label="目标字段" min-width="200" />
                   <el-table-column label="源字段" width="160">
                     <template #default="{ row }">
                       <span v-if="row.sourceField">{{ row.sourceField }}</span>
@@ -480,7 +480,14 @@
       <el-table :data="addFields" size="small" border>
         <el-table-column width="170">
           <template #header><span>目标字段<span class="req-mark">*</span></span></template>
-          <template #default="{ row }"><el-input v-model="row.resultField" size="small" /></template>
+          <template #default="{ row }">
+            <el-input
+              :model-value="row.resultField"
+              size="small"
+              maxlength="255"
+              @update:model-value="(v: string) => onAddResultFieldInput(row, v)"
+            />
+          </template>
         </el-table-column>
         <el-table-column label="源字段" width="160">
           <template #default="{ row }"><el-input v-model="row.sourceField" size="small" placeholder="选填" /></template>
@@ -502,7 +509,9 @@
           <template #default="{ row }"><el-checkbox v-model="row.isRequired" /></template>
         </el-table-column>
         <el-table-column label="业务含义" min-width="130">
-          <template #default="{ row }"><el-input v-model="row.bizMeaning" size="small" /></template>
+          <template #default="{ row }">
+            <el-input v-model="row.bizMeaning" size="small" maxlength="255" placeholder="默认同目标字段，可修改" />
+          </template>
         </el-table-column>
         <el-table-column label="操作" width="64" align="center">
           <template #default="{ $index }">
@@ -547,7 +556,7 @@
             </div>
           </div>
           <el-table :data="g.fields" size="small" border :row-class-name="mappingRowClass">
-            <el-table-column prop="resultField" label="目标字段" width="130" />
+            <el-table-column prop="resultField" label="目标字段" min-width="180" />
             <el-table-column label="所属结果表 key" width="140">
               <template #default="{ row }">
                 <el-input
@@ -584,7 +593,9 @@
               <template #default="{ row }"><el-checkbox v-model="row.isRequired" /></template>
             </el-table-column>
             <el-table-column label="业务含义" min-width="120">
-              <template #default="{ row }"><el-input v-model="row.bizMeaning" size="small" /></template>
+              <template #default="{ row }">
+                <el-input v-model="row.bizMeaning" size="small" maxlength="255" placeholder="默认同目标字段" />
+              </template>
             </el-table-column>
           </el-table>
         </div>
@@ -837,6 +848,7 @@ const submittingAdd = ref(false)
 function newAddFieldRow() {
   return {
     resultField: '',
+    lastResultField: '',
     sourceField: '',
     dataType: '字符串',
     transformRule: '',
@@ -844,6 +856,17 @@ function newAddFieldRow() {
     isRequired: false,
     bizMeaning: ''
   }
+}
+
+/** 业务含义默认跟随目标字段：未手动改过（或已清空）时随目标字段变化，手动修改后不再覆盖 */
+function onAddResultFieldInput(row: any, value: string) {
+  const prev = String(row.lastResultField ?? '').trim()
+  const meaning = String(row.bizMeaning || '').trim()
+  row.resultField = value
+  if (!meaning || meaning === prev) {
+    row.bizMeaning = value
+  }
+  row.lastResultField = value
 }
 
 function openAddFields(group: any) {
@@ -863,6 +886,10 @@ async function submitAddFields() {
   }
   if (addFields.value.some((r) => !String(r.resultField || '').trim())) {
     ElMessage.error('请填写新增字段的目标字段')
+    return
+  }
+  if (addFields.value.some((r) => String(r.resultField || '').trim().length > 255)) {
+    ElMessage.error('目标字段不能超过 255 个字符')
     return
   }
   const names = addFields.value.map((r) => String(r.resultField).trim().toLowerCase())

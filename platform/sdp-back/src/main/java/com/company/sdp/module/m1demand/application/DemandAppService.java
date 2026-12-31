@@ -301,7 +301,7 @@ public class DemandAppService {
                 .stream()
                 .map(m -> new DemandApi.Mapping(m.getResultField(), m.getSourceField(), m.getDataType(),
                         m.getTransformRule(), m.getValidateRule(), m.getDefaultValue(),
-                        m.getIsRequired() != null && m.getIsRequired() == 1, m.getTableKey()))
+                        m.getIsRequired() != null && m.getIsRequired() == 1, m.getTableKey(), m.getBizMeaning()))
                 .toList();
     }
 
@@ -315,6 +315,7 @@ public class DemandAppService {
         demand.setSourceType(null);
         demand.setSourceConfig(writeJson(Map.of()));
         demand.setResultTableName(dto.getResultTableName());
+        normalizeFieldItems(dto.getFieldList());
         demand.setFieldList(writeJson(dto.getFieldList()));
         demand.setPriority(dto.getPriority() == null ? 3 : dto.getPriority());
         demand.setOwnerId(SecurityUtils.userId());
@@ -349,6 +350,7 @@ public class DemandAppService {
         demand.setDemandName(dto.getDemandName());
         demand.setSourceConfig(writeJson(dto.getSourceConfig() == null ? Map.of() : dto.getSourceConfig()));
         demand.setResultTableName(dto.getResultTableName());
+        normalizeFieldItems(dto.getFieldList());
         demand.setFieldList(writeJson(dto.getFieldList()));
         demand.setPriority(dto.getPriority() == null ? 3 : dto.getPriority());
         demand.setAuthBasis(dto.getAuthBasis());
@@ -726,13 +728,16 @@ public class DemandAppService {
             throw BizException.badRequest("字段映射不能为空");
         }
         List<FieldMapping> existing = mappings(id);
-        Map<String, FieldMapping> existingByField = new LinkedHashMap<>();
+        // 目标字段允许跨结果表重名：按「结果表 + 目标字段」定位，单表内仍唯一
+        Map<String, List<FieldMapping>> existingByField = new LinkedHashMap<>();
         for (FieldMapping m : existing) {
-            existingByField.put(String.valueOf(m.getResultField()).toLowerCase(Locale.ROOT), m);
+            existingByField.computeIfAbsent(String.valueOf(m.getResultField()).toLowerCase(Locale.ROOT),
+                    k -> new ArrayList<>()).add(m);
         }
         List<ResultTableMeta> metas = resultTableService.listByDemand(id);
         boolean locked = hasResultData(metas);
         Map<String, DemandDTO.FieldItem> incoming = new LinkedHashMap<>();
+        Set<String> submitted = new HashSet<>();
         for (DemandDTO.FieldItem item : fields) {
             if (item == null) {
                 continue;
@@ -742,16 +747,27 @@ public class DemandAppService {
                 throw BizException.badRequest("目标字段不能为空");
             }
             String lower = rf.toLowerCase(Locale.ROOT);
-            FieldMapping old = existingByField.get(lower);
-            if (old == null) {
-                throw BizException.badRequest("目标字段不存在，技术映射补全仅支持更新已有字段：" + rf);
-            }
-            if (incoming.containsKey(lower)) {
-                throw BizException.conflict("字段重复：" + rf);
-            }
             String key = DemandApi.normalizeTableKey(item.getTableKey());
             if (!key.isEmpty() && !key.matches("[A-Za-z0-9_]{1,40}")) {
                 throw BizException.badRequest("所属结果表不合法（仅字母/数字/下划线，长度≤40）：" + key);
+            }
+            if (!submitted.add(key.toLowerCase(Locale.ROOT) + "::" + lower)) {
+                throw BizException.conflict("字段重复：" + rf);
+            }
+            String finalKey = key;
+            List<FieldMapping> candidates = existingByField.getOrDefault(lower, List.of()).stream()
+                    .filter(m -> !incoming.containsKey(m.getMappingId()))
+                    .toList();
+            if (candidates.isEmpty()) {
+                throw BizException.badRequest("目标字段不存在，技术映射补全仅支持更新已有字段：" + rf);
+            }
+            // 优先按所属结果表精确匹配；跨表重名且未指定结果表时仅允许唯一候选
+            FieldMapping old = candidates.stream()
+                    .filter(m -> DemandApi.normalizeTableKey(m.getTableKey()).equals(finalKey))
+                    .findFirst()
+                    .orElse(candidates.size() == 1 ? candidates.get(0) : null);
+            if (old == null) {
+                throw BizException.conflict("存在多个同名字段「" + rf + "」，请先明确所属结果表");
             }
             String oldKey = DemandApi.normalizeTableKey(old.getTableKey());
             if (locked && !oldKey.equals(key)) {
@@ -771,11 +787,14 @@ public class DemandAppService {
             normalized.setValidateRule(item.getValidateRule());
             normalized.setDefaultValue(dv);
             normalized.setIsRequired(Boolean.TRUE.equals(item.getIsRequired()));
-            normalized.setBizMeaning(StringUtils.hasText(item.getBizMeaning()) ? item.getBizMeaning() : old.getBizMeaning());
-            incoming.put(lower, normalized);
+            // 业务含义：未填时沿用原值，原值也为空则默认取目标字段
+            normalized.setBizMeaning(StringUtils.hasText(item.getBizMeaning()) ? item.getBizMeaning().trim()
+                    : (StringUtils.hasText(old.getBizMeaning()) ? old.getBizMeaning() : old.getResultField()));
+            incoming.put(old.getMappingId(), normalized);
         }
-        List<String> absent = existing.stream().map(FieldMapping::getResultField)
-                .filter(rf -> !incoming.containsKey(String.valueOf(rf).toLowerCase(Locale.ROOT)))
+        List<String> absent = existing.stream()
+                .filter(m -> !incoming.containsKey(m.getMappingId()))
+                .map(FieldMapping::getResultField)
                 .toList();
         if (!absent.isEmpty()) {
             throw BizException.badRequest("请提交全部字段的技术映射，缺少：" + String.join("、", absent));
@@ -785,7 +804,7 @@ public class DemandAppService {
         List<DemandDTO.FieldItem> snapshot = new ArrayList<>();
         boolean footprintChanged = false;
         for (FieldMapping m : existing) {
-            DemandDTO.FieldItem item = incoming.get(String.valueOf(m.getResultField()).toLowerCase(Locale.ROOT));
+            DemandDTO.FieldItem item = incoming.get(m.getMappingId());
             String oldSource = StringUtils.hasText(m.getSourceField()) ? m.getSourceField().trim() : null;
             if (!Objects.equals(oldSource, item.getSourceField())
                     || !DemandApi.normalizeTableKey(m.getTableKey()).equals(item.getTableKey())) {
@@ -806,7 +825,7 @@ public class DemandAppService {
             grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(new DemandApi.Mapping(
                     m.getResultField(), m.getSourceField(), m.getDataType(), m.getTransformRule(),
                     m.getValidateRule(), m.getDefaultValue(), m.getIsRequired() != null && m.getIsRequired() == 1,
-                    key));
+                    key, m.getBizMeaning()));
         }
         demand.setFieldList(writeJson(snapshot));
         demandMapper.updateById(demand);
@@ -961,7 +980,7 @@ public class DemandAppService {
             copy.setValidateRule(item.getValidateRule());
             copy.setDefaultValue(item.getDefaultValue());
             copy.setIsRequired(Boolean.TRUE.equals(item.getIsRequired()));
-            copy.setBizMeaning(item.getBizMeaning());
+            copy.setBizMeaning(StringUtils.hasText(item.getBizMeaning()) ? item.getBizMeaning().trim() : rf);
             cleaned.add(copy);
         }
         if (cleaned.isEmpty()) {
@@ -1036,7 +1055,8 @@ public class DemandAppService {
             m.setValidateRule(item.getValidateRule());
             m.setDefaultValue(item.getDefaultValue());
             m.setIsRequired(Boolean.TRUE.equals(item.getIsRequired()) ? 1 : 0);
-            m.setBizMeaning(item.getBizMeaning());
+            // 业务含义为空时默认取目标字段（可自行修改）
+            m.setBizMeaning(StringUtils.hasText(item.getBizMeaning()) ? item.getBizMeaning().trim() : rf);
             // 新增字段 create_time 递增 1ms，保证映射顺序稳定（物理列名生成依赖顺序）
             LocalDateTime t = now.plusNanos((long) (++seq) * 1_000_000L);
             m.setCreateTime(t);
@@ -1052,7 +1072,7 @@ public class DemandAppService {
             copy.setValidateRule(item.getValidateRule());
             copy.setDefaultValue(item.getDefaultValue());
             copy.setIsRequired(Boolean.TRUE.equals(item.getIsRequired()));
-            copy.setBizMeaning(item.getBizMeaning());
+            copy.setBizMeaning(m.getBizMeaning());
             normalized.add(copy);
         }
         // 更新需求字段清单快照（旧字段在前、新增字段追加在后）
@@ -1541,10 +1561,41 @@ public class DemandAppService {
         }
     }
 
+    /**
+     * 字段清单归一（原地修改）：目标字段去空白、超长校验；业务含义为空时默认取目标字段（可自行修改）；
+     * 同一结果表内目标字段不得重名（跨结果表允许重名）。
+     */
+    private void normalizeFieldItems(List<DemandDTO.FieldItem> fields) {
+        if (fields == null) {
+            return;
+        }
+        Set<String> seen = new HashSet<>();
+        for (DemandDTO.FieldItem item : fields) {
+            if (item == null) {
+                continue;
+            }
+            String rf = item.getResultField() == null ? "" : item.getResultField().trim();
+            if (rf.isEmpty()) {
+                throw BizException.badRequest("目标字段不能为空");
+            }
+            if (rf.length() > 255) {
+                throw BizException.badRequest("目标字段超过 255 个字符：" + rf);
+            }
+            item.setResultField(rf);
+            item.setBizMeaning(StringUtils.hasText(item.getBizMeaning()) ? item.getBizMeaning().trim() : rf);
+            String key = DemandApi.normalizeTableKey(item.getTableKey()).toLowerCase(Locale.ROOT)
+                    + "::" + rf.toLowerCase(Locale.ROOT);
+            if (!seen.add(key)) {
+                throw BizException.conflict("同一结果表内目标字段重复：" + rf);
+            }
+        }
+    }
+
     public void saveMappings(String demandId, int version, List<DemandDTO.FieldItem> fields) {
         if (fields == null || fields.isEmpty()) {
             throw BizException.badRequest("字段映射不能为空");
         }
+        normalizeFieldItems(fields);
         long exists = mappingMapper.selectCount(new LambdaQueryWrapper<FieldMapping>()
                 .eq(FieldMapping::getDemandId, demandId).eq(FieldMapping::getVersion, version));
         if (exists > 0) {

@@ -25,8 +25,10 @@ public final class AiToolRequests {
     public record MappingDraft(String demandId, List<MappingItem> mappings, String traceId) {
     }
 
+    /** 字段映射草稿项：bizMeaning 选填，为空时默认取 resultField（目标字段）。 */
     public record MappingItem(String resultField, String sourceField, String dataType, String transformRule,
-                              String validateRule, String defaultValue, Boolean required, String tableKey) {
+                              String validateRule, String defaultValue, Boolean required, String tableKey,
+                              String bizMeaning) {
     }
 
     public record ApprovalSubmit(String bizType, String bizId, Boolean confirmedByUser, String opinion,
