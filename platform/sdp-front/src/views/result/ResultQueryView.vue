@@ -36,6 +36,24 @@
         />
         <el-button :icon="Refresh" :loading="loading" @click="reload">刷新</el-button>
         <el-button :icon="SetUp" :disabled="!selected" @click="openMapping">字段映射</el-button>
+        <el-select
+          v-model="selectedFields"
+          multiple
+          filterable
+          collapse-tags
+          collapse-tags-tooltip
+          :max-collapse-tags="1"
+          placeholder="选择显示字段"
+          style="width: 240px"
+          :disabled="!columns.length"
+          @change="scheduleSavePref"
+        >
+          <el-option v-for="c in columns" :key="fieldKey(c)" :label="ellipsisField(c.resultField)" :value="fieldKey(c)">
+            <span :title="c.resultField">{{ ellipsisField(c.resultField) }}</span>
+            <span v-if="c.bizMeaning" class="muted option-meaning">{{ c.bizMeaning }}</span>
+          </el-option>
+        </el-select>
+        <el-button link type="primary" :disabled="!columns.length" @click="resetColumns">默认前 12 项</el-button>
         <span class="spacer" />
         <span class="muted">共 {{ total }} 条 · 已加载 {{ list.length }} 条</span>
       </div>
@@ -143,8 +161,8 @@
               </template>
             </el-table-column>
           </el-table>
-          <div v-if="columns.length > displayColumns.length" class="muted table-tip">
-            共 {{ columns.length }} 个字段，表格展示前 {{ displayColumns.length }} 个；完整字段与来源见「字段映射」，全部取值见详情页。
+          <div v-if="columns.length" class="muted table-tip">
+            共 {{ columns.length }} 个字段，表格展示已选 {{ displayColumns.length }} 个（默认前 {{ DEFAULT_COLUMN_LIMIT }} 个，可在上方「选择显示字段」中调整）；完整字段与来源见「字段映射」，全部取值见详情页。
           </div>
           <div class="more">
             <el-button v-if="list.length < total" :loading="loadingMore" @click="loadMore">加载更多</el-button>
@@ -261,7 +279,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Document, Download, Refresh, SetUp } from '@element-plus/icons-vue'
@@ -317,9 +335,88 @@ const selected = computed(() => tables.value.find((t) => t.key === query.key) ||
 const tableInfo = computed(() => selected.value)
 const currentDemandId = computed(() => selected.value?.demandId || '')
 const currentTableKey = computed(() => selected.value?.tableKey || '')
-/** 结果表字段（来自需求映射建表结果），最多展示 12 列，其余进详情页 */
+/** 结果表字段（来自需求映射建表结果） */
 const columns = computed<any[]>(() => tableInfo.value?.columns || [])
-const displayColumns = computed(() => columns.value.slice(0, 12))
+/** 表格默认展示的字段数 */
+const DEFAULT_COLUMN_LIMIT = 12
+/** 已勾选展示的字段（存物理列名，回退结果字段名；表格仍按原字段顺序渲染） */
+const selectedFields = ref<string[]>([])
+
+function fieldKey(c: any) {
+  return c.column || c.resultField
+}
+
+const displayColumns = computed(() => {
+  const picked = new Set(selectedFields.value)
+  return columns.value.filter((c) => picked.has(fieldKey(c)))
+})
+
+function resetColumns() {
+  selectedFields.value = columns.value.slice(0, DEFAULT_COLUMN_LIMIT).map(fieldKey)
+  savePref()
+}
+
+/** 读取当前用户在该结果表已保存的字段偏好（未保存过则保持默认前 12 项） */
+async function loadColumnPref() {
+  const demandId = currentDemandId.value
+  if (!demandId || !columns.value.length) return
+  const tableKey = currentTableKey.value
+  try {
+    const data = await http.get<any>('/results/columns/pref', {
+      demandId,
+      tableKey: tableKey || undefined
+    })
+    // 期间已切换结果表时丢弃过期响应
+    if (demandId !== currentDemandId.value || tableKey !== currentTableKey.value) return
+    if (!data?.saved || !Array.isArray(data.columns)) return
+    // 列映射变更后已不存在的列直接剔除；全部失效时保持默认
+    const valid = new Set(columns.value.map(fieldKey))
+    const picked = data.columns.filter((k: string) => valid.has(k))
+    if (picked.length) selectedFields.value = picked
+  } catch {
+    // 偏好读取失败时沿用默认前 12 项，不阻断查看
+  }
+}
+
+/** 勾选变更后防抖保存，避免连续勾选/取消触发多次请求 */
+let prefTimer: any = null
+function scheduleSavePref() {
+  if (!currentDemandId.value || !columns.value.length) return
+  clearTimeout(prefTimer)
+  prefTimer = setTimeout(() => {
+    savePref()
+  }, 400)
+}
+
+/** 保存当前选择（按用户 + 需求 + 结果子表落库，刷新或重新登录后恢复） */
+async function savePref() {
+  const demandId = currentDemandId.value
+  if (!demandId || !columns.value.length) return
+  try {
+    await http.put('/results/columns/pref', {
+      demandId,
+      tableKey: currentTableKey.value || undefined,
+      columns: selectedFields.value
+    })
+  } catch {
+    // 保存失败不阻断查看；下次勾选会重新提交
+  }
+}
+
+// 切换结果表或列集合变化时先回到默认前 12 项，再读取该用户已保存的偏好；
+// 同一批列刷新时保留已选并剔除失效项
+let columnSignature = ''
+watch(columns, (list) => {
+  const signature = list.map(fieldKey).join('|')
+  if (signature === columnSignature) {
+    const valid = new Set(list.map(fieldKey))
+    selectedFields.value = selectedFields.value.filter((k) => valid.has(k))
+    return
+  }
+  columnSignature = signature
+  selectedFields.value = list.slice(0, DEFAULT_COLUMN_LIMIT).map(fieldKey)
+  loadColumnPref()
+}, { immediate: true })
 
 function tableLabel(t: any) {
   return `${t.displayName || t.demandName}（${t.tableName}）`
@@ -609,6 +706,10 @@ onMounted(async () => {
 .table-tip {
   margin-top: 8px;
   font-size: 12px;
+}
+.option-meaning {
+  float: right;
+  margin-left: 12px;
 }
 .more {
   display: flex;

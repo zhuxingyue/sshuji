@@ -53,11 +53,14 @@
         <el-card shadow="never" class="card">
           <template #header>
             <div class="card-head">
-              <span>原始数据</span>
+              <span>
+                原始数据
+                <span class="muted head-tip">key 为源字段名（映射缺失时回退物理列 / 结果字段）</span>
+              </span>
               <el-button link type="primary" @click="showJson = !showJson">{{ showJson ? '收起' : '展开' }}</el-button>
             </div>
           </template>
-          <pre v-if="showJson" class="json">{{ pretty(row.data) }}</pre>
+          <pre v-if="showJson" class="json">{{ pretty(rawData) }}</pre>
           <div v-else class="muted">点击「展开」查看本条结果的 JSON 原始数据</div>
         </el-card>
       </template>
@@ -112,6 +115,33 @@ function render(v: any) {
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 
+/**
+ * 原始数据 JSON：key 改用源字段（原字段）展示，与来源表字段名对齐。
+ * 映射缺失时回退物理列、结果字段；多个结果字段映射到同一源字段时自动加序号，避免 key 覆盖丢值。
+ */
+const rawData = computed(() => {
+  const data = row.value?.data || {}
+  const mappings = row.value?.mapping || []
+  const byResultField = new Map<string, any>()
+  for (const m of mappings) {
+    if (m?.resultField) byResultField.set(m.resultField, m)
+  }
+  const out: Record<string, any> = {}
+  const used = new Set<string>()
+  for (const [resultField, value] of Object.entries(data)) {
+    const m = byResultField.get(resultField)
+    const base = String(m?.sourceField || m?.column || resultField).trim() || resultField
+    let key = base
+    let n = 2
+    while (used.has(key)) {
+      key = `${base}_${n++}`
+    }
+    used.add(key)
+    out[key] = value
+  }
+  return out
+})
+
 function pretty(v: any) {
   if (!v) return '-'
   return JSON.stringify(v, null, 2)
@@ -145,5 +175,8 @@ onMounted(load)
 }
 .card-head .muted {
   font-size: 12px;
+}
+.head-tip {
+  margin-left: 8px;
 }
 </style>
